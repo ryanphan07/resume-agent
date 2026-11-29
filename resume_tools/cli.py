@@ -2075,6 +2075,7 @@ def folder_trusted() -> bool | None:
 
 
 def cmd_doctor(a, cfg):
+    migrate(cfg)  # confirmed fact fixes and config updates (agentupdate runs doctor)
     ok = True
 
     def line(good, msg, fix=""):

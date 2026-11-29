@@ -56,12 +56,13 @@ def install(zip_path: Path, data_dir: Path) -> tuple[list[str], list[str], Path]
 
 
 def cmd_importdata(a, cfg) -> None:
-    from .cli import out, run_check
+    from .cli import migrate, out, run_check
     zp = find_zip(a.zip)
     if not zp:
         out("No update zip found. Download the resume_update_*.zip from the Claude chat (it lands in Downloads), "
             "or pass its path: python -m resume_tools importdata <path>")
         raise SystemExit(1)
+    migrate(cfg)
     installed, skipped, backup = install(zp, cfg.data_dir)
     out(f"Installed {len(installed)} file(s) from {zp.name} into {cfg.data_dir}:")
     for f in installed:
