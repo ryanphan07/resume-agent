@@ -118,6 +118,76 @@ def test_workday():
     assert "Time type: Full time" in p.text
 
 
+WD_URL = "https://bmoish.wd3.myworkdayjobs.com/External/job/Oakland-CA/Software-Developer_R1"
+WD_API = "https://bmoish.wd3.myworkdayjobs.com/wday/cxs/bmoish/External/job/Oakland-CA/Software-Developer_R1"
+
+
+def workday_client(api_statuses: list[int], page: str | int = 404, retry_after: str | None = None):
+    """The API answers with api_statuses in order (200 = the fixture); the job page answers with `page`."""
+    calls: list[httpx.Request] = []
+    statuses = iter(api_statuses)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if str(request.url).startswith(WD_API):
+            code = next(statuses)
+            if code == 200:
+                return httpx.Response(200, json=load("workday_job.json"))
+            return httpx.Response(code, headers={"Retry-After": retry_after} if retry_after else {})
+        if str(request.url) == WD_URL:
+            if isinstance(page, int):
+                return httpx.Response(page)
+            return httpx.Response(200, text=page, headers={"content-type": "text/html", "set-cookie": "wd=1; Path=/"})
+        return httpx.Response(404)
+    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True), calls
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    slept: list[float] = []
+    monkeypatch.setattr(fetch, "_sleep", slept.append)
+    return slept
+
+
+def test_workday_429_loads_the_page_then_retries_like_a_browser(waits):
+    c, calls = workday_client([429, 200], page="<html><body>shell</body></html>")
+    p = fetch._workday(WD_URL, c)
+    assert p.source == "workday" and p.company == "Example Systems"
+    assert [str(r.url) for r in calls] == [WD_API, WD_URL, WD_API]
+    retry = calls[-1]
+    assert retry.headers["Referer"] == WD_URL and retry.headers["Origin"] == "https://bmoish.wd3.myworkdayjobs.com"
+    assert "wd=1" in retry.headers.get("cookie", "")  # the page's cookie rides along
+    assert waits == [2.0]
+
+
+def test_workday_honors_retry_after_but_caps_it(waits):
+    c, _ = workday_client([429, 429, 200], retry_after="120")
+    fetch._workday(WD_URL, c)
+    assert waits == [20.0, 20.0]
+
+
+def test_workday_falls_back_to_the_pages_json_ld(waits):
+    c, _ = workday_client([429, 429, 429], page=load("jsonld_page.html"))
+    p = fetch._workday(WD_URL, c)
+    assert p.source == "workday-page" and p.title == "Software Engineer, Early Career"
+    assert p.company == "Example Careers Inc"
+    assert waits == [2.0, 6.0]
+
+
+def test_workday_still_429_with_no_usable_page_reports_the_error(waits):
+    c, calls = workday_client([429, 429, 429], page=503)
+    with pytest.raises(httpx.HTTPStatusError, match="429"):
+        fetch._workday(WD_URL, c)
+    assert len(calls) == 4  # first try, page, two retries: bounded, never a loop
+
+
+def test_workday_other_errors_are_not_retried(waits):
+    c, calls = workday_client([404])
+    with pytest.raises(httpx.HTTPStatusError, match="404"):
+        fetch._workday(WD_URL, c)
+    assert len(calls) == 1 and waits == []
+
+
 def test_smartrecruiters():
     url = "https://jobs.smartrecruiters.com/ExampleCo/744000012345678"
     c = client({"https://api.smartrecruiters.com/v1/companies/ExampleCo/postings/744000012345678":
@@ -138,6 +208,15 @@ def test_json_ld_fallback():
     p = fetch._generic("https://careers.example.com/job/42", c)
     assert p.source == "json-ld" and p.title == "Software Engineer, Early Career"
     assert "Company: Example Careers Inc" in p.text
+
+
+def test_json_ld_reads_location_from_a_job_location_list():
+    body = "<p>" + "Build backend services in Python and Go for our payments platform. " * 12 + "</p>"
+    ld = {"@type": "JobPosting", "title": "Software Engineer", "hiringOrganization": {"name": "Example Bank"},
+          "jobLocation": [{"address": {"addressLocality": "Oakland", "addressRegion": "CA"}}], "description": body}
+    page = f'<html><head><script type="application/ld+json">{json.dumps(ld)}</script></head><body></body></html>'
+    p = fetch._jsonld_posting("https://x.example/job/1", page)
+    assert p.location == "Oakland, CA" and "Location: Oakland, CA" in p.text and p.company == "Example Bank"
 
 
 def test_empty_js_shell_is_rejected():

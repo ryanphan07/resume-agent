@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import time
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
@@ -213,13 +214,48 @@ def _lever(url: str, c: httpx.Client) -> Posting | None:
 
 
 # ---------------------------------------------------------------- Workday
+# Some Workday tenants (BMO, Exelixis) answer a cold API call with 429 Too Many Requests even on the first request.
+# A browser gets through because it loads the job page first and carries that page's cookies and Referer into the
+# API call. So on 429/403: load the page once, wait (Retry-After, capped), retry the API with those headers, and if
+# the API still refuses, use the JobPosting JSON-LD that the page itself carries.
+WORKDAY_RETRY_STATUS = {403, 429}
+WORKDAY_WAITS = (2.0, 6.0)  # seconds before each retry, unless Retry-After says otherwise (capped at 20s)
+_sleep = time.sleep  # tests replace this
+
+
+def _retry_after(r: httpx.Response, default: float) -> float:
+    try:
+        return min(max(float(r.headers.get("Retry-After", "")), 0.0), 20.0)
+    except ValueError:
+        return default
+
+
 def _workday(url: str, c: httpx.Client) -> Posting | None:
     m = re.search(r"https?://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+?)(?:[?#]|$)", url)
     if not m:
         return None
     tenant, wd, site, rest = m.groups()
-    api = f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/{rest}"
+    origin = f"https://{tenant}.{wd}.myworkdayjobs.com"
+    api = f"{origin}/wday/cxs/{tenant}/{site}/job/{rest}"
     r = c.get(api, headers={"Accept": "application/json"})
+    page = ""
+    if r.status_code in WORKDAY_RETRY_STATUS:
+        try:
+            pr = c.get(url, headers={"Accept": "text/html,application/xhtml+xml"})
+            if pr.status_code == 200:
+                page = pr.text
+        except httpx.HTTPError:
+            pass
+        browser_like = {"Accept": "application/json", "Referer": url, "Origin": origin}
+        for wait in WORKDAY_WAITS:
+            _sleep(_retry_after(r, wait))
+            r = c.get(api, headers=browser_like)
+            if r.status_code not in WORKDAY_RETRY_STATUS:
+                break
+        if r.status_code in WORKDAY_RETRY_STATUS and page:
+            p = _jsonld_posting(url, page, "workday-page")
+            if p:
+                return p
     r.raise_for_status()
     data = r.json()
     info = data.get("jobPostingInfo", {})
@@ -266,11 +302,8 @@ def _smartrecruiters(url: str, c: httpx.Client) -> Posting | None:
 
 
 # ---------------------------------------------------------------- generic
-def _generic(url: str, c: httpx.Client) -> Posting | None:
-    r = c.get(url)
-    r.raise_for_status()
-    raw = r.text
-    # schema.org JobPosting (Google Careers, Amazon and many company sites embed it)
+def _jsonld_posting(url: str, raw: str, source: str = "json-ld") -> Posting | None:
+    """The schema.org JobPosting a page embeds (Google Careers, Amazon, Workday job pages and many company sites)."""
     for blob in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', raw, re.S | re.I):
         try:
             data = json.loads(blob.strip())
@@ -279,13 +312,27 @@ def _generic(url: str, c: httpx.Client) -> Posting | None:
         for d in data if isinstance(data, list) else data.get("@graph", [data]):
             if isinstance(d, dict) and d.get("@type") == "JobPosting":
                 org = d.get("hiringOrganization") or {}
-                head = f"{d.get('title', '')}\nCompany: {org.get('name', '') if isinstance(org, dict) else ''}\n\n"
+                company = org.get("name", "") if isinstance(org, dict) else ""
+                loc = d.get("jobLocation") or {}
+                if isinstance(loc, list):
+                    loc = loc[0] if loc else {}
+                addr = loc.get("address", {}) if isinstance(loc, dict) else {}
+                where = ", ".join(x for x in (addr.get("addressLocality", ""), addr.get("addressRegion", ""))
+                                  if isinstance(x, str) and x) if isinstance(addr, dict) else ""
+                head = f"{d.get('title', '')}\nCompany: {company}\n" + (f"Location: {where}\n" if where else "") + "\n"
                 try:
-                    return _finish(url, head + html_to_text(html.unescape(d.get("description", ""))), "json-ld",
-                                   title=d.get("title", ""))
+                    return _finish(url, head + html_to_text(html.unescape(d.get("description", ""))), source,
+                                   title=d.get("title", ""), company=company, location=where)
                 except FetchError:
                     pass
-    return _finish(url, html_to_text(raw), "html")
+    return None
+
+
+def _generic(url: str, c: httpx.Client) -> Posting | None:
+    r = c.get(url)
+    r.raise_for_status()
+    raw = r.text
+    return _jsonld_posting(url, raw) or _finish(url, html_to_text(raw), "html")
 
 
 STRATEGIES = [_greenhouse, _ashby, _lever, _workday, _oracle, _smartrecruiters, _generic]

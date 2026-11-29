@@ -520,6 +520,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.11: Workday postings that answer 429**
+- Some Workday sites (BMO, Exelixis) refuse a cold API call with `429 Too Many Requests`. The fetcher now loads the
+  job page first, waits (it honors Retry-After, capped at 20 seconds), and retries the API twice the way a browser
+  would, with the page's cookies and Referer. If the API still refuses, it reads the posting from the page's own
+  JobPosting data. Other errors are not retried, and a job still blocked after that falls back to reading it in Chrome.
+
 **v9.10: the night job keeps its own trace**
 - `prep` now writes `jobs\prep_trace.log` itself, line by line: a dated header for each run, each step and job as it
   starts, and how the run ended (finished, or stopped by a console close, sign-out, shutdown, or Ctrl+C). The
