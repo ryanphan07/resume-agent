@@ -72,8 +72,63 @@ STEP_HELP = {
 }
 
 
+_TRACE = None  # the night job's own log file (jobs/prep_trace.log), written as it goes; see _start_trace
+
+
 def out(msg: str = "") -> None:
     print(msg, flush=True)
+    trace(msg)
+
+
+def trace(msg: str) -> None:
+    """Also write to the night job's trace file, when one is open. Never lets a logging error stop the run."""
+    if _TRACE is not None:
+        try:
+            _TRACE.write(f"{datetime.now():%H:%M:%S} {msg}\n")
+        except (OSError, ValueError):
+            pass
+
+
+def _start_trace(cfg) -> None:
+    """The scheduled task appends prep's output to jobs/prep.log through PowerShell, and when the task is killed
+    (exit code 0xC000013A: console closed, sign-out, shutdown) that output is lost with it. This file is written by
+    Python itself, line by line, with a dated header, the job being worked on, and how the run ended (v9.10)."""
+    global _TRACE
+    import atexit
+    import faulthandler
+    import signal
+    p = cfg.jobs_dir / "prep_trace.log"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if p.exists() and p.stat().st_size > 2_000_000:  # keep it small: start over past about 2 MB
+            p.replace(p.with_suffix(".old.log"))
+        _TRACE = open(p, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        return
+    _TRACE.write(f"\n=== prep started {datetime.now():%Y-%m-%d %H:%M:%S} (pid {os.getpid()}, "
+                 f"{'console' if sys.stdout.isatty() else 'output redirected'}) ===\n")
+    faulthandler.enable(file=_TRACE)  # a hard crash still leaves a traceback here
+    state = {"ended": False}
+
+    def ended(how: str) -> None:
+        if not state["ended"]:
+            state["ended"] = True
+            trace(f"=== prep ended: {how} ===")
+
+    atexit.register(lambda: ended("finished normally"))
+
+    def on_signal(signum, _frame):
+        name = {getattr(signal, "SIGBREAK", -1): "SIGBREAK (console closed, sign-out, shutdown, or Ctrl+Break)",
+                signal.SIGTERM: "SIGTERM", signal.SIGINT: "SIGINT (Ctrl+C)"}.get(signum, str(signum))
+        ended(f"stopped by {name}")
+        raise SystemExit(128 + signum)  # unwinds, so the held job (prep.json) is released
+
+    for sig in ("SIGBREAK", "SIGTERM", "SIGINT"):
+        if hasattr(signal, sig):
+            try:
+                signal.signal(getattr(signal, sig), on_signal)
+            except (OSError, ValueError):
+                pass
 
 
 def ctx(cfg: Config):
@@ -2484,8 +2539,13 @@ def today_count(store) -> int:
 
 
 def cmd_prep(a, cfg):
+    _start_trace(cfg)
     try:
         _prep(a, cfg)
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        trace("crashed:\n" + traceback.format_exc())
+        raise
     finally:
         (Store(cfg).dir / "prep.json").unlink(missing_ok=True)  # never leave a job held by the night job
     _prep_extras(cfg)
@@ -2546,9 +2606,11 @@ def _prep(a, cfg):
     env.pop("ANTHROPIC_API_KEY", None)  # always use the Pro plan login
     swept = ""
     if a.refill:
+        trace("step: job-board sweep")
         swept = maybe_sweep(cfg, {k: v for k, v in env.items() if k != "RESUME_AGENT_POINTER"})
     alerts_line, prio = "", []
     if a.refill:
+        trace("step: job-alert emails and top-choice postings")
         alerts_line, prio = _alerts_and_priority(cfg, store)
         store = Store(cfg)
     if a.refill and len(store.queue()) < cfg.queue_low:
@@ -2564,6 +2626,7 @@ def _prep(a, cfg):
             os.environ["RESUME_AGENT_POINTER"] = "current"
 
     # ---- Pass 1: no Claude.
+    trace("step: migrations and Google Sheet pull")
     migrate(cfg, quiet=True)
     pull_sheet(store)
     interactive = store.current()
@@ -2580,6 +2643,7 @@ def _prep(a, cfg):
                 to_write.append(r["id"])
             continue
         (Store(cfg).dir / "prep.json").unlink(missing_ok=True)
+        trace(f"pass 1: {r.get('company')} | {r.get('role')} ({r.get('url', '')[:120]})")
         job = use_prep_pointer(open_job, Store(cfg), r)
         why = pre_apply_skip(cfg, Store(cfg), job)
         if why:
@@ -2635,6 +2699,7 @@ def _prep(a, cfg):
     if claude and not a.no_write:
         for jid in to_write:
             j = Store(cfg).find_job(jid)
+            trace(f"answers/cover letter: {j.company if j else jid}")
             if j and write_for_job(cfg, claude, j, env, model="sonnet").get("status") == "limit":
                 break
 

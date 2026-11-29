@@ -273,7 +273,7 @@ you to paste them at apply time.
 - More or fewer per night: `night_custom` in `config.toml`. `prepjobs 15` runs it now with 15. Each custom resume
   uses Claude usage, even at night.
 - Runs only while you're logged in; a missed night runs at your next login.
-- Log: `jobs\prep.log`.
+- Log: `jobs\prep.log`, plus `jobs\prep_trace.log` (timestamped; shows how far a run got if it was stopped).
 - Run it now: `prepjobs`.
 - Turn it off: `Unregister-ScheduledTask "resume-agent nightly prep"`. Turn it back on: re-run `setup.ps1`.
 
@@ -519,6 +519,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.10: the night job keeps its own trace**
+- `prep` now writes `jobs\prep_trace.log` itself, line by line: a dated header for each run, each step and job as it
+  starts, and how the run ended (finished, or stopped by a console close, sign-out, shutdown, or Ctrl+C). The
+  scheduled task's `jobs\prep.log` comes through PowerShell, so a killed run (exit code 3221225786, `0xC000013A`)
+  used to leave nothing behind. A stopped run also releases the job it was holding.
 
 **v9.9: readable `jobusage`**
 - Long stage names ("referral / interview / strategy") no longer run into the model column, the table ends with a

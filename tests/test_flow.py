@@ -184,3 +184,35 @@ def test_manual_done_records_an_application_made_outside_the_agent(workspace, cf
                                       "--url", "https://example.com/j/9")
     with open(Store(cfg).applied_p, newline="", encoding="utf-8") as f:
         assert [r["source"] for r in csv.DictReader(f)] == ["manual"]
+
+
+def test_night_job_writes_its_own_trace(workspace, cfg, capsys, monkeypatch):
+    """v9.10: prep keeps jobs/prep_trace.log itself (dated header, each job, how it ended), so a run the scheduled
+    task kills still shows how far it got. Signal handlers are recorded here, not installed in the test process."""
+    import faulthandler
+    import signal
+    handlers = {}
+    monkeypatch.setattr(signal, "signal", lambda sig, fn: handlers.__setitem__(sig, fn))
+    monkeypatch.setattr(agent, "_TRACE", None)
+    monkeypatch.setattr(agent.shutil, "which", lambda name: None)  # no Claude, so no pass 2
+    monkeypatch.setattr(agent, "pull_sheet", lambda store: 0)
+    seed_queue(cfg, ("Alpha", 5))
+    try:
+        cli(capsys, "prep")
+        log = (workspace / "jobs" / "prep_trace.log").read_text(encoding="utf-8")
+        assert "=== prep started " in log and "output redirected" in log
+        assert "step: migrations and Google Sheet pull" in log
+        assert "pass 1: Alpha | SWE (https://example.com/jobs/0)" in log
+        assert "Pass 1 (no Claude):" in log                     # everything out() prints is in the trace too
+        assert not (workspace / "jobs" / "prep.json").exists()  # the held job is released
+
+        # A console-close / sign-out signal is recorded and unwinds (so cleanup runs) instead of vanishing.
+        assert signal.SIGTERM in handlers
+        with pytest.raises(SystemExit):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+        log = (workspace / "jobs" / "prep_trace.log").read_text(encoding="utf-8")
+        assert "=== prep ended: stopped by SIGTERM ===" in log
+    finally:
+        faulthandler.disable()
+        if agent._TRACE:
+            agent._TRACE.close()
