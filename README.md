@@ -19,6 +19,8 @@ My personal files (experience bank, resumes, form answers, applications, config)
 in `data\`, `jobs\`, `resumes\`, and `config.toml`, which git ignores, and a commit hook blocks contact details,
 GPA, and tokens. The prompts are written for me, so using it yourself means supplying your own `data\` folder.
 
+License: [MIT](LICENSE).
+
 ## Setup (one time, PowerShell)
 
 ```powershell
