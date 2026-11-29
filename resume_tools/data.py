@@ -186,6 +186,28 @@ def company_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
+_SUFFIXES = {"the", "inc", "llc", "corp", "corporation", "co", "ltd", "technologies", "technology", "labs", "systems",
+             "group", "holdings"}
+
+
+def company_words(s: str) -> list[str]:
+    s = re.sub(r"\(.*?\)|~~", "", (s or "").lower())
+    return [w for w in re.findall(r"[a-z0-9]+", s) if w not in _SUFFIXES]
+
+
 def same_company(a: str, b: str) -> bool:
+    """Same employer? Equal names (ignoring case, punctuation, spacing, and suffixes like Inc or Labs), or the
+    shorter name (4+ characters) spelled by whole consecutive words of the longer one: "Amazon" = "Amazon Web
+    Services", "DoorDash" = "Door Dash Labs". Since v9.8 a name inside one word no longer counts, so "Meta" is not
+    "Metabase" and the word "data" is not "Databricks"."""
     ka, kb = company_key(a), company_key(b)
-    return bool(ka and kb) and (ka == kb or (len(min(ka, kb, key=len)) >= 4 and (ka in kb or kb in ka)))
+    if not (ka and kb):
+        return False
+    if ka == kb:
+        return True
+    short, long_ = (a, b) if len(ka) <= len(kb) else (b, a)
+    key = company_key(short)
+    if len(key) < 4:
+        return False
+    words = company_words(long_)
+    return any("".join(words[i:j]) == key for i in range(len(words)) for j in range(i + 1, len(words) + 1))

@@ -520,6 +520,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.8: company names match by whole words**
+- "Same company" checks (already applied here, company limits, `/track`, referral contacts) now match a shorter name
+  only by whole words of the longer one: "Amazon" still matches "Amazon Web Services", but "Meta" no longer matches
+  "Metabase", and a word like "data" in a `/track` note no longer matches Databricks. Checked against your current
+  company rules and applications: nothing there changes. 160 tests now.
+
 **v9.7: a test suite, CI, and three fixes it found**
 - 148 pytest tests on synthetic data (`tests\`), run by GitHub Actions on every push: Ubuntu with pdflatex (real
   compiles) and Windows. Nothing changes in how you use the agent; `pip install -r requirements-dev.txt` and

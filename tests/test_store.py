@@ -110,3 +110,34 @@ def test_parse_rules_and_company_matching():
     assert data.same_company("Amazon", "Amazon Web Services")  # contained names of 4+ characters match
     assert not data.same_company("IBM", "IBMX")                 # ...shorter ones must match exactly
     assert not data.same_company("", "")
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Amazon", "Amazon Web Services"),
+    ("DoorDash", "Door Dash Labs"),
+    ("Disney", "The Walt Disney Company"),
+    ("Google", "Google LLC"),
+    ("OpenAI", "Open AI"),
+    ("Robinhood", "Robinhood Markets, Inc."),
+])
+def test_same_company_matches_whole_words(a, b):
+    assert data.same_company(a, b) and data.same_company(b, a)
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Meta", "Metabase"),         # v9.8: a name inside one word is a different company
+    ("data", "Databricks"),       # /track matches each word Ryan types against company names
+    ("Scale", "Scaleway"),
+    ("Snap", "Snapdragon Labs"),
+    ("AI", "Scale AI"),           # names under 4 characters must match exactly
+])
+def test_same_company_rejects_partial_words(a, b):
+    assert not data.same_company(a, b) and not data.same_company(b, a)
+
+
+def test_track_style_word_match_no_longer_hits_unrelated_companies(cfg):
+    st = Store(cfg)
+    for i, c in enumerate(["Databricks", "Metabase", "Meta"]):
+        st.add_applied({"id": str(i), "company": c, "date_applied": date.today().isoformat()})
+    assert [r["company"] for r in st.prior_applications("Meta Platforms")] == ["Meta"]
+    assert st.prior_applications("data") == []
