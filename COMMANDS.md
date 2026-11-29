@@ -142,6 +142,7 @@ Withdrawn, No Response.
 | `jobagent` | Opens Claude Code with the browser, for anything custom | yes |
 | `updatesheet` | Pushes a new version of the Sheet's script (after updates that change `google\tracker.gs`); then run setupInbox in the editor | none |
 | `python -m resume_tools doctor` | Checks the setup (Python packages, LaTeX, Claude Code, Sheet) | none |
+| `python -m resume_tools importdata [zip]` | Installs a `resume_update_*.zip` from a Claude chat into data\ (newest in Downloads by default), backs up what it replaces, and re-checks all 7 resumes | none |
 | `python -m resume_tools publiccheck` | Checks that nothing git tracks has your email, phone, GPA, address, or a token (the repo is public); the commit hook runs it on every commit | none |
 | `python -m resume_tools localllm status` | Whether the local model (Gemma) is set up | none |
 

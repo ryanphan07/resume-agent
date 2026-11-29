@@ -522,6 +522,10 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 **v9.4: pgvector, RAG, and stored procedures are true now**
 - `pgvector`, `RAG`, and `Stored Procedures` are no longer forbidden terms (GC Wrapped and GoFundMe made them true).
   `agentupdate` removes them from your `config.toml` automatically.
+- New `importdata`: when a Claude chat updates your bank or resumes, it hands you a `resume_update_*.zip` (personal
+  files never go through the public repo). `python -m resume_tools importdata` installs the newest one from
+  Downloads into `data\`, saves the replaced files under `data\archive\before_<date>\`, and re-checks all 7
+  base and archetype resumes.
 
 **v9.3: the repo is public**
 - `tools\go_public.ps1` (run once) replaced the GitHub repo with a public one that has a single clean commit,

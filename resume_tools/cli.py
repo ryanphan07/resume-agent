@@ -3659,6 +3659,11 @@ def main(argv=None):
     hk.add_argument("--status", action="store_true")
     hk.set_defaults(fn=cmd_handshake)
 
+    from .importdata import cmd_importdata
+    im = sub.add_parser("importdata", help="install a resume_update_*.zip from a Claude chat into data/ (backs up first)")
+    im.add_argument("zip", nargs="?", help="path to the zip (default: the newest resume_update_*.zip in Downloads)")
+    im.set_defaults(fn=cmd_importdata)
+
     from .publiccheck import cmd_publiccheck
     pc = sub.add_parser("publiccheck", help="check that everything git tracks is safe to publish (no personal data)")
     pc.add_argument("--staged", action="store_true", help="check only the staged changes (used by the commit hook)")
