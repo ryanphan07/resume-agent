@@ -94,15 +94,23 @@ def report(root: Path, days: int, applications: int, out=print) -> None:
     total = sum(sum(r[:4]) for r in rows.values()) or 1
     out(f"Claude Code usage in this folder, last {days} days ({len(sessions)} sessions, {applications} applications "
         f"recorded in that time). Tokens in thousands.\n")
-    out(f"  {'stage':22}{'model':8}{'sessions':>9}{'calls':>7}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}{'share':>7}")
+    # Columns sized to the longest stage name, with a space before every column (v9.9: names over 22 characters
+    # used to run into the model column, e.g. "referral / interview /opus").
+    w = max(len("stage"), *(len(kind) for kind, _ in rows)) + 2
+    out(f"  {'stage':{w}}{'model':8}{'sessions':>9}{'calls':>7}{'input':>9}{'cache wr':>10}{'cache rd':>10}{'output':>9}{'share':>7}")
+    k = lambda n: f"{n / 1000:,.0f}"
     for (kind, fam), r in sorted(rows.items(), key=lambda kv: -sum(kv[1][:4])):
-        k = lambda n: f"{n / 1000:,.0f}"
-        out(f"  {kind[:22]:22}{fam[:8]:8}{count[kind]:>9}{r[4]:>7}{k(r[0]):>9}{k(r[1]):>10}{k(r[2]):>10}{k(r[3]):>9}"
+        out(f"  {kind:{w}}{fam[:7]:8}{count[kind]:>9}{r[4]:>7}{k(r[0]):>9}{k(r[1]):>10}{k(r[2]):>10}{k(r[3]):>9}"
             f"{100 * sum(r[:4]) / total:>6.0f}%")
+    t = [sum(r[i] for r in rows.values()) for i in range(5)]
+    out(f"  {'total':{w}}{'':8}{len(sessions):>9}{t[4]:>7}{k(t[0]):>9}{k(t[1]):>10}{k(t[2]):>10}{k(t[3]):>9}{100:>6}%")
     if applications:
         per = {}
         for (kind, fam), r in rows.items():
             per[fam] = per.get(fam, 0) + sum(r[:4])
         out("\n  Per application: " + ", ".join(f"{fam} {v / applications / 1000:,.0f}k" for fam, v in sorted(per.items())))
+    else:
+        out("\n  No applications were recorded in this window, so there is no per-application number. Run it again "
+            "with --days covering a batch of applications (for example jobusage --days 14).")
     out("\nCache reads are the cheapest kind of input, but they still count toward plan limits, and Opus counts more "
         "than Sonnet, which counts more than Haiku. The biggest rows are where savings come from.")

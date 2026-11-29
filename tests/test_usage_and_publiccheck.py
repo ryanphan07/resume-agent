@@ -75,6 +75,23 @@ def test_report_totals_and_per_application(tmp_path, monkeypatch):
     text = "\n".join(lines)
     assert "2 sessions, 2 applications" in text
     assert "Per application: opus 2k, sonnet 2k" in text
+    # Long stage names keep a space before the model column (v9.9), and a total row closes the table.
+    assert "  custom tailoring (calls)  opus" in text
+    assert any(l.startswith("  total ") and l.rstrip().endswith("100%") for l in lines)
+
+
+def test_report_without_applications_says_why_there_is_no_per_application_number(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    logs = home / ".claude" / "projects" / "x-resume-agent"
+    logs.mkdir(parents=True)
+    monkeypatch.setattr(usage.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(usage, "datetime", _Frozen)
+    write_session(logs / "a.jsonl", "REFERRAL-TASK", [("m1", "claude-opus-4-1", u(10, 0, 0, 5))])
+    lines: list[str] = []
+    usage.report(tmp_path / "resume-agent", days=30, applications=0, out=lines.append)
+    text = "\n".join(lines)
+    assert "referral / interview / strategy  opus" in text
+    assert "Per application" not in text and "No applications were recorded" in text
 
 
 class _Frozen(usage.datetime):

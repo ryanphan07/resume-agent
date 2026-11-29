@@ -520,6 +520,11 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.9: readable `jobusage`**
+- Long stage names ("referral / interview / strategy") no longer run into the model column, the table ends with a
+  total row, and with no applications in the window it says so and suggests `jobusage --days 14` instead of leaving
+  the per-application line out silently.
+
 **v9.8: company names match by whole words**
 - "Same company" checks (already applied here, company limits, `/track`, referral contacts) now match a shorter name
   only by whole words of the longer one: "Amazon" still matches "Amazon Web Services", but "Meta" no longer matches
