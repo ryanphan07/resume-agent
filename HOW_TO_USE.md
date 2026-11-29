@@ -519,6 +519,10 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.4: pgvector, RAG, and stored procedures are true now**
+- `pgvector`, `RAG`, and `Stored Procedures` are no longer forbidden terms (GC Wrapped and GoFundMe made them true).
+  `agentupdate` removes them from your `config.toml` automatically.
+
 **v9.3: the repo is public**
 - `tools\go_public.ps1` (run once) replaced the GitHub repo with a public one that has a single clean commit,
   authored with your GitHub noreply email. The old history stays on this PC only (branch `old-private-history`).

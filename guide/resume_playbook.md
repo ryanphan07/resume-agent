@@ -44,7 +44,7 @@ Sources are listed at the end. Last researched Nov 13, 2026 (sections 9-10 added
   by role).
 - Projects: 2-3 substantial builds beat many small ones; class projects must be presented honestly as class
   projects [11]. Ryan's CS 161 entry says "Co-designed" and links nothing, which is correct.
-- Clubs only with leadership roles [11]. Ryan's Head Coordinator role qualifies and shows scope (57 members, revenue).
+- Clubs only with leadership roles [11]. Ryan's Head Coordinator role qualifies and shows scope (75 members, revenue).
 - One page, strictly. Fill space with stronger work, not spacing [11].
 
 ## 6. Skills section

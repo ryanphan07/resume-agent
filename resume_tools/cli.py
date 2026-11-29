@@ -682,8 +682,34 @@ MIGRATIONS = [  # (old, new) text fixes Ryan confirmed, applied once to his data
 ]
 
 
+NOW_TRUE_TERMS = ["pgvector", "RAG", "Stored Procedures"]  # became true (GC Wrapped, GoFundMe); confirmed 2026-11-28
+
+
+def migrate_config(quiet: bool = False) -> bool:
+    """Remove terms that became true from config.toml's forbidden_terms (idempotent)."""
+    p = Path(__file__).resolve().parent.parent / "config.toml"
+    if not p.exists():
+        return False
+    t = p.read_text(encoding="utf-8")
+    m = re.search(r"(?ms)^forbidden_terms\s*=\s*\[(.*?)\]", t)
+    if not m:
+        return False
+    body = m.group(1)
+    new = body
+    for term in NOW_TRUE_TERMS:
+        new = re.sub(r'\s*"' + re.escape(term) + r'"\s*,?', "", new)
+    new = re.sub(r",(\s*)\n", r",\n", new)
+    if new == body:
+        return False
+    p.write_text(t[:m.start(1)] + new + t[m.end(1):], encoding="utf-8")
+    if not quiet:
+        out("config.toml: " + ", ".join(NOW_TRUE_TERMS) + " are no longer forbidden terms (now true per your bank).")
+    return True
+
+
 def migrate(cfg, quiet: bool = False) -> int:
     """Apply MIGRATIONS to data/*.tex, data/archetypes/*.tex, the bank, and saved answers (idempotent, no Claude)."""
+    migrate_config(quiet)
     files = [*cfg.data_dir.glob("*.tex"), *(cfg.data_dir / "archetypes").glob("*.tex"),
              cfg.data_dir / "experience_bank.md", cfg.data_dir / "application_answers.md"]
     changed = 0
