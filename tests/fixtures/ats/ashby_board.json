@@ -1,0 +1,20 @@
+{
+ "jobs": [
+  {
+   "id": "11111111-2222-3333-4444-555555555555",
+   "title": "Other Role",
+   "location": "Remote",
+   "descriptionPlain": "x"
+  },
+  {
+   "id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+   "title": "Software Engineer, New Grad",
+   "location": "San Francisco",
+   "workplaceType": "Hybrid",
+   "compensation": {
+    "compensationTierSummary": "$140K \u2013 $170K"
+   },
+   "descriptionPlain": "You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. "
+  }
+ ]
+}

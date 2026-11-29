@@ -512,12 +512,25 @@ google\        tracker.gs + appsscript.json (the Google Sheet script)
 .claude\       slash commands (skills), the recruiter-reviewer, permissions, safety hook
 config.toml    folders, job-search settings, forbidden terms, screenshot budget
 setup.ps1      one-time setup (safe to re-run)
+tests\         pytest suite on synthetic data (python -m pytest; CI runs it on every push)
 README.md      short overview;  HOW_TO_USE.md  this guide
 ```
 
 ---
 
 ## 13. Change log
+
+**v9.7: a test suite, CI, and three fixes it found**
+- 148 pytest tests on synthetic data (`tests\`), run by GitHub Actions on every push: Ubuntu with pdflatex (real
+  compiles) and Windows. Nothing changes in how you use the agent; `pip install -r requirements-dev.txt` and
+  `python -m pytest` if you want to run them yourself.
+- Fixed: postings fetched as HTML (Greenhouse, Workday, Oracle, SmartRecruiters, Lever lists, and plain pages) glued a
+  list's last item to the heading after it ("...projectsPreferred qualifications"). That hid keywords and could put a
+  "Preferred" section under the required one, so a preferred "3+ years" was screened as skip-worthy. Block elements
+  now break on both sides, table cells keep a space, and legal boilerplate is trimmed paragraph by paragraph as
+  intended.
+- Fixed: `park` either crashed or bumped every job in the list (reversing its order) when the parked job was already
+  in the list. Now only the parked job moves to the top.
 
 **v9.6: agentupdate installs chat updates for you**
 - When a Claude chat changes your bank or resumes, download its `resume_update_*.zip` to Downloads and run

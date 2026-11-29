@@ -1,0 +1,12 @@
+{
+ "items": [
+  {
+   "Title": "Software Developer 1",
+   "PrimaryLocation": "Redwood City, CA",
+   "ExternalDescriptionStr": "<h2>About the role</h2><p>You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions.</p><h3>Minimum qualifications</h3><ul><li>Bachelor's degree in Computer Science or equivalent</li><li>Experience with Python, SQL, or Go from internships, coursework, or projects</li></ul><h3>Preferred qualifications</h3><ul><li>Experience with FastAPI or React</li></ul><p>The base pay range for this role is $130,000 - $160,000 per year.</p><p>We are an equal opportunity employer and consider applicants without regard to race, sex, or any other protected characteristic.</p>",
+   "ExternalResponsibilitiesStr": "<p>Build services.</p>",
+   "ExternalQualificationsStr": "<p>B.S. in CS.</p>",
+   "CorporateDescriptionStr": ""
+  }
+ ]
+}

@@ -65,20 +65,32 @@ def html_to_text(raw: str) -> str:
     soup = BeautifulSoup(raw, "html.parser")
     for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header", "form"]):
         tag.decompose()
+    # Break on both sides of block elements. Breaking only after them glued a list's last item to the heading
+    # that followed it ("...projectsPreferred qualifications"), which hid keywords and put a "Preferred" section's
+    # lines under the required one, so a preferred "3+ years" was screened as a hard requirement.
     for li in soup.find_all("li"):
         li.insert_before("\n- ")
-    for br in soup.find_all(["br", "p", "div", "h1", "h2", "h3", "h4", "tr"]):
-        br.insert_after("\n")
+    for el in soup.find_all(["ul", "ol", "p", "div", "table", "h1", "h2", "h3", "h4", "h5", "h6"]):
+        el.insert_before("\n\n")
+        el.insert_after("\n\n")
+    for el in soup.find_all(["br", "tr"]):
+        el.insert_after("\n")
+    for el in soup.find_all(["td", "th"]):
+        el.insert_after(" ")
     text = soup.get_text()
     text = re.sub(r"[ \t\xa0]+", " ", text)
+    text = "\n".join(line.strip() for line in text.split("\n"))
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 
 
 def _finish(url: str, text: str, source: str, **kw) -> Posting:
-    text = trim_boilerplate(text.strip())
-    if len(text) < MIN_CHARS:
-        raise FetchError(f"{source}: only {len(text)} chars")
+    # The length floor detects empty JS shells, so it applies to the page as fetched, before boilerplate is trimmed
+    # (a short real posting followed by a long legal footer is still a real posting).
+    raw = text.strip()
+    if len(raw) < MIN_CHARS:
+        raise FetchError(f"{source}: only {len(raw)} chars")
+    text = trim_boilerplate(raw)
     return Posting(url=url, text=text[:MAX_CHARS], source=source, **kw)
 
 

@@ -1,0 +1,155 @@
+%-------------------------
+% Test fixture - Resume (SWE)
+% Synthetic content for the test suite (no real contact details).
+% Based on Jake Gutierrez's resume template (MIT)
+%-------------------------
+
+\documentclass[letterpaper,10pt]{article}
+
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage{marvosym}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{verbatim}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage[english]{babel}
+\usepackage{tabularx}
+\input{glyphtounicode}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Adjust margins
+\addtolength{\oddsidemargin}{-0.5in}
+\addtolength{\evensidemargin}{-0.5in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.5in}
+\addtolength{\textheight}{1.0in}
+
+\urlstyle{same}
+
+\raggedbottom
+\raggedright
+\setlength{\tabcolsep}{0in}
+
+% Sections formatting
+\titleformat{\section}{
+  \vspace{-4pt}\scshape\raggedright\large
+}{}{0em}{}[\color{black}\titlerule \vspace{-5pt}]
+
+% Ensure that generated PDF is machine readable/ATS parsable
+\pdfgentounicode=1
+
+%-------------------------
+% Custom commands
+\newcommand{\resumeItem}[1]{
+  \item\small{
+    {#1 \vspace{-2pt}}
+  }
+}
+
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-2pt}\item
+    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \textbf{#1} & #2 \\
+      \textit{\small#3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{-7pt}
+}
+
+\newcommand{\resumeProjectHeading}[2]{
+    \item
+    \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
+      \small#1 & #2 \\
+    \end{tabular*}\vspace{-7pt}
+}
+
+\newcommand{\resumeSubItem}[1]{\resumeItem{#1}\vspace{-4pt}}
+
+\renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
+
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+
+%-------------------------------------------
+%%%%%%  RESUME STARTS HERE  %%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{document}
+
+%----------HEADING----------
+\begin{center}
+    \textbf{\Huge \scshape Ryan Phan} \\ \vspace{1pt}
+    \small +1 (555) 555-0100 $|$ \href{mailto:candidate@example.com}{\underline{candidate@example.com}} $|$
+    \href{https://github.com/example}{\underline{github.com/example}} $|$ Berkeley, CA
+\end{center}
+
+
+%-----------EDUCATION-----------
+\section{Education}
+  \resumeSubHeadingListStart
+    \resumeSubheading
+      {Example University}{Berkeley, CA}
+      {B.A. in Computer Science}{Aug 2025 -- May 2027 (Expected)}
+      \resumeItemListStart
+        \resumeItem{\textbf{Coursework:} Data Structures, Algorithms, Database Systems, Computer Security}
+      \resumeItemListEnd
+  \resumeSubHeadingListEnd
+
+
+%-----------EXPERIENCE-----------
+\section{Experience}
+  \resumeSubHeadingListStart
+
+    \resumeSubheading
+      {Data Platform Intern}{May 2026 -- Aug 2026}
+      {GoFundMe}{San Francisco, CA}
+      \resumeItemListStart
+        \resumeItem{Built a Python/FastAPI service with 18 REST endpoints that answers access questions for 3 accounts}
+        \resumeItem{Cut permission lookups from hours to seconds with one recursive SQL query; wrote 330+ pytest tests}
+      \resumeItemListEnd
+
+    \resumeSubheading
+      {Software Intern}{Jun 2025 -- Aug 2025}
+      {Example Startup}{Remote}
+      \resumeItemListStart
+        \resumeItem{Developed a React dashboard with draggable widgets, using memoization to cut re-renders}
+      \resumeItemListEnd
+
+  \resumeSubHeadingListEnd
+
+
+%-----------PROJECTS-----------
+\section{Projects}
+    \resumeSubHeadingListStart
+      \resumeProjectHeading
+          {\textbf{Example Pipeline} $|$ \emph{Python, PostgreSQL, Docker} $|$ \href{https://github.com/example/pipeline}{\underline{GitHub}}}{Oct 2026 -- Present}
+          \resumeItemListStart
+            \resumeItem{Engineered an idempotent PostgreSQL loader for 10,796 messages, covered by 201 data tests in CI}
+          \resumeItemListEnd
+      \resumeProjectHeading
+          {\textbf{Secure Encrypted File Sharing (CS 161)} $|$ \emph{Go}}{Mar 2026 -- Apr 2026}
+          \resumeItemListStart
+            \resumeItem{Implemented an end-to-end encrypted file client in Go that resists a malicious server}
+          \resumeItemListEnd
+    \resumeSubHeadingListEnd
+
+
+%-----------SKILLS-----------
+\section{Technical Skills}
+ \begin{itemize}[leftmargin=0.15in, label={}]
+    \small{\item{
+     \textbf{Languages}{: Python, Go, SQL, JavaScript} \\
+     \textbf{Infrastructure}{: Docker, GitHub Actions CI/CD, Linux, Git} \\
+     \textbf{Data \& Testing}{: PostgreSQL, pytest, React}
+    }}
+ \end{itemize}
+
+%-------------------------------------------
+\end{document}

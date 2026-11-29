@@ -133,5 +133,15 @@ guide\       how Claude tailors and fills forms: job_procedure.md, resume_playbo
 google\      tracker.gs + appsscript.json (the Google Sheet script; setup deploys it with clasp)
 .claude\     the slash commands, the recruiter-reviewer, permissions, and the safety hook
 config.toml  folders, job-search settings, forbidden terms
+tests\       pytest suite on synthetic data (CI runs it on Ubuntu with pdflatex and on Windows)
 HOW_TO_USE.md  the full user guide
 ```
+
+## Tests
+
+`pip install -r requirements-dev.txt`, then `python -m pytest`. The suite uses only synthetic data in
+`tests\fixtures` and a temp folder, never your `data\`, `jobs\`, or `resumes\`, and it makes no network or Claude
+calls. It covers fact traceability (every number and skill backed by the bank), the one-page and line-layout checks
+(real pdflatex compiles when LaTeX is installed), deal-breaker screening, the ATS posting parsers against recorded
+API responses, the per-job state machine through the CLI, token-usage accounting, and the publish check. GitHub
+Actions runs it on every push and pull request.

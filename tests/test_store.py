@@ -1,0 +1,112 @@
+"""Job ids, the queue, the applied list, company rules, and per-job state on disk."""
+
+from __future__ import annotations
+
+import csv
+from datetime import date, timedelta
+
+import pytest
+
+from resume_tools import data
+from resume_tools.store import Job, Store, age_penalty, effective_score, job_id, norm_url, slug
+
+
+# ------------------------------------------------------------------ ids
+@pytest.mark.parametrize("a,b", [
+    ("https://www.Boards.greenhouse.io/acme/jobs/123/", "https://boards.greenhouse.io/acme/jobs/123"),
+    ("https://jobs.lever.co/acme/abc/apply", "https://jobs.lever.co/acme/abc"),
+    ("https://acme.com/careers?gh_jid=55&utm_source=x", "https://acme.com/careers?utm_source=y&gh_jid=55"),
+])
+def test_same_posting_gets_the_same_id(a, b):
+    assert norm_url(a) == norm_url(b)
+    assert job_id(a) == job_id(b)
+
+
+def test_different_postings_get_different_ids():
+    assert job_id("https://acme.com/careers?gh_jid=55") != job_id("https://acme.com/careers?gh_jid=56")
+    assert job_id(company="Acme Inc.", role="SWE") == job_id(company="acme", role=" swe ")
+    assert len(job_id("https://x.com/1")) == 10
+
+
+def test_slug():
+    assert slug("Acme, Inc. (SF)") == "AcmeIncSF"
+    assert slug("!!!") == "Company"
+
+
+# ------------------------------------------------------------------ queue ordering
+def row(i, score, days_old=0, **kw):
+    posted = (date.today() - timedelta(days=days_old)).isoformat()
+    return {"id": f"id{i}", "company": f"Co{i}", "role": "SWE", "url": f"https://x.com/{i}", "score": str(score),
+            "date_posted": posted, **kw}
+
+
+def test_age_penalty_starts_after_a_week_and_is_capped():
+    assert age_penalty(row(1, 5, days_old=7)) == 0
+    assert age_penalty(row(1, 5, days_old=17)) == pytest.approx(1.0)
+    assert age_penalty(row(1, 5, days_old=400)) == 3.0
+    assert age_penalty({"date_posted": "not a date"}) == 0
+
+
+def test_queue_sorts_by_score_minus_age(cfg):
+    st = Store(cfg)
+    st.save_queue([row(1, 6, days_old=30), row(2, 5), row(3, 7, days_old=0)])
+    assert [r["id"] for r in st.queue()] == ["id3", "id2", "id1"]  # id1: 6 - 2.3 = 3.7
+
+
+def test_old_hand_ranked_scores_are_rescaled_once(cfg):
+    st = Store(cfg)
+    st.save_queue([row(1, 100), row(2, 99)])
+    assert all(float(r["score"]) < 50 for r in st.queue())
+    with open(st.queue_p, newline="", encoding="utf-8") as f:
+        assert all(float(r["score"]) < 50 for r in csv.DictReader(f))
+
+
+def test_add_to_queue_dedupes_and_skips_applied(cfg):
+    st = Store(cfg)
+    assert st.add_to_queue(row(1, 5))
+    assert not st.add_to_queue(row(1, 5))
+    st.add_applied({"id": "idX", "url": "https://www.x.com/2/"})
+    assert not st.add_to_queue(row(2, 5))           # same posting by URL, different id
+    assert st.add_to_queue(row(3, 1), top=True)
+    assert st.queue()[0]["id"] == "id3"
+
+
+def test_csv_writes_are_atomic_and_leave_no_temp_file(cfg):
+    st = Store(cfg)
+    st.save_queue([row(1, 5)])
+    assert st.queue_p.exists() and not st.queue_p.with_suffix(".tmp").exists()
+
+
+def test_history_skips_corrupt_lines(cfg):
+    st = Store(cfg)
+    st.log("skipped", id="a")
+    with open(st.history_p, "a", encoding="utf-8") as f:
+        f.write("{not json\n")
+    st.log("skipped", id="b")
+    assert st.skipped_ids() == {"a", "b"}
+
+
+# ------------------------------------------------------------------ company rules
+def test_rule_blocks(cfg):
+    st = Store(cfg)
+    rules = (cfg.data_dir / "company_rules.md").read_text(encoding="utf-8")
+    assert st.rule_blocks("BlockedCo Inc", rules)[0].startswith("BLOCKED until 2099-01-01")
+    assert st.rule_blocks("Capco", rules) == ["CAP NOTE (0/1 used): one application ever"]
+    st.add_applied({"id": "1", "company": "Capco", "date_applied": date.today().isoformat()})
+    assert st.rule_blocks("Capco", rules)[0].startswith("CAP REACHED (1/1)")
+    for i in range(2):
+        st.add_applied({"id": f"l{i}", "company": "Limit Co Labs", "date_applied": date.today().isoformat()})
+    assert st.rule_blocks("limitco", rules)[0].startswith("LIMIT REACHED (2/2 in 30 days)")
+    assert st.rule_blocks("Unrelated", rules) == []
+
+
+def test_parse_rules_and_company_matching():
+    r = data.parse_rules("- block: A, B Corp | until: always | why\n- limit: C | max: 3 | days: 90 | x\nnot a rule")
+    assert [x.kind for x in r] == ["block", "limit"]
+    assert r[0].names == ["A", "B Corp"] and r[0].until is None
+    assert (r[1].max, r[1].days) == (3, 90)
+    assert data.same_company("Stripe, Inc.", "stripe")
+    assert data.same_company("Databricks", "Databricks Inc (SF)")
+    assert data.same_company("Amazon", "Amazon Web Services")  # contained names of 4+ characters match
+    assert not data.same_company("IBM", "IBMX")                 # ...shorter ones must match exactly
+    assert not data.same_company("", "")

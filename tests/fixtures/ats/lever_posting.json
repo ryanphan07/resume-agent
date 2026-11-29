@@ -1,0 +1,14 @@
+{
+ "text": "Backend Engineer, University Grad",
+ "categories": {
+  "location": "Oakland, CA"
+ },
+ "descriptionPlain": "You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. You will build backend services in Python and Go that move data between PostgreSQL and our REST APIs. You will ship features with Docker and GitHub Actions, write pytest tests, and review SQL. ",
+ "lists": [
+  {
+   "text": "What you'll need",
+   "content": "<li>Python</li><li>SQL</li>"
+  }
+ ],
+ "additionalPlain": "The pay range is $120,000 - $150,000."
+}

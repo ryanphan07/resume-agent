@@ -1,0 +1,240 @@
+"""ATS posting parsers against recorded-style API responses (synthetic postings in tests/fixtures/ats).
+
+Every request goes through httpx.MockTransport, so the tests never touch the network. Each fixture has the shape
+the real public endpoint returns, which is what the parsers depend on.
+"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from resume_tools import fetch
+
+from conftest import FIXTURES
+
+ATS = FIXTURES / "ats"
+
+
+def load(name: str):
+    raw = (ATS / name).read_text(encoding="utf-8")
+    return raw if name.endswith(".html") else json.loads(raw)
+
+
+def client(routes: dict[str, object], seen: list[str] | None = None) -> httpx.Client:
+    """routes: URL prefix -> JSON body, HTML string, or an int status code. Unknown URLs get 404."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if seen is not None:
+            seen.append(url)
+        for prefix, body in routes.items():
+            if url.startswith(prefix):
+                if isinstance(body, int):
+                    return httpx.Response(body)
+                if isinstance(body, str):
+                    return httpx.Response(200, text=body, headers={"content-type": "text/html"})
+                return httpx.Response(200, json=body)
+        return httpx.Response(404)
+    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    """Route fetch's own client through a mock too, for functions that build their own."""
+    def use(routes, seen=None):
+        monkeypatch.setattr(fetch, "_client", lambda: client(routes, seen))
+    return use
+
+
+# ------------------------------------------------------------------ Greenhouse
+def test_greenhouse_board_url(no_network):
+    seen: list[str] = []
+    c = client({"https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs/4012345": load("greenhouse_job.json")}, seen)
+    p = fetch._greenhouse("https://job-boards.greenhouse.io/examplecorp/jobs/4012345", c)
+    assert p.source == "greenhouse:examplecorp"
+    assert p.title == "Software Engineer, New Grad 2027" and p.company == "Examplecorp"
+    assert p.location == "San Francisco, CA"
+    assert "- Bachelor's degree in Computer Science or equivalent" in p.text
+    assert "$130,000 - $160,000" in p.text          # pay kept
+    assert "equal opportunity" not in p.text        # legal boilerplate trimmed
+    assert seen == ["https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs/4012345?questions=true"]
+
+
+def test_greenhouse_form_questions():
+    q = fetch.format_gh_questions(load("greenhouse_job.json"))
+    lines = q.splitlines()
+    assert lines[0] == "Cover letter field: YES"
+    assert "- [required] Why do you want to work at Examplecorp? (long text)" in lines
+    assert "- [required] Will you now or in the future require sponsorship? (choose one: Yes / No)" in lines
+    assert "- Which languages do you use? (choose many: Python / Go)" in lines
+    assert "- Portfolio link (short text)" in lines
+    assert not any("First Name" in l or "Resume/CV" in l for l in lines)   # standard fields left out
+    assert lines[-1].startswith("- (voluntary demographic questions section")
+
+
+def test_greenhouse_company_site_with_gh_jid_finds_the_board_in_the_page():
+    page = '<script src="https://boards.greenhouse.io/embed/job_board/js?for=examplecorp"></script>'
+    c = client({"https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs/4012345": load("greenhouse_job.json"),
+                "https://careers.example.com/": page})
+    p = fetch._greenhouse("https://careers.example.com/jobs?gh_jid=4012345", c)
+    assert p and p.company == "Examplecorp"
+
+
+def test_greenhouse_ignores_urls_without_a_job_id():
+    assert fetch._greenhouse("https://example.com/careers", client({})) is None
+
+
+# ------------------------------------------------------------------ the other ATSs
+def test_ashby_picks_the_right_job_from_the_board():
+    url = "https://jobs.ashbyhq.com/exampleco/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    c = client({"https://api.ashbyhq.com/posting-api/job-board/exampleco": load("ashby_board.json")})
+    p = fetch._ashby(url, c)
+    assert p.title == "Software Engineer, New Grad" and p.company == "exampleco"
+    assert "Compensation: $140K – $170K" in p.text and "Workplace: Hybrid" in p.text
+
+
+def test_ashby_job_missing_from_board_returns_none():
+    url = "https://jobs.ashbyhq.com/exampleco/99999999-9999-9999-9999-999999999999"
+    c = client({"https://api.ashbyhq.com/posting-api/job-board/exampleco": load("ashby_board.json")})
+    assert fetch._ashby(url, c) is None
+
+
+def test_lever():
+    url = "https://jobs.lever.co/exampleco/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    c = client({"https://api.lever.co/v0/postings/exampleco/0f1e2d3c": load("lever_posting.json")})
+    p = fetch._lever(url, c)
+    assert p.title == "Backend Engineer, University Grad"
+    assert "Location: Oakland, CA" in p.text and "- Python" in p.text and "$120,000 - $150,000" in p.text
+
+
+def test_workday():
+    url = "https://example.wd5.myworkdayjobs.com/en-US/External/job/Santa-Clara-CA/Associate-Software-Engineer_R123"
+    c = client({"https://example.wd5.myworkdayjobs.com/wday/cxs/example/External/job/Santa-Clara-CA/"
+                "Associate-Software-Engineer_R123": load("workday_job.json")})
+    p = fetch._workday(url, c)
+    assert p.company == "Example Systems" and p.location == "Santa Clara, CA"
+    assert "Time type: Full time" in p.text
+
+
+def test_smartrecruiters():
+    url = "https://jobs.smartrecruiters.com/ExampleCo/744000012345678"
+    c = client({"https://api.smartrecruiters.com/v1/companies/ExampleCo/postings/744000012345678":
+                load("smartrecruiters_posting.json")})
+    p = fetch._smartrecruiters(url, c)
+    assert p.title == "Data Engineer I" and "Location: San Jose, CA" in p.text and "Qualifications" in p.text
+
+
+def test_oracle_hcm():
+    url = "https://abcd.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/12345"
+    c = client({"https://abcd.fa.us2.oraclecloud.com/hcmRestApi/": load("oracle_job.json")})
+    p = fetch._oracle(url, c)
+    assert p.title == "Software Developer 1" and "Build services." in p.text
+
+
+def test_json_ld_fallback():
+    c = client({"https://careers.example.com/": load("jsonld_page.html")})
+    p = fetch._generic("https://careers.example.com/job/42", c)
+    assert p.source == "json-ld" and p.title == "Software Engineer, Early Career"
+    assert "Company: Example Careers Inc" in p.text
+
+
+def test_empty_js_shell_is_rejected():
+    c = client({"https://careers.example.com/": "<html><body><div id='root'></div></body></html>"})
+    with pytest.raises(fetch.FetchError, match="only"):
+        fetch._generic("https://careers.example.com/job/42", c)
+
+
+# ------------------------------------------------------------------ fetch_posting dispatch
+def test_fetch_posting_tries_strategies_in_order_and_reports_every_failure(no_network):
+    no_network({})  # everything 404s
+    with pytest.raises(fetch.FetchError) as e:
+        fetch.fetch_posting("https://jobs.lever.co/exampleco/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+    assert "lever:" in str(e.value) and "generic:" in str(e.value)
+
+
+def test_fetch_posting_uses_the_ats_api(no_network):
+    no_network({"https://api.lever.co/v0/postings/exampleco/": load("lever_posting.json")})
+    p = fetch.fetch_posting("https://jobs.lever.co/exampleco/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+    assert p.source == "lever"
+
+
+def test_long_postings_are_capped(no_network):
+    body = "<p>" + ("Python and SQL. " * 3000) + "</p>"
+    no_network({"https://careers.example.com/": f"<html><body>{body}</body></html>"})
+    p = fetch.fetch_posting("https://careers.example.com/job/1")
+    assert p.source == "html" and len(p.text) == fetch.MAX_CHARS
+
+
+# ------------------------------------------------------------------ open / closed
+def test_check_open_greenhouse(no_network):
+    no_network({"https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs/1": {"id": 1}})
+    assert fetch.check_open("https://boards.greenhouse.io/examplecorp/jobs/1") == ("open", "greenhouse")
+    no_network({"https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs?": {"jobs": []},
+                "https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs/1": 404,
+                "https://boards-api.greenhouse.io/v1/boards/examplecorp/jobs": {"jobs": []}})
+    assert fetch.check_open("https://boards.greenhouse.io/examplecorp/jobs/1")[0] == "closed"
+
+
+def test_check_open_ashby_and_page_text(no_network):
+    no_network({"https://api.ashbyhq.com/posting-api/job-board/exampleco": load("ashby_board.json")})
+    assert fetch.check_open("https://jobs.ashbyhq.com/exampleco/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")[0] == "open"
+    assert fetch.check_open("https://jobs.ashbyhq.com/exampleco/99999999-9999-9999-9999-999999999999")[0] == "closed"
+    no_network({"https://careers.example.com/": "<p>This position has been filled. Thanks for your interest.</p>"})
+    assert fetch.check_open("https://careers.example.com/job/1")[0] == "closed"
+    no_network({"https://careers.example.com/": 410})
+    assert fetch.check_open("https://careers.example.com/job/1") == ("closed", "the page returns 410")
+
+
+# ------------------------------------------------------------------ text helpers
+def test_html_to_text_keeps_list_structure_and_drops_scripts():
+    t = fetch.html_to_text("<script>x()</script><h2>Need</h2><ul><li>Python</li><li>SQL</li></ul><p>A&nbsp;b</p>")
+    assert "x()" not in t and "- Python" in t and "- SQL" in t and "A b" in t
+
+
+def test_trim_boilerplate_keeps_pay_paragraphs():
+    text = ("Build things.\n\nWe are an equal opportunity employer.\n\n"
+            "Pay transparency policy: the salary range is $1 - $2.")
+    out = fetch.trim_boilerplate(text)
+    assert "Build things." in out and "equal opportunity" not in out and "salary range" in out
+
+
+def test_short_links_are_left_alone_unless_known():
+    assert fetch.resolve_url("https://jobs.lever.co/a/b") == "https://jobs.lever.co/a/b"
+
+
+# ------------------------------------------------------------------ regressions (v9.7)
+def test_list_end_is_not_glued_to_the_next_heading():
+    t = fetch.html_to_text("<ul><li>Python</li><li>coursework or projects</li></ul><h3>Preferred qualifications</h3>"
+                           "<ul><li>React</li></ul><p>The base pay is $1.</p>")
+    assert "projectsPreferred" not in t and "ReactThe" not in t
+    assert "\nPreferred qualifications\n" in t
+
+
+def test_preferred_years_in_html_are_not_a_hard_skip():
+    # Before v9.7 the "Preferred" heading was glued to the previous list item, so its lines were read as required
+    # and autopilot would have skipped this posting.
+    from resume_tools.screen import scan
+    html = ("<h3>Minimum qualifications</h3><ul><li>Bachelor's degree in Computer Science</li></ul>"
+            "<h3>Preferred qualifications</h3><ul><li>3+ years of professional experience with Kubernetes</li></ul>")
+    s = scan(fetch.html_to_text(html), "Software Engineer")
+    assert s.hard == []
+    assert [l for l, _ in s.soft] == ["3+ years of experience (preferred)"]
+
+
+def test_paragraphs_are_separated_so_boilerplate_trims():
+    t = fetch.trim_boilerplate(fetch.html_to_text(
+        "<p>Build services in Go.</p><p>We are an equal opportunity employer.</p><p>Pay: $100,000 - $120,000.</p>"))
+    assert t == "Build services in Go.\n\nPay: $100,000 - $120,000."
+
+
+def test_table_cells_keep_a_space():
+    assert "Python Go" in fetch.html_to_text("<table><tr><td>Python</td><td>Go</td></tr></table>")
+
+
+def test_short_posting_with_a_long_legal_footer_still_fetches():
+    body = "Build services in Go and Python. " * 8
+    footer = "We are an equal opportunity employer without regard to race or sex. " * 10
+    p = fetch._finish("u", body + "\n\n" + footer, "test")
+    assert "equal opportunity" not in p.text and p.text.startswith("Build services")
