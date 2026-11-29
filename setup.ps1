@@ -244,7 +244,7 @@ function jobfresh     { Set-Location `$ResumeDir; python -m resume_tools fresh @
 function stories      { Set-Location `$ResumeDir; python -m resume_tools stories @args }
 function discover     { Set-Location `$ResumeDir; python -m resume_tools discover @args }
 function handshake    { Set-Location `$ResumeDir; python -m resume_tools handshake @args }
-function agentupdate  { Set-Location `$ResumeDir; git pull --ff-only; if (`$LASTEXITCODE -eq 0) { powershell -ExecutionPolicy Bypass -File .\setup.ps1; python -m resume_tools doctor; Write-Host "Updated to: `$(git describe --tags --always). Open a new window if new shortcuts were added." } }
+function agentupdate  { Set-Location `$ResumeDir; git pull --ff-only; if (`$LASTEXITCODE -eq 0) { powershell -ExecutionPolicy Bypass -File .\setup.ps1; python -m resume_tools doctor; python -m resume_tools importdata --if-new; Write-Host "Updated to: `$(git describe --tags --always). Open a new window if new shortcuts were added." } }
 function interviews   { Set-Location `$ResumeDir; python -m resume_tools interviews @args }
 function interview    { Set-Location `$ResumeDir; python -m resume_tools interview @args }
 function debrief      { Set-Location `$ResumeDir; python -m resume_tools debrief @args }

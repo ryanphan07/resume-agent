@@ -683,6 +683,7 @@ MIGRATIONS = [  # (old, new) text fixes Ryan confirmed, applied once to his data
 
 
 NOW_TRUE_TERMS = ["pgvector", "RAG", "Stored Procedures"]  # became true (GC Wrapped, GoFundMe); confirmed 2026-11-28
+NOW_FALSE_TERMS = ["C++", "HTML", "CSS", "Bash"]  # not resume skills for Ryan (confirmed 2026-11-29); "C" stays
 
 
 def migrate_config(quiet: bool = False) -> bool:
@@ -699,11 +700,16 @@ def migrate_config(quiet: bool = False) -> bool:
     for term in NOW_TRUE_TERMS:
         new = re.sub(r'\s*"' + re.escape(term) + r'"\s*,?', "", new)
     new = re.sub(r",(\s*)\n", r",\n", new)
+    added = [t for t in NOW_FALSE_TERMS if not re.search(r'"' + re.escape(t) + r'"', new)]
+    if added:
+        new = new.rstrip() + ("," if new.strip() and not new.rstrip().endswith(",") else "") + \
+            "\n  " + ", ".join(f'"{t}"' for t in added) + ",\n"
     if new == body:
         return False
     p.write_text(t[:m.start(1)] + new + t[m.end(1):], encoding="utf-8")
     if not quiet:
-        out("config.toml: " + ", ".join(NOW_TRUE_TERMS) + " are no longer forbidden terms (now true per your bank).")
+        out("config.toml: forbidden terms updated to match your bank (" + ", ".join(NOW_TRUE_TERMS) + " allowed; "
+            + ", ".join(NOW_FALSE_TERMS) + " blocked).")
     return True
 
 
@@ -3663,6 +3669,7 @@ def main(argv=None):
     from .importdata import cmd_importdata
     im = sub.add_parser("importdata", help="install a resume_update_*.zip from a Claude chat into data/ (backs up first)")
     im.add_argument("zip", nargs="?", help="path to the zip (default: the newest resume_update_*.zip in Downloads)")
+    im.add_argument("--if-new", action="store_true", help="install only if that zip hasn't been installed (used by agentupdate)")
     im.set_defaults(fn=cmd_importdata)
 
     from .publiccheck import cmd_publiccheck

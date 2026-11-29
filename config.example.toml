@@ -32,7 +32,7 @@ shot_budget = 12
 # Lowercase entries match any case; others match exact case. Remove one once it becomes true.
 forbidden_terms = [
   "CompTIA", "Cybersecurity Certificate", "Chief Head Coordinator",
-  "Spark", "Kafka", "Flink", "Scala", "TypeScript",
+  "Spark", "Kafka", "Flink", "Scala", "TypeScript", "C++", "HTML", "CSS", "Bash",
   "fully offline",
   "AWS", "S3", "EC2", "IAM", "EKS", "SQLAlchemy", "Node.js", "Microservices", "(in progress)",
   "shipped to production", "code-signed",

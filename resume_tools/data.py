@@ -15,7 +15,7 @@ BASE_FILES = {"SWE": "ryan_resume_SWE.tex", "Data": "ryan_resume_data.tex", "AI"
 
 DEFAULT_FORBIDDEN = [
     "CompTIA", "Cybersecurity Certificate", "Chief Head Coordinator",
-    "Spark", "Kafka", "Flink", "Scala", "TypeScript",
+    "Spark", "Kafka", "Flink", "Scala", "TypeScript", "C++", "HTML", "CSS", "Bash",
     "fully offline",
     "AWS", "S3", "EC2", "IAM", "EKS", "SQLAlchemy", "Node.js", "Microservices", "(in progress)",
     "shipped to production", "code-signed",

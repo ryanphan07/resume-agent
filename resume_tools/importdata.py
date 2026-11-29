@@ -55,15 +55,40 @@ def install(zip_path: Path, data_dir: Path) -> tuple[list[str], list[str], Path]
     return installed, skipped, backup
 
 
+def _seen_file(cfg) -> Path:
+    return cfg.data_dir.parent / "jobs" / "imported_updates.json"
+
+
+def _digest(p: Path) -> str:
+    import hashlib
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
 def cmd_importdata(a, cfg) -> None:
+    import json
     from .cli import migrate, out, run_check
     zp = find_zip(a.zip)
+    seen_path = _seen_file(cfg)
+    try:
+        seen = json.loads(seen_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    if getattr(a, "if_new", False):
+        if not zp:
+            return
+        if _digest(zp) in seen:
+            out(f"Data update {zp.name} is already installed.")
+            return
+        out(f"Found a new data update from a Claude chat: {zp.name}. Installing it.")
     if not zp:
         out("No update zip found. Download the resume_update_*.zip from the Claude chat (it lands in Downloads), "
             "or pass its path: python -m resume_tools importdata <path>")
         raise SystemExit(1)
     migrate(cfg)
     installed, skipped, backup = install(zp, cfg.data_dir)
+    seen[_digest(zp)] = {"file": zp.name, "installed": datetime.now().isoformat(timespec="seconds")}
+    seen_path.parent.mkdir(parents=True, exist_ok=True)
+    seen_path.write_text(json.dumps(seen, indent=2), encoding="utf-8")
     out(f"Installed {len(installed)} file(s) from {zp.name} into {cfg.data_dir}:")
     for f in installed:
         out("  " + f)

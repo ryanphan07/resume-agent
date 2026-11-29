@@ -519,6 +519,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.6: agentupdate installs chat updates for you**
+- When a Claude chat changes your bank or resumes, download its `resume_update_*.zip` to Downloads and run
+  `agentupdate`. It now runs `importdata --if-new`: it installs the newest zip once (backing up what it replaces and
+  re-checking every resume) and skips a zip it has already installed (recorded in `jobs\imported_updates.json`).
+- C++, HTML, CSS, and Bash are now forbidden terms (not resume skills for you); C stays.
+
 **v9.5: two new resume checks**
 - Words that run together when an ATS parses the PDF (a line packed so tight its spaces vanish at default parser
   spacing) are now an error, not a hidden low-priority warning. It caught two lines on the data base resume.
