@@ -181,10 +181,19 @@ def pdf_checks(rep: Report) -> None:
                                   "Lengthen the bullet to fill the second line or trim it to one line.")
             elif len(last_words) <= 4:
                 rep.warnings.append(f"Short last line ({len(last_words)} words: \"{b[-1]['text']}\") in \"{first}...\"")
-    # Lines so tight that a strict parser could glue words together.
-    for ln in tight:
-        if re.search(r"[A-Za-z]{2,}[a-z,]{28,}", ln["text"].replace(" ", "")) and len(max(ln["text"].split(), key=len)) >= 30:
-            rep.warnings.append(f"(low priority) Very tight word spacing (some ATS parsers may merge words): \"{ln['text'][:70]}...\". Consider shortening it a little.")
+    # Lines packed so tightly that a parser at default spacing (pdfplumber's x_tolerance=3, like many ATS
+    # extractors) glues words together, hiding them from recruiter keyword search.
+    glued = [w for ln in tight for w in ln["text"].split()
+             if len(w) >= 28 and not re.search(r"https?://|github\.com|linkedin\.com|@", w)]
+    for w in glued[:3]:
+        rep.errors.append(f"ATS: words run together at default parser spacing (\"{w[:60]}\"). That line is packed "
+                          "too tightly; shorten it a little so the spaces survive extraction.")
+    # A Technical Skills line that wraps leaves a short tail (no "Label:") on its own line.
+    if "Technical Skills" in rep.text:
+        for ln in rep.text.split("Technical Skills", 1)[1].splitlines():
+            t = ln.strip()
+            if t and ":" not in t and len(t.split()) <= 3:
+                rep.errors.append(f"Technical Skills line wraps, leaving \"{t}\" alone on a line. Shorten that skills line.")
     if "~" in rep.text:
         rep.errors.append('Found "~" in the PDF text. Write "about" instead (tilde extracts badly in ATS).')
     ats_checks(rep)

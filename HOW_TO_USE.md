@@ -519,6 +519,11 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.5: two new resume checks**
+- Words that run together when an ATS parses the PDF (a line packed so tight its spaces vanish at default parser
+  spacing) are now an error, not a hidden low-priority warning. It caught two lines on the data base resume.
+- A Technical Skills line that wraps and leaves one or two words alone on the next line is now an error.
+
 **v9.4: pgvector, RAG, and stored procedures are true now**
 - `pgvector`, `RAG`, and `Stored Procedures` are no longer forbidden terms (GC Wrapped and GoFundMe made them true).
   `agentupdate` removes them from your `config.toml` automatically.
