@@ -1,0 +1,364 @@
+"""Fetch job postings as plain text.
+
+Most applicant tracking systems render the posting with JavaScript, so a plain
+GET returns an empty shell. Each ATS below has a public JSON endpoint that
+returns the full description; we try those first and fall back to schema.org
+JobPosting JSON-LD, then to the page's visible text.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+from bs4 import BeautifulSoup
+
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+)
+MIN_CHARS = 600  # anything shorter is almost certainly an empty JS shell
+MAX_CHARS = 20_000
+
+# Paragraphs with these phrases are legal boilerplate that doesn't change tailoring (pay ranges are kept).
+BOILERPLATE = re.compile(
+    r"equal (employment )?opportunity|without regard to (race|sex)|reasonable accommodation|e-verify|"
+    r"know your rights|(applicant|candidate|recruitment|job applicant) privacy|privacy notice|fair chance|arrest (and|or) conviction|"
+    r"pay transparency (nondiscrimination|policy)|recruitment (agencies|agency)|unsolicited resumes|"
+    r"protected veteran|affirmative action|beware of (recruitment )?(fraud|scams)", re.I)
+PAY = re.compile(r"\$\s?\d|salary|compensation|pay range|base pay", re.I)
+
+
+def trim_boilerplate(text: str) -> str:
+    keep = [p for p in re.split(r"\n\s*\n", text) if PAY.search(p) or not BOILERPLATE.search(p)]
+    return "\n\n".join(keep)
+
+
+@dataclass
+class Posting:
+    url: str
+    text: str
+    source: str  # which strategy worked
+    title: str = ""
+    company: str = ""
+    location: str = ""
+    questions: str = ""  # the application form's questions, when the ATS publishes them (Greenhouse)
+
+
+class FetchError(Exception):
+    pass
+
+
+def _client() -> httpx.Client:
+    return httpx.Client(
+        headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"},
+        follow_redirects=True,
+        timeout=25,
+    )
+
+
+def html_to_text(raw: str) -> str:
+    soup = BeautifulSoup(raw, "html.parser")
+    for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header", "form"]):
+        tag.decompose()
+    for li in soup.find_all("li"):
+        li.insert_before("\n- ")
+    for br in soup.find_all(["br", "p", "div", "h1", "h2", "h3", "h4", "tr"]):
+        br.insert_after("\n")
+    text = soup.get_text()
+    text = re.sub(r"[ \t\xa0]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+def _finish(url: str, text: str, source: str, **kw) -> Posting:
+    text = trim_boilerplate(text.strip())
+    if len(text) < MIN_CHARS:
+        raise FetchError(f"{source}: only {len(text)} chars")
+    return Posting(url=url, text=text[:MAX_CHARS], source=source, **kw)
+
+
+# ---------------------------------------------------------------- Greenhouse
+STANDARD_FIELDS = {"first name", "last name", "preferred first name", "email", "phone", "resume/cv", "resume",
+                   "cover letter", "linkedin profile", "website", "location (city)"}
+
+
+def format_gh_questions(d: dict) -> str:
+    """Compact list of a Greenhouse form's questions (standard contact fields left out, cover letter noted)."""
+    lines, cover = [], False
+    for q in d.get("questions") or []:
+        label = html_to_text(q.get("label") or "").strip() or "?"
+        fields = q.get("fields") or []
+        types = {f.get("type", "") for f in fields}
+        if label.lower().startswith("cover letter"):
+            cover = True
+            continue
+        if label.lower() in STANDARD_FIELDS:
+            continue
+        opts = [v.get("label", "") for f in fields for v in (f.get("values") or [])]
+        kind = ("long text" if "textarea" in types else "file" if types == {"input_file"} else
+                "choose many" if "multi_value_multi_select" in types else "choose one" if opts else "short text")
+        line = f"- {'[required] ' if q.get('required') else ''}{label} ({kind}"
+        if opts:
+            line += ": " + " / ".join(o for o in opts[:12]) + (" / ..." if len(opts) > 12 else "")
+        lines.append(line + ")")
+    for block in ("compliance", "demographic_questions"):
+        if d.get(block):
+            lines.append(f"- (voluntary {block.replace('_', ' ')} section: fill from application_answers.md)")
+            break
+    if not lines and not cover:
+        return ""
+    head = "Cover letter field: " + ("YES" if cover else "no") + "\nCustom questions:\n"
+    return head + ("\n".join(lines) if lines else "- none")
+
+
+def _greenhouse(url: str, c: httpx.Client) -> Posting | None:
+    u = urlparse(url)
+    q = parse_qs(u.query)
+    job_id, boards = None, []
+    m = re.search(r"greenhouse\.io/(?:embed/job_app\?for=)?([\w-]+)/jobs/(\d+)", url)
+    if m:
+        boards, job_id = [m.group(1)], m.group(2)
+    elif "gh_jid" in q:
+        job_id = q["gh_jid"][0]
+        boards += q.get("board", []) + q.get("for", [])
+    elif "greenhouse.io" in u.netloc and "token" in q and "for" in q:
+        boards, job_id = [q["for"][0]], q["token"][0]
+    if not job_id:
+        return None
+
+    seen: set[str] = set()
+
+    def try_boards(cands: list[str]) -> Posting | None:
+        for board in cands:
+            if not board or board in seen or board in {"embed", "jobs", "js"}:
+                continue
+            seen.add(board)
+            r = c.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}?questions=true")
+            if r.status_code == 200:
+                d = r.json()
+                body = html_to_text(html.unescape(d.get("content", "")))
+                loc = (d.get("location") or {}).get("name", "")
+                head = f"{d.get('title', '')}\nCompany: {d.get('company_name', '')}\nLocation: {loc}\n\n"
+                return _finish(url, head + body, f"greenhouse:{board}", title=d.get("title", ""),
+                               company=d.get("company_name", board), location=loc,
+                               questions=format_gh_questions(d))
+        return None
+
+    found = try_boards(boards)
+    if found:
+        return found
+    # Board token unknown: look for it in the company's page, then guess from the domain.
+    extra: list[str] = []
+    try:
+        page = c.get(url).text
+        extra += re.findall(r"greenhouse\.io/(?:embed/job_board/js\?for=|embed/job_app\?for=|v1/boards/)([\w-]+)", page)
+        extra += re.findall(r"job-boards\.greenhouse\.io/([\w-]+)", page)
+    except httpx.HTTPError:
+        pass
+    host = u.netloc.lower().removeprefix("www.").split(".")[0]
+    extra += [host, host.removeprefix("weare"), host + "inc", host + "systems", host + "ai"]
+    return try_boards(extra)
+
+
+# ---------------------------------------------------------------- Ashby
+def _ashby(url: str, c: httpx.Client) -> Posting | None:
+    m = re.search(r"jobs\.ashbyhq\.com/([^/]+)/([0-9a-f-]{36})", url)
+    if not m:
+        return None
+    org, jid = m.groups()
+    r = c.get(f"https://api.ashbyhq.com/posting-api/job-board/{org}?includeCompensation=true")
+    r.raise_for_status()
+    for j in r.json().get("jobs", []):
+        if j.get("id") == jid:
+            comp = (j.get("compensation") or {}).get("compensationTierSummary") or ""
+            head = f"{j.get('title', '')}\nLocation: {j.get('location', '')}\nWorkplace: {j.get('workplaceType', '')}\nCompensation: {comp}\n\n"
+            body = j.get("descriptionPlain") or html_to_text(j.get("descriptionHtml", ""))
+            return _finish(url, head + body, "ashby", title=j.get("title", ""), company=org,
+                           location=j.get("location", ""))
+    return None
+
+
+# ---------------------------------------------------------------- Lever
+def _lever(url: str, c: httpx.Client) -> Posting | None:
+    m = re.search(r"jobs\.lever\.co/([^/]+)/([0-9a-f-]{36})", url)
+    if not m:
+        return None
+    co, jid = m.groups()
+    r = c.get(f"https://api.lever.co/v0/postings/{co}/{jid}")
+    r.raise_for_status()
+    d = r.json()
+    parts = [d.get("text", ""), f"Location: {d.get('categories', {}).get('location', '')}", "",
+             d.get("descriptionPlain", "")]
+    for lst in d.get("lists", []):
+        parts += ["", lst.get("text", ""), html_to_text(lst.get("content", ""))]
+    parts += ["", d.get("additionalPlain", "")]
+    return _finish(url, "\n".join(parts), "lever", title=d.get("text", ""), company=co)
+
+
+# ---------------------------------------------------------------- Workday
+def _workday(url: str, c: httpx.Client) -> Posting | None:
+    m = re.search(r"https?://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+?)(?:[?#]|$)", url)
+    if not m:
+        return None
+    tenant, wd, site, rest = m.groups()
+    api = f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/{rest}"
+    r = c.get(api, headers={"Accept": "application/json"})
+    r.raise_for_status()
+    data = r.json()
+    info = data.get("jobPostingInfo", {})
+    tenant = (data.get("hiringOrganization") or {}).get("name") or tenant
+    head = f"{info.get('title', '')}\nLocation: {info.get('location', '')}\nTime type: {info.get('timeType', '')}\n\n"
+    return _finish(url, head + html_to_text(info.get("jobDescription", "")), "workday",
+                   title=info.get("title", ""), company=tenant, location=info.get("location", ""))
+
+
+# ---------------------------------------------------------------- Oracle HCM
+def _oracle(url: str, c: httpx.Client) -> Posting | None:
+    m = re.search(r"https?://([\w.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/[^/]+/sites/([^/]+)/job/(\d+)", url)
+    if not m:
+        return None
+    host, site, jid = m.groups()
+    api = (f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+           f'?expand=all&onlyData=true&finder=ById;Id="{jid}",siteNumber={site}')
+    r = c.get(api, headers={"Accept": "application/json"})
+    r.raise_for_status()
+    items = r.json().get("items", [])
+    if not items:
+        return None
+    d = items[0]
+    body = "\n\n".join(html_to_text(d.get(k) or "") for k in
+                       ("ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr", "CorporateDescriptionStr"))
+    head = f"{d.get('Title', '')}\nLocation: {d.get('PrimaryLocation', '')}\n\n"
+    return _finish(url, head + body, "oracle-hcm", title=d.get("Title", ""), location=d.get("PrimaryLocation", ""))
+
+
+# ---------------------------------------------------------------- SmartRecruiters
+def _smartrecruiters(url: str, c: httpx.Client) -> Posting | None:
+    m = re.search(r"smartrecruiters\.com/([^/]+)/(\d+)", url)
+    if not m:
+        return None
+    co, jid = m.groups()
+    r = c.get(f"https://api.smartrecruiters.com/v1/companies/{co}/postings/{jid}")
+    r.raise_for_status()
+    d = r.json()
+    secs = d.get("jobAd", {}).get("sections", {})
+    body = "\n\n".join(f"{s.get('title', '')}\n{html_to_text(s.get('text', ''))}" for s in secs.values() if isinstance(s, dict))
+    loc = d.get("location", {})
+    head = f"{d.get('name', '')}\nLocation: {loc.get('city', '')}, {loc.get('region', '')}\n\n"
+    return _finish(url, head + body, "smartrecruiters", title=d.get("name", ""), company=co)
+
+
+# ---------------------------------------------------------------- generic
+def _generic(url: str, c: httpx.Client) -> Posting | None:
+    r = c.get(url)
+    r.raise_for_status()
+    raw = r.text
+    # schema.org JobPosting (Google Careers, Amazon and many company sites embed it)
+    for blob in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', raw, re.S | re.I):
+        try:
+            data = json.loads(blob.strip())
+        except json.JSONDecodeError:
+            continue
+        for d in data if isinstance(data, list) else data.get("@graph", [data]):
+            if isinstance(d, dict) and d.get("@type") == "JobPosting":
+                org = d.get("hiringOrganization") or {}
+                head = f"{d.get('title', '')}\nCompany: {org.get('name', '') if isinstance(org, dict) else ''}\n\n"
+                try:
+                    return _finish(url, head + html_to_text(html.unescape(d.get("description", ""))), "json-ld",
+                                   title=d.get("title", ""))
+                except FetchError:
+                    pass
+    return _finish(url, html_to_text(raw), "html")
+
+
+STRATEGIES = [_greenhouse, _ashby, _lever, _workday, _oracle, _smartrecruiters, _generic]
+
+
+SHORTENER = re.compile(r"//(go\.vansh\.nyc|bit\.ly|tinyurl\.com|t\.co|lnkd\.in|simplify\.jobs/p)/", re.I)
+
+
+def resolve_url(url: str, c: httpx.Client | None = None) -> str:
+    """Follow a short link (some job lists use them) to the real application page; other URLs are returned as is."""
+    if not url or not SHORTENER.search(url):
+        return url
+    try:
+        if c is None:
+            with _client() as c2:
+                return str(c2.get(url).url)
+        return str(c.get(url).url)
+    except httpx.HTTPError:
+        return url
+
+
+def fetch_posting(url: str) -> Posting:
+    errors = []
+    with _client() as c:
+        url = resolve_url(url, c)
+        for strat in STRATEGIES:
+            try:
+                p = strat(url, c)
+                if p:
+                    return p
+            except (httpx.HTTPError, FetchError, ValueError, KeyError) as e:
+                errors.append(f"{strat.__name__.strip('_')}: {e}")
+    raise FetchError("; ".join(errors) or "no strategy matched")
+
+
+CLOSED_RE = re.compile(
+    r"no longer accepting applications|(job|position|posting|role|requisition|opening) (is no longer|has been|was) "
+    r"(available|filled|closed|removed)|job (not found|has expired|is closed|is no longer)|position (has been )?filled|"
+    r"posting (has )?(expired|closed)|couldn'?t find (this|that|the) job|this job (has been|was) (removed|closed)|"
+    r"page you('re| are) looking for (doesn'?t|does not|no longer) exist|no longer open|applications? (are|is) closed",
+    re.I)
+
+
+def check_open(url: str) -> tuple[str, str]:
+    """Is the posting still open? ('open' | 'closed' | 'unknown', why). Job-board APIs where possible, else the page."""
+    try:
+        with _client() as c:
+            url = resolve_url(url, c)
+            m = re.search(r"greenhouse\.io/(?:embed/job_app\?for=)?([\w-]+)/jobs/(\d+)", url)
+            q = parse_qs(urlparse(url).query)
+            if m or ("gh_jid" in q and (q.get("for") or q.get("board"))):
+                board, jid = (m.group(1), m.group(2)) if m else ((q.get("for") or q.get("board"))[0], q["gh_jid"][0])
+                r = c.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{jid}")
+                if r.status_code == 200:
+                    return "open", "greenhouse"
+                if r.status_code == 404 and c.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs").status_code == 200:
+                    return "closed", "no longer on the company's Greenhouse board"
+                return "unknown", f"greenhouse {r.status_code}"
+            m = re.search(r"jobs\.ashbyhq\.com/([^/]+)/([0-9a-f-]{36})", url)
+            if m:
+                r = c.get(f"https://api.ashbyhq.com/posting-api/job-board/{m.group(1)}")
+                if r.status_code == 200 and isinstance(r.json(), dict) and r.json().get("jobs") is not None:
+                    found = any(j.get("id") == m.group(2) for j in r.json()["jobs"])
+                    return ("open", "ashby") if found else ("closed", "no longer on the company's Ashby board")
+                return "unknown", f"ashby {r.status_code}"
+            m = re.search(r"jobs\.lever\.co/([^/]+)/([0-9a-f-]{36})", url)
+            if m:
+                r = c.get(f"https://api.lever.co/v0/postings/{m.group(1)}/{m.group(2)}")
+                if r.status_code == 200:
+                    return "open", "lever"
+                return ("closed", "no longer on the company's Lever board") if r.status_code == 404 else ("unknown", f"lever {r.status_code}")
+            r = c.get(url)
+            if r.status_code in (404, 410):
+                return "closed", f"the page returns {r.status_code}"
+            if r.status_code >= 400:
+                return "unknown", f"HTTP {r.status_code}"
+            m = CLOSED_RE.search(html_to_text(r.text)[:20000])
+            return ("closed", f'the page says "{m.group(0)}"') if m else ("open", "page")
+    except (httpx.HTTPError, ValueError) as e:
+        return "unknown", type(e).__name__
+
+
+def fetch_page_text(url: str) -> str:
+    """Plain fetch for the agent's fetch_url tool (company pages, team pages)."""
+    try:
+        return fetch_posting(url).text
+    except FetchError as e:
+        return f"[fetch failed: {e}]"

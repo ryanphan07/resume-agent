@@ -1,0 +1,15 @@
+#!/bin/sh
+# Refuses any commit that would publish personal data (the repo is public).
+# Installed by setup.ps1 and tools/go_public.ps1 with: git config core.hooksPath tools/hooks
+bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(data/|jobs/|resumes/|config\.toml$|google/clasp_project/|\.env$)')
+if [ -n "$bad" ]; then
+  echo "Blocked: these are personal files and must never be committed:"; echo "$bad"; exit 1
+fi
+for py in python py python3; do
+  if command -v $py >/dev/null 2>&1; then
+    $py -m resume_tools publiccheck --staged || { echo "Commit blocked. Remove the items above and try again."; exit 1; }
+    exit 0
+  fi
+done
+echo "Warning: Python not found, so only file paths were checked."
+exit 0

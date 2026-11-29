@@ -1,0 +1,242 @@
+# ATS job boards read by `python -m resume_tools sweep` (ats<TAB>slug).
+# Seeded from alecswang/please-hire-me data/boards.md (MIT), verified live 2026-08-06.
+# Boards seen in your job lists are added automatically to jobs/ats_boards_learned.tsv.
+ashby	openai	OpenAI
+ashby	harvey	Harvey
+ashby	crusoe
+ashby	legora
+ashby	sierra	Sierra
+ashby	clickhouse
+ashby	cohere	Cohere
+ashby	decagon	Decagon
+ashby	ramp
+ashby	notion	Notion
+ashby	skydio	Skydio
+ashby	etched
+ashby	plaid	Plaid
+ashby	langchain
+ashby	replit	Replit
+ashby	profound
+ashby	cognition
+ashby	mercor
+ashby	synthesia
+ashby	commure
+ashby	polymarket	Polymarket
+ashby	baseten
+ashby	suno
+ashby	reflectionai
+ashby	supabase
+ashby	voleon	The Voleon Group
+ashby	temporal
+ashby	coderabbit
+ashby	lumaai
+ashby	matx	MatX
+ashby	speak
+ashby	attio
+ashby	exa
+ashby	n8n	n8n
+ashby	factory
+ashby	basis-ai
+ashby	kalshi	Kalshi
+ashby	sardine	Sardine
+ashby	thinkingmachines
+ashby	cartesia
+ashby	render
+ashby	gamma
+ashby	encord	Encord
+ashby	modal
+ashby	fal-ai
+ashby	livekit
+ashby	vapi
+ashby	surge-ai	Surge AI
+ashby	hex
+ashby	physicalintelligence
+ashby	reducto
+ashby	listenlabs
+ashby	sesame
+ashby	linear
+ashby	distyl
+ashby	omni
+ashby	periodic-labs	Periodic Labs
+ashby	dust
+ashby	parallel
+ashby	openrouter
+ashby	runpod	Runpod
+ashby	numeric
+ashby	ambiencehealthcare
+ashby	middesk
+ashby	midjourney
+ashby	normalcomputing	Normal Computing
+ashby	persona
+ashby	latent
+ashby	tavily
+ashby	semgrep
+ashby	firecrawl
+ashby	tavus
+ashby	chalk	Chalk
+ashby	warp
+ashby	bland	Bland AI
+ashby	chaidiscovery
+ashby	hyperbolic
+ashby	character
+ashby	cobot	Collaborative Robotics
+ashby	pylon
+ashby	resend
+ashby	gumloop	Gumloop
+ashby	sieve	Sieve
+ashby	latentlabs
+ashby	terminal
+ashby	nabla
+ashby	mirage	Mirage
+ashby	elicit
+ashby	pika
+ashby	openart
+ashby	thebotcompany
+ashby	irregular
+ashby	tempo
+ashby	extropic	Extropic
+ashby	pinecone
+ashby	sphinx
+ashby	harmonic
+ashby	opusclip
+ashby	railway
+ashby	browserbase
+ashby	ideogram
+ashby	ollama
+ashby	graphite
+ashby	parasail	Parasail
+ashby	openevidence
+ashby	reka
+ashby	unify
+ashby	motherduck
+ashby	substrate
+ashby	sfcompute
+ashby	arcade
+ashby	neon
+ashby	unstructured
+ashby	paradigm
+ashby	phonic
+ashby	stytch
+ashby	turbopuffer
+ashby	rime
+ashby	anterior
+ashby	credal
+ashby	runway
+ashby	greptile
+ashby	julius	Julius AI
+ashby	context
+ashby	cluely
+ashby	letta
+ashby	anon
+ashby	kernel
+ashby	axiom
+ashby	weaviate
+ashby	mem0
+ashby	clarify
+ashby	axiommath
+ashby	vellum
+ashby	inngest
+greenhouse	speechify	Speechify
+greenhouse	databricks
+greenhouse	stripe
+greenhouse	datadog
+greenhouse	anthropic	Anthropic
+greenhouse	nebius
+greenhouse	brex
+greenhouse	cloudflare	Cloudflare
+greenhouse	samsara
+greenhouse	coreweave
+greenhouse	janestreet	Jane Street
+greenhouse	point72	Point72
+greenhouse	roblox
+greenhouse	scaleai	Scale AI
+greenhouse	xai	xAI
+greenhouse	airbnb
+greenhouse	gitlab
+greenhouse	optiverus
+greenhouse	coinbase
+greenhouse	clickhouse
+greenhouse	vast	VAST
+greenhouse	drweng	DRW
+greenhouse	robinhood	Robinhood
+greenhouse	ripple
+greenhouse	figureai	Figure
+greenhouse	intercom	Fin
+greenhouse	jumptrading
+greenhouse	gleanwork	Glean
+greenhouse	squarepointcapital
+greenhouse	imc	IMC Trading
+greenhouse	jumpcrypto
+greenhouse	worldquant	WorldQuant
+greenhouse	cresta	Cresta
+greenhouse	apptronik	Apptronik
+greenhouse	vercel	Vercel
+greenhouse	neuralink	Neuralink
+greenhouse	chainguard
+greenhouse	towerresearchcapital
+greenhouse	sigmacomputing	Sigma Computing
+greenhouse	psiquantum
+greenhouse	togetherai	Together AI
+greenhouse	parloa
+greenhouse	agilityrobotics
+greenhouse	mercury	Mercury
+greenhouse	dvtrading	DV Trading
+greenhouse	schonfeld	Schonfeld
+greenhouse	discord
+greenhouse	virtu	Virtu Financial
+greenhouse	matx	MatX
+greenhouse	snorkelai	Snorkel AI
+greenhouse	flowtraders	Flow Traders
+greenhouse	airtable	Airtable
+greenhouse	oldmissioncapital
+greenhouse	akunacapital
+greenhouse	eve
+greenhouse	goodfire	Goodfire
+greenhouse	kalshi
+greenhouse	applovin	AppLovin
+greenhouse	turing
+greenhouse	heygen
+greenhouse	axiom
+greenhouse	alloy
+greenhouse	figure
+greenhouse	transmarketgroup	TransMarket Group
+greenhouse	find
+greenhouse	tavily
+greenhouse	eclipsetrading
+greenhouse	polyai	PolyAI
+greenhouse	parallel	Parallel Systems
+greenhouse	genevatrading	Geneva Trading
+greenhouse	blackforestlabs
+greenhouse	speechmatics	Speechmatics
+greenhouse	brave
+greenhouse	foundry
+greenhouse	stackblitz
+greenhouse	maventrading
+greenhouse	vaticlabs
+greenhouse	galileo
+greenhouse	descript
+greenhouse	pdtpartners
+greenhouse	gsacapital
+greenhouse	planetscale	PlanetScale
+greenhouse	assemblyai
+greenhouse	inceptive
+greenhouse	engineersgate	Engineers Gate
+greenhouse	labelbox
+greenhouse	worldlabs
+greenhouse	ctccampusboard	Chicago Trading Company
+greenhouse	instabase	Instabase
+greenhouse	udio
+greenhouse	invisible
+greenhouse	humeai
+greenhouse	stabilityai
+greenhouse	harmonic
+greenhouse	warp
+greenhouse	quadraturecapital
+greenhouse	profound
+greenhouse	cline
+greenhouse	imbue
+greenhouse	exoduspoint
+greenhouse	coactive
+greenhouse	marshallwace
+greenhouse	paradigm
+greenhouse	tempo

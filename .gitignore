@@ -1,0 +1,16 @@
+# ---- Personal: never committed (also blocked by the pre-commit hook tools/make_repo.ps1 installs) ----
+/data/
+/jobs/
+/resumes/
+/config.toml
+/google/clasp_project/
+.claude/settings.local.json
+.env
+*.token
+
+# ---- Build and cache ----
+__pycache__/
+*.pyc
+*.bak
+*.log
+.venv/

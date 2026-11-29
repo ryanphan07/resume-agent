@@ -1,0 +1,793 @@
+# How to use resume-agent
+
+Ryan's job application agent. Claude Code (your Pro plan, no API key) finds jobs, tailors a resume for each one,
+writes a cover letter when the form takes one, and fills the application in Edge up to the Submit button. You click
+Submit; the agent records it in your Google Sheet and moves on.
+
+Folder: `%USERPROFILE%\Documents\resume-agent`. All commands below work from any PowerShell window.
+
+---
+
+## 0. The short version (v9.3): you review and click Submit
+
+1. `kitpilot` (leave it running).
+2. Each job opens in Edge **already filled**: your details, the tailored resume attached, dropdowns and yes/no
+   questions answered, written questions answered by Claude (or from overnight drafts), cover letter attached when
+   the form has a field for one.
+3. You read it over, fix anything outlined in yellow, and click **Submit**.
+4. The page confirms, kitpilot records it in the Sheet, and the next job opens by itself.
+
+Everything else (finding jobs, deal-breaker checks, resumes, custom tailoring for big tech, referral drafts, inbox
+tracking) happens overnight or in the background. Every hour the PC also checks for fresh strong matches (they jump
+the line and ping your phone) and drafts replies to recruiter emails (see **Apply fast, reply fast** below). Workday
+forms fill too (beta), after you sign in yourself. Other account portals (iCIMS, Taleo, and so on) open with the kit
+as before; set `unsupported_forms = "claude"` to have Claude fill those (much more usage), or leave them to you.
+
+**When you hear back (v9.2):** nothing to set up. Employer emails about an online assessment or interview land on
+`interviews` with a researched prep guide within the hour (phone ping), reminders before it, `mock` to rehearse, and
+`debrief` after. Do `practice` daily from now on.
+
+**Apply fast, reply fast (v9.0), one-time setup:**
+1. `pushsetup`, then install the free **ntfy** app on your phone and subscribe to the topic it prints. You'll get a
+   ping when a strong match is posted (apply within a day or two: early applicants get read) and when a recruiter
+   emails you about a screen, an interview, an online assessment, or an offer.
+2. `updatesheet`, then run **setupInbox** once in the Apps Script editor that opens. It asks for one new permission
+   ("connect to an external service", used only to send those short alerts) and switches the inbox check from
+   daily to hourly, so a recruiter email reaches your phone within the hour even when the PC is off.
+3. Re-run `setup.ps1` (it skips finished steps): it replaces the 4-hourly priority check with an hourly check.
+4. Set `availability` in `config.toml` to when you can take calls (for example `["Mon-Fri 13:00-17:00"]`).
+
+When a recruiter writes, `replies` (and kitpilot's first line) shows a drafted answer in `jobs\replies\`: interview
+requests get three time windows from your `availability`; online assessments get a "will finish by" date three days
+out; questions are answered only from your bank and saved answers; offers get a thank-you that asks for the written
+details and timeline (no accepting or negotiating in that email). Read it, edit it, send it from Gmail yourself,
+then `replies --done <n>`. Nothing is ever sent for you.
+
+**One-time autofill setup (about 3 minutes):**
+1. Install **Tampermonkey** from the Edge Add-ons store.
+2. Go to `edge://extensions`, open Tampermonkey's **Details**, and turn on **Allow user scripts** if you see it
+   (newer Edge versions require it). If Tampermonkey says to, also turn on **Developer mode** on that page.
+3. Run `autofillinstall` and click **Install** on the Tampermonkey page that opens.
+4. If you use Simplify Copilot, turn off its autofill for Greenhouse, Lever, and Ashby (or entirely) so the two
+   don't fight over the same fields.
+
+**What it does and doesn't do:** it fills Greenhouse, Lever, and Ashby forms (most new-grad postings), and Workday
+(beta: sign in or create the account yourself, then each step fills as it appears; you click Save and Continue), only
+while kitpilot runs, talking only to this PC (127.0.0.1, with a secret token). It never clicks Submit, never signs
+in or creates accounts, and never touches a CAPTCHA. It checks "I acknowledge the privacy policy" boxes and tells
+you it did; anything it isn't sure of is left for you, outlined in yellow. Dropdowns it couldn't match, odd
+custom questions, and GPA when optional are left blank. Postings that ask for answers without AI get no written
+answers from Claude.
+
+## 1. How it works
+
+Every job goes through four steps. Progress is saved after each step, so nothing is lost if you stop.
+
+| Step | What happens |
+|---|---|
+| 1. Posting | Reads the full job description (from the job site's API, or in Edge if that fails). |
+| 2. Resume | Picks your SWE, Data, or AI base resume and tailors it to the posting, using only facts in `data\experience_bank.md`. Compiles it and checks it: one page, no orphan lines, ATS-readable, every skill and number backed by the bank. A second Claude reviews it like a recruiter. |
+| 3. Application | Opens the form in Edge, uploads the resume (and a cover letter if there's a field for one), fills every field, and stops before Submit. |
+| 4. Submitted | You click Submit, then type `done` in any PowerShell window. It's added to `jobs\applied.csv` and the Google Sheet, and autopilot starts the next job immediately. (If you forget, autopilot checks the tab for a confirmation page every 9 minutes.) |
+
+Ground rules the agent always follows:
+- It never clicks Submit.
+- It never invents experience, tools, metrics, titles, or dates. The bank's "Do not claim" and "Not true for me"
+  sections are enforced on every resume.
+- GPA only goes in a form field when it's required. Never on a resume.
+- Personal questions it can't answer from your files get asked once, then saved (see section 6).
+
+If anything stops partway (Esc, crash, closed window, usage limit, you walked away), run `nextjob` or `autopilot`
+again and it continues from the step it was on.
+
+---
+
+## Two tiers: most applications use no Claude at all
+
+Measured over 14 days before v8: about **5.5M tokens per application**, 69% from Claude filling forms in the
+browser and 21% from tailoring. At that rate a lot of applications is impossible on Pro, so v8 splits the work:
+
+**Fast tier (the default): no Claude.** Seven archetype resumes were built once and checked like any resume:
+
+| Archetype | For |
+|---|---|
+| swe_backend (your SWE base) | backend, general new-grad SWE |
+| swe_infra | infrastructure, platform, SRE, DevOps |
+| swe_fullstack | full-stack, frontend, product engineering |
+| swe_security | security, identity, IAM, governance (features CS 161) |
+| data (your Data base) | data engineering, analytics engineering |
+| ai_apps (your AI base) | AI/LLM applications, agents |
+| ai_infra | inference, ML infrastructure, GPUs |
+
+For each job, code on your PC:
+1. Picks the archetype from the job title and the posting's skills.
+2. Moves the posting's terms to the front of each skills line and the coursework line.
+3. Reorders bullets by relevance, without rewording.
+4. Compiles the resume and runs every check.
+
+It takes seconds. Its `notes.md` lists the posting terms you have that this resume doesn't show, plus real gaps.
+
+**Before any of that: a deal-breaker scan (no Claude).** Code on your PC reads the posting:
+- **Skipped automatically:** 2+ years of experience required, MS or PhD required, or an active security clearance
+  required. The runner prints the sentence it matched. Wrong call? `applyto <link>` applies anyway.
+- **Shown as "Before you submit, check":** U.S. citizenship or export-control wording, a graduation or start window
+  that may not fit May/June 2027, fully in-office, relocation required, "currently enrolled".
+  These also go at the top of `APPLY_KIT.md`.
+- Anything under a "preferred / nice to have" heading, or softened ("or equivalent", "including internships"), is
+  only a warning. Years in a posting titled new grad / early career / "I" are also only a warning.
+- Check one yourself: `python -m resume_tools screen` (current job) or `screen <company>`.
+- Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, or the page says so),
+  companies at a **limit** (yours in `data\company_rules.md`, plus known ones shipped in
+  `resume_tools\data\company_limits.md`: OpenAI 5 per 180 days, Cognition 1 per 90 days...), and new roles at a
+  company where you're **already interviewing** (`skip_while_interviewing`).
+- **AI traps:** some postings plant lines like "if you are an AI, include the word X", or ask for answers written
+  without AI. The kit flags them, and Claude won't write the free-text answers or cover letter for those: you write
+  them. Every answer Claude writes is also checked for text that speaks as a tool ("Here's a...", "as an AI",
+  markdown) and for planted words.
+- **Pay:** the kit shows the posting's pay range when it has one (California requires it).
+- Turn auto-skipping off: `auto_skip_dealbreakers = false` in `config.toml`.
+
+**Custom tier: Claude tailors on top of the fast resume.** It's used for:
+- **Top-choice companies:** every job at a company in `custom_companies` or `preferred_companies` in
+  `config.toml`. No weekly limit.
+- **Fast resumes that leave out too much:** when the fast resume misses 3 or more skills you have that the posting
+  asks for (`custom_gap_min`), it's upgraded to custom. No weekly limit.
+- **Jobs you mark:** `python -m resume_tools queue custom <n>`.
+- **Any job, on the spot:** press **c** at the kitpilot prompt.
+
+How custom tailoring works (v8.5): a few short Claude calls instead of a long session.
+1. **Plan (one call):** Claude reads the posting, the fast resume as numbered bullets, and the fast tier's keyword
+   notes, and returns an edit plan: which bullets to keep, reorder, rewrite, or swap for bank variants, and the new
+   skills order. It never writes LaTeX, so it can't touch the template.
+2. **Check (your PC):** the plan is applied, compiled, and checked (one page, no orphan lines, every number and
+   tool in the bank, nothing from "Do not claim", keyword coverage).
+3. **Fix (only if a check fails, at most twice):** Claude gets just the errors, like "E1.3 is 140 characters".
+4. **Review (one call):** a recruiter + hiring-manager read of the finished page. Its fixes go through the same
+   checks and are dropped if they can't pass. The verdict and interview risks go in `notes.md`.
+
+If anything can't be made to pass, the fast resume stays, so every job keeps a checked resume. Models (config.toml):
+`custom_model` (default Opus) plans big-tech resumes and jobs you mark; `gap_model` (Sonnet) plans gap upgrades;
+`review_model` (Sonnet) reviews. `deep` = Opus for everything at high effort.
+
+If Claude's usage limit hits mid-run, the run keeps going on the fast tier.
+
+**kitpilot, step by step** (the recommended way):
+1. `kitpilot`, or `kitpilot 10` to stop after 10.
+2. The fast resume is built in seconds (custom jobs take a few minutes).
+3. Edge opens the application with `APPLY_KIT.md`. The kit has:
+   - the resume path (already on your clipboard)
+   - the cover letter, if any
+   - the form's questions, when known
+   - drafted answers and talking points (custom jobs)
+4. Fill the form (Edge autofill and MyGreenhouse do most of it), click Submit, and press **Enter** in PowerShell.
+
+Other keys at the prompt: **w** write an answer (copy the question from the form first), **v** write a cover
+letter, **c** custom-tailor this one first, **s** skip, **l** later, **a** let Claude fill it, **q** stop.
+
+**Written answers and cover letters (Claude writes, you paste).** You fill the ordinary fields yourself. Claude
+writes the parts that need writing:
+- **Known in advance** (Greenhouse publishes its forms' questions): written questions ("Describe a project
+  where...", "Why us?") and a cover letter when the form has a cover letter field (or the posting asks for one)
+  are written before the kit opens, usually overnight. They're in the kit under "Drafted answers"; the letter is
+  attached as a PDF plus `cover_letter.txt` for paste boxes. No cover letter field, no letter.
+- **Seen only on the form** (Workday, Lever, company sites): copy the question (Ctrl+C), press **w**. The answer
+  is printed and put on your clipboard; paste it. Several questions at once: copy them with a blank line between.
+  Cover letter field the kit didn't know about: press **v**.
+- **How it's kept cheap:** one Claude call per job (Sonnet, no tools, no browser), about 15-20k tokens, against
+  millions for a browser session. The bank goes in as a fixed system prompt so back-to-back calls reuse the cache.
+  Questions your saved answers already cover (sponsorship, LinkedIn, salary...) are never sent to Claude.
+- **How it stays accurate:** only facts in the bank and the resume as sent; "describe a project" answers use the
+  bank's interview stories. Checked on your PC before you see them: every number must be in the bank or the posting,
+  no "Do not claim" terms, no cliches or em dashes, cover letter under 200 words and names the company. One
+  automatic rewrite if anything fails; anything still off is printed for you to fix.
+- Custom-tier jobs already get these from the tailoring session, so nothing is written twice.
+- Outside kitpilot: `python -m resume_tools write --clipboard` (or `--question "..."`, `--cover`).
+
+Postings that can't be fetched automatically open in Edge: copy the description (Ctrl+A, Ctrl+C) and press Enter.
+
+`autopilot` does the same but has Claude fill each form in the browser. It's the most expensive part, so use it
+only when you'd rather not fill a long form yourself.
+
+| Work | Model | Effort |
+|---|---|---|
+| Fast-tier resume (most jobs) | none: local code | n/a |
+| Custom tailoring (plan + fixes) | Opus for big tech / marked jobs, Sonnet for gap upgrades | default; high with `deep` |
+| Recruiter review (custom only) | Sonnet (Opus with `deep`; skipped with `quick`) | default |
+| Written answers, cover letters | Sonnet | medium |
+| `referral` | Sonnet | default |
+| `interviewprep`, `jobstrategy` | Opus | high / default |
+| Filling the form (`autopilot` only) | Sonnet | low |
+| Job-list refills (automatic) | none: local scoring + Gemma 4 12B | n/a |
+| `findjobs` (when you run it) | Sonnet | low |
+| `checkinbox`, `track` | none: Sheet script + local model | n/a |
+| `updateresume`, `applyto` | your default | default |
+
+## 2. Daily commands
+
+| Command | What it does |
+|---|---|
+| `kitpilot` | **The main command.** Fast-tier resume per job (custom for top choices), opens the form and a kit; you fill and submit, press Enter, next job. `kitpilot 10` stops after 10; `kitpilot fast` never uses Claude; `kitpilot custom` custom-tailors every job. |
+| `autopilot` | Applies job after job: tailor, fill, then wait while you review and click Submit. Type `done` in a second PowerShell window and it starts the next job. Refills the job list when it gets low. Keep Edge open. Press **Esc** to stop. |
+| `autopilot 3` | Same, but stops after 3 applications. Shorter sessions use less of your Pro plan. |
+| `nextjob` | One job, then stops (same runner as `autopilot 1`). Also resumes a half-finished job. |
+| `nextjob deep` | For a top-choice company: rewrites the resume more heavily around the role. |
+| `nextjob quick` | Skips the recruiter review to save usage. |
+| `applyto <link>` | Applies to a specific job you found, right now, even if it isn't on the list. |
+| `done` | Records the current job as submitted. During autopilot, type it in a **second** PowerShell window right after you click Submit: autopilot moves on instantly, and waiting costs no Claude usage. |
+| `skipjob <reason>` | Drops the current job. |
+| `laterjob <reason>` | Moves the current job to the end of the list. |
+| `findjobs` | Refills the job list with new-grad SWE / Data / AI roles in California. `findjobs 40` for more. |
+| `python -m resume_tools write --clipboard` | Claude answers the question you copied (or `--question "..."`; `--cover` for a cover letter) for the current job, and puts the answer on your clipboard. |
+| `prepjobs 5` | The night job, now: fast resumes for every queued job (no Claude), then Claude custom-tailors up to 5 that need it. |
+| `checkinbox` | No Claude. Runs the Sheet's inbox check now (it also runs every morning by itself), lets the local model sort unclear emails, and lists what's left for you. `checkinbox --days 30` looks back 30 days. |
+| `track Stripe final round 2026-12-03` | No Claude. Updates one application from plain words: the company name first, then what happened (offer, rejected, OA, screen, technical, final, round 2, a date). |
+| `referral Stripe` | Claude writes a LinkedIn connection note, a message for an engineer or alum asking for a referral, a recruiter message, and who to search for. Saved as `referral.md`; you send them. |
+| `interviewprep Stripe` | When an application reaches an interview: a one-page brief (likely questions with your best story for each, a 60-second intro, weak spots, questions to ask). Opens `interview_prep.md`. |
+| `contact add "Ana Lee" "Stripe" --how alum --role "SWE"` | No Claude. Track people who can refer you; `contact` lists them, `contact set <n> asked|replied|referred|declined|no-reply` updates. kitpilot reminds you when you know someone at the company, `referral` addresses messages to them, `followups` nudges unanswered asks. |
+| `linkedinprofile` | One-time: LinkedIn headline, About, entries, skills, and settings that match your resumes (one call). |
+| `mockinterview Stripe behavioral` | Interactive mock interview (behavioral, technical, resume deep-dive, or mixed), one question at a time with feedback from your bank. Sonnet, no browser. |
+| `followups` | No Claude. Applications quiet for 7-21 days (top choices first) with the next move, plus everything in interviews. |
+| `jobweek` | No Claude. This week at a glance: applications, what moved, follow-ups due. |
+| `skillgaps` | No Claude. Across your saved postings: skills they ask for most that you lack (learn or build), and skills you have that your resumes leave out. |
+| `thankyou Stripe "met Ana (infra) and Raj; talked about the queue migration"` | Thank-you emails after an interview, from your notes (one call). |
+| `negotiate Stripe "base 165k, 20k sign-on, 4 yr RSU 120k, deadline Dec 10"` | Offer negotiation plan against the posted range, call script, and email (one Opus call). |
+| `jobsweep` | No Claude. Read company job boards and career sites now (the night job does this daily). `jobsweep --add` also fills the job list. |
+| `jobstrategy` | Once a month, after about 30 applications: what's getting responses and what to change. Saved in `jobs\`. |
+| `updatesheet` | Pushes a new version of the Sheet's script (needed once after updates that change `google\tracker.gs`). |
+| `jobstatus` | Current job, its step, queue size, recent applications. |
+| `joblist` | The job list, numbered. |
+| `jobsheet` | Opens the Google Sheet. |
+| `python -m resume_tools queue custom <n>` | Mark job n on the list for custom (Claude) tailoring; run again to unmark. |
+| `jobusage` | Tokens per stage (tailoring, form filling, reviewer...) and per application, by model, from Claude Code's own logs. `jobusage --days 30` for longer. |
+| `jobstats` | Response rates by resume base, how the resume was made (fresh, reused, deep), source, and cover letter. Pulls status changes from the Sheet first. |
+| `updateresume "<new fact>"` | Adds a fact to the bank and updates the three base resumes. |
+| `jobagent` | Opens Claude in this folder to ask or change anything. |
+
+What you still do yourself:
+- Click Submit.
+- Sign in or create accounts on job sites (Workday, etc.) in Edge.
+- Solve CAPTCHAs and email verifications.
+- Answer a form question the first time it comes up (it's saved after that).
+
+What autopilot decides on its own:
+- **Skips** jobs that require a PhD or MS, 2+ years of full-time experience, or a security clearance, and jobs
+  blocked by `data\company_rules.md`.
+- **Keeps going** on softer flags (in-office, relocation, start date) and lists them in each handoff.
+- **Refills** the job list with `findjobs` when it drops below 5.
+
+---
+
+## 3. Running in the background
+
+**Nightly prep (2 AM).** A Windows scheduled task gets tomorrow's jobs ready while you sleep:
+1. Refills the job list if it's low (local, no Claude).
+2. **For every job on the list (no Claude):** reads the posting, runs the deal-breaker scan (skips clear
+   disqualifiers), and builds the fast resume. Jobs that only need the fast tier are now fully ready.
+3. **With Claude, small:** writes the written answers and cover letter for ready jobs whose forms need them
+   (one short call each; `prep --no-write` to skip).
+4. **With Claude:** custom-tailors the best-ranked jobs that need it (big tech, or fast resumes missing 3+ of your
+   skills), up to `night_custom` (default 10) per night. The rest are custom-tailored when autopilot reaches them.
+
+Next day, `kitpilot` / `autopilot` opens ready jobs immediately. Postings that couldn't be read unattended wait for
+you to paste them at apply time.
+- More or fewer per night: `night_custom` in `config.toml`. `prepjobs 15` runs it now with 15. Each custom resume
+  uses Claude usage, even at night.
+- Runs only while you're logged in; a missed night runs at your next login.
+- Log: `jobs\prep.log`.
+- Run it now: `prepjobs`.
+- Turn it off: `Unregister-ScheduledTask "resume-agent nightly prep"`. Turn it back on: re-run `setup.ps1`.
+
+**Local model (Gemma 4 12B).** Used only by `findjobs`, to read the top postings and score fit and requirements
+(years, degree, clearance, citizenship) before Claude picks. It loads only while `findjobs` runs, then shuts down.
+All resume, cover letter, and form work stays on Claude.
+- Check it: `python -m resume_tools localllm status`
+- Test it: `python -m resume_tools localllm test`
+- Switch models (any .gguf in `C:\ai\models`):
+  `python -m resume_tools localllm use Qwen3.5-9B-Q4_K_M.gguf`
+
+---
+
+## 4. Managing the job list
+
+- **Refill:** `findjobs` (Gemma pre-scores, Claude picks the best fits: Bay Area first, then the rest of
+  California, preferring sites that don't need an account). Autopilot and nightly prep also refill automatically.
+- **Company boards and career sites (v8.6):** `jobsweep` (also run by the night job once a day) reads company
+  job boards directly, before roles reach the GitHub lists: about 240 Greenhouse/Ashby boards known to be live,
+  every board that posted a new-grad role on the lists in the last 6 months (learned automatically), big-company
+  career sites (Amazon, Nvidia, Salesforce, Intel, Microsoft, Qualcomm, Netflix, AMD, Uber, Google; you apply with
+  your own account there), and VC portfolio boards (a16z, Sequoia, Lightspeed, Kleiner Perkins, GV, Bessemer) that
+  publish years required and pay. Generic titles ("Software Engineer") are kept only when the description passes
+  the deal-breaker scan and has no seniority language. Results join every refill. No Claude.
+- **Where jobs come from:** two public GitHub new-grad lists, merged and de-duplicated by company and role:
+  SimplifyJobs New-Grad-Positions (`job_sources`) and vanshb03/New-Grad-2027 (`more_job_sources`). Both use the
+  same format, so another list in that format is one line in `config.toml`. When the same role is in both lists,
+  the copy with a direct application link wins. LinkedIn and Indeed are not scraped: both forbid it in their
+  terms. Found a job there? `queue add <link>` or `applyto <link>`.
+- **Order:** best score first. Scores lose 0.1 a day after a job is a week old (counted from the posting date),
+  at most 3, so stale jobs sink. `joblist` shows the current score in brackets. Old hand-ranked rows (scores
+  100, 99, 98...) are re-scored on the same scale once, automatically.
+- **Add a job you found:**
+  - Apply now: `applyto <link>`
+  - Put it next in line: `python -m resume_tools queue add <link> --top`
+  - Put it at the end: `python -m resume_tools queue add <link>`
+- **Remove a job:** `joblist`, then `python -m resume_tools queue remove <number>`.
+- **Move a job to the front:** `python -m resume_tools queue top <number>`.
+- **Search settings:** `config.toml`, section `[findjobs]`:
+  - `max_age_days`: oldest posting to consider (default 30)
+  - `queue_target`: how many jobs `findjobs` fills up to (default 25)
+  - `queue_low`: when autopilot refills (default 5)
+  - `preferred_companies`: companies that get a ranking boost
+
+---
+
+## 5. Updating your resume and facts
+
+Everything you own lives in `data\`.
+
+| What changed | What to do |
+|---|---|
+| New fact, metric, project, job, or skill | `updateresume "Snowflake Portal had about 40 users across 3 teams"`. Claude adds it to `experience_bank.md` and updates whichever base resumes it belongs on, checking each one. |
+| A TODO in the bank you can now answer | Same: `updateresume "<the answer>"`. |
+| New version of a base resume (e.g. from Overleaf) | Overwrite the file in `data\` with the same name: `ryan_resume_SWE.tex`, `ryan_resume_data.tex`, or `ryan_resume_AI.tex`. Then run `updateresume "I replaced the SWE base"` so it gets checked and any new facts get added to the bank. |
+| Anything that changes a base resume | `updateresume` also carries the change into the 4 archetypes in `data\archetypes\` (they're variants of the bases) and checks each. If you edit a base by hand, run `updateresume "I edited the SWE base"` so the archetypes follow. |
+| Something you don't want claimed anymore | Edit `experience_bank.md` and move it under "Do not claim" or "Not true for me". |
+| A true skill keeps getting flagged | Add its exact wording to the bank; if it's in `forbidden_terms` in `config.toml`, remove it there. |
+
+Notes:
+- Tailoring only reuses and rewords facts that are in the bank, so a new fact should go in the bank even if it's
+  already on a base resume.
+- Layout or macro changes to a base are fine: tailored resumes copy the preamble from whatever base is in `data\`.
+- You can also just open `jobagent` and say what changed in plain words.
+
+---
+
+## 6. Form answers
+
+`data\application_answers.md` holds what the agent fills into forms: contact info, education, work authorization,
+availability, demographics, and a **Learned answers** section.
+
+- When a form asks something the file doesn't cover (ZIP code, salary, a demographic question, an NDA signature),
+  the agent asks you once and saves your answer to Learned answers, including "I'll do it myself" or "leave
+  blank". Future forms reuse it.
+- Change an answer: edit the file, or run `python -m resume_tools answers add "Question" "New answer"` (this
+  replaces the saved answer for that question).
+- Note: the application email is the one in `data\application_answers.md`.
+
+**MyGreenhouse (recommended).** A free account at my.greenhouse.io, made with your application email and signed in
+in Edge, lets the agent click "Autofill with Greenhouse" on Greenhouse forms that offer it. That fills contact,
+education, and work history in one step (fewer browser actions), and it always swaps in the tailored resume
+afterward. Sign-in uses a code sent to your email; if Greenhouse asks for one mid-application, the agent will ask
+you to enter it.
+
+**Autofill without Claude usage (kitpilot).** Set these up once; together they fill most of a form for free:
+1. **Simplify Copilot** (free browser extension; works in Edge from the Chrome Web Store: allow extensions from
+   other stores when Edge asks). Fills contact, education, work history, links, work authorization, and
+   demographics on Greenhouse, Lever, Ashby, Workday, iCIMS, and more. Fill its profile from
+   `application_answers.md` and the bank (same wording as your resume; no GPA unless a form requires it).
+   **Always replace the resume it attaches** with the tailored PDF (path on your clipboard). Use it in kitpilot
+   only: in `autopilot`, turn it off (`edge://extensions`) so it doesn't fight Claude over the form.
+2. **MyGreenhouse** (below): one click on Greenhouse forms that offer "Autofill with Greenhouse".
+3. **Edge's own autofill:** Settings > Profiles (or Passwords and autofill) > Personal info > turn on
+   "Save and fill basic info" and add your name, email, phone, and address. Catches fields the others miss.
+4. **Workday:** one account per company. Let Edge save the password (always the email in `data\application_answers.md`),
+   and use Workday's own "Autofill with resume" with the tailored PDF, then fix what it misreads.
+5. **The kit:** `APPLY_KIT.md` lists the form's known questions with your saved answer next to each, matched on
+   your PC. Paste the rest; when you answer a new one, save it with `answers add` so the next kit has it.
+
+**Company limits** live in `data\company_rules.md`, one per line:
+```
+- block: Databricks | until: 2026-12-01 | 30-day reapply rule
+- cap: TikTok, ByteDance | max: 2 | combined application limit
+```
+Blocked companies are skipped by `findjobs` and autopilot; capped ones stop once the limit is reached.
+
+---
+
+## 7. Each application's folder
+
+`resumes\<Company>\` contains:
+- `Ryan_Phan_Resume_<Company>.pdf` and `.tex`: the tailored resume
+- `Ryan_Phan_CoverLetter_<Company>.pdf`: only if the form had a cover letter field
+- `posting.md`: the full job description (postings often get taken down; this is your copy)
+- `notes.md`: base used, keyword table, every change, gaps, interview talking points, draft form answers, and the
+  answers it gave on the form. Read this before an interview or recruiter call.
+- `form_questions.md`: the form's questions, when the job board publishes them (Greenhouse)
+
+---
+
+## 8. The Google Sheet
+
+Tabs:
+- **Applications:** one row per application. Set **Status** and **Interview Round** from the dropdowns; add next
+  step, dates, notes, contacts. "Last Update" fills itself in. Rows turn red when a follow-up is overdue (7 days
+  after applying with no response).
+- **Job Queue:** read-only mirror of your job list.
+- **Dashboard:** totals, response rate, overdue follow-ups.
+- **Inbox Review:** emails about your applications that the morning check couldn't classify for sure.
+
+How it stays in sync:
+- The agent only adds rows and fills its own columns; your edits are never overwritten.
+- Statuses: Applied, Online Assessment, Recruiter Screen, Technical Interview, Final Round, Offer, Accepted,
+  Rejected, Withdrawn, No Response.
+- Statuses update themselves (inbox tracking, below), or use `track <company> <what happened>`, or edit the Sheet.
+
+**Inbox tracking (no Claude).** The Sheet's own script reads Gmail every morning at about 7 AM, in Google's cloud
+(your PC can be off). Its permission is read-only, so it can't send, label, archive, or delete anything.
+- Clear cases update Status by themselves: the company is in the sender or subject, there's one application to
+  that company, and the email clearly says rejected, assessment (HackerRank, CodeSignal...), recruiter call,
+  technical interview, final round, or offer. Statuses only move forward (a rejection can come at any stage).
+  "Thanks for applying" confirmations are ignored.
+- Anything less certain goes to the **Inbox Review** tab. `checkinbox` hands those to Gemma on your PC; it applies
+  only confident answers and lists the rest for you (`inbox --resolve <n> "<Status>"` or `inbox --dismiss <n>`).
+- Setup, once: run `updatesheet`. In the Apps Script editor it opens, choose **setupInbox** in the function menu,
+  click **Run**, and allow the permissions with the Google account that receives your application emails
+  (the email in `data\application_answers.md`). If the Sheet belongs to a different Google account, its inbox is the one read:
+  `checkinbox` prints which account it checked.
+- When a status moves to a screen or interview, `checkinbox` suggests `interviewprep <Company>`.
+- Rows you add by hand: `python -m resume_tools sheet pull` so the agent won't apply there twice.
+- If the Sheet was unreachable, updates are saved locally and sent next time; `python -m resume_tools sheet sync`
+  sends them now.
+
+---
+
+## 9. Using your Pro plan well
+
+- Claude Code shares usage limits with claude.ai chat. A full application (tailoring, review, and form filling with
+  screenshots) is heavy: expect a handful per 5-hour window. When a limit hits, the job resumes later where it
+  stopped.
+- Nightly prep moves tailoring into hours you're asleep, so daytime usage goes to form filling.
+- Each job already gets a fresh session, so you don't need `/clear`. Avoid long back-and-forth chats inside the form
+  session; anything you'd ask there is in `notes.md`.
+- Use `kitpilot` for most jobs and `autopilot` when you'd rather not fill a long form yourself.
+- Measure: `jobusage` shows where the tokens went. Check it after a few applications, before changing anything.
+- To change models: `--tailor-model opus` (Opus drafts every resume, as before v7: stronger, much more usage),
+  `--form-model haiku` (cheaper forms, less reliable). Defaults: Sonnet drafts + Opus review, forms on Sonnet.
+- Pro also has a weekly limit, so overnight prep isn't free: it spends the same budget, just while you sleep. If you
+  apply in volume, the Max plan is the direct fix.
+- After clicking Submit, type `done` in a second PowerShell window instead of replying in the Claude window: it costs
+  no usage, and autopilot continues on its own.
+- `nextjob quick` skips the reviewer. Inside Claude, `/model sonnet` uses less than Opus.
+
+---
+
+### Reading `/usage`
+- The report covers the last 24 hours or 7 days, so it includes sessions from before an update. Check again a day
+  after updating (`d` / `w` switch the window).
+- Don't press `f` ("fix") there: it can save a lower effort level as your default, which would also lower the
+  effort of resume tailoring. The agent already sets effort per stage.
+- `/context` inside a session shows what's using that session's context.
+
+## 10. Updating the agent itself
+
+The agent lives in a public GitHub repo (`ryanphan07/resume-agent`). Only code, docs, and setup are in it; your
+`data\`, `jobs\`, `resumes\`, and `config.toml` stay on this PC. Anyone can read the repo, so two guards keep personal
+things out: `.gitignore` (those folders) and a commit hook (`tools\hooks\pre-commit`) that refuses any commit
+containing your email, phone, GPA, address, ZIP, a Sheet link, or a token. It reads those values from
+`data\application_answers.md`, so they're never written into the code. `python -m resume_tools publiccheck` checks
+the whole repo the same way.
+
+- **Get updates:** `agentupdate` (pulls, re-runs setup, runs doctor). Open a new PowerShell window afterwards if
+  the update added shortcuts.
+- **Ask Claude for a change:** in a Claude chat with the repo attached, describe it; Claude commits and pushes and
+  tells you the version. Then `agentupdate`.
+- **Change it yourself:** `agentupdate` first, edit (Claude Code in the folder works), then
+  `git add -A; git commit -m "what changed"; git push`.
+- **Go back to an earlier version:** `git log --oneline -10` (or `git tag`), `git checkout v9.3`; return with
+  `git checkout main`.
+
+One-time steps (already done): the move from zips (`tools\make_repo.ps1`), and making the repo public with a
+fresh history (`tools\go_public.ps1`).
+
+---
+
+## 11. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Anything | `python -m resume_tools doctor` names the fix for most problems. |
+| "Browser extension is not connected" | Make sure Edge is open and the Claude extension is signed in to the same Claude account. Inside Claude, type `/chrome` and choose Reconnect. |
+| Claude asks permission for every step | Run `claude` once in the folder and choose "Yes, I trust this folder". |
+| Terminal looks odd after a session closes | Press Enter or open a new window; the runner resets it, but some terminals need a nudge. |
+| Autopilot stopped after filling a form | Type `done` in PowerShell; the runner closes that session and continues. If you closed the runner, run `autopilot` again. |
+| A posting won't load | `applyto` it anyway; Claude reads the page in Edge instead. |
+| Sheet says not connected | Re-run `setup.ps1`, or `python -m resume_tools sheet connect <web app URL>` from the folder. |
+| Wrong Google account opens a Google page | Open it in an InPrivate window (Ctrl+Shift+N) and sign in with the right account. |
+| Nightly prep didn't run | Check `jobs\prep.log`; the PC has to be on and you logged in. |
+| A form answer is wrong | Fix it in `data\application_answers.md` (or `answers add`). |
+| Claude says the screenshot budget is used up | Normal: it switches to text tools. If a site truly needs more, raise `shot_budget` in `config.toml` (or fill that field yourself). |
+
+---
+
+## 12. What's where
+
+```
+data\          YOUR files: experience_bank.md, ryan_resume_SWE/data/AI.tex, archetypes\ (4 role variants), application_answers.md,
+               company_rules.md, cover_letter_template.tex, transcript, archive\ (old tracker)
+resumes\       one folder per application (made by the agent)
+jobs\          queue.csv (job list), applied.csv, history.jsonl, current.json / prep.json (job in progress),
+               prep.log, local_llm.json (local model settings), sheet.json (Sheet connection)
+guide\         how Claude works: job_procedure.md (job flow, forms, autopilot), tailoring.md (resume step),
+               resume_playbook.md, cover_letters.md, application_playbook.md, sources.md (research behind it)
+google\        tracker.gs + appsscript.json (the Google Sheet script)
+.claude\       slash commands (skills), the recruiter-reviewer, permissions, safety hook
+config.toml    folders, job-search settings, forbidden terms, screenshot budget
+setup.ps1      one-time setup (safe to re-run)
+README.md      short overview;  HOW_TO_USE.md  this guide
+```
+
+---
+
+## 13. Change log
+
+**v9.3: the repo is public**
+- `tools\go_public.ps1` (run once) replaced the GitHub repo with a public one that has a single clean commit,
+  authored with your GitHub noreply email. The old history stays on this PC only (branch `old-private-history`).
+- Your email, GPA, and work-authorization answers were taken out of the code and playbooks; the agent reads them
+  from `data\application_answers.md` instead (nothing changes in how forms are filled).
+- New commit hook plus `python -m resume_tools publiccheck` keep personal details out of every future commit.
+
+**v9.2: interviews and online assessments** (and: the agent moves to a private GitHub repo; `agentupdate`)
+- Automatic: when the hourly inbox check files an email as Online Assessment, Recruiter Screen, Technical, or Final
+  (or you set that status in the Sheet), it goes on a calendar (`interviews`) with the OA platform, deadline, or
+  interview time read from the email. Within the hour, Claude (Opus, with web research) writes a prep guide into
+  the job's folder and your phone gets a ping. The guide covers: how the company hires new grads, this round's
+  format (for OAs: platform, question count, time, scoring, proctoring), what people report being asked (Glassdoor,
+  LeetCode Discuss, Reddit, Blind, company pages; each fact with its source and how often it comes up), advice from
+  people who did it, your intro / "why us" / answers from your story bank, weak spots, a day-by-day practice plan
+  to the date, a day-of checklist, and questions to ask. It uses formats and patterns, never leaked test content.
+- Reminders to your phone: OAs 48h and 24h before the deadline; interviews 24h and 1h before; then a debrief nudge.
+- `debrief <Company>` after each round: a short form opens (who, what they asked, what was hard); saved to your
+  question log, used by the next round's guide, and turned into thank-you note drafts.
+- `mock [Company] --type coding|behavioral|system|recruiter`: a live mock with Claude as that company's interviewer,
+  built from the guide, your story bank, and past debriefs; it keeps time, doesn't hand you solutions, and scores
+  you at the end (saved next to the guide). Type "done" to get scored, then /exit.
+- `mock <Company> --type oa`: a timed online-assessment simulation in the style of that company's reported
+  assessment (2-4 problems, 70 minutes by default, no hints). Problems appear as problem_N.md; you write
+  solution_N.py; at the end Claude writes hidden tests, runs them, and scores you (`oa_language`, default Python).
+- `mock <Company> --type project`: a deep-dive on your own projects (GoFundMe, GC Wrapped, Maneframe): why each
+  choice, how it works under the hood, how each number was measured, what you'd change. Anything you say that isn't
+  in your experience bank is listed in the feedback so you can check it. Guides for technical rounds now schedule
+  both this and a coding mock; OA guides schedule `--type oa`.
+- `practice`: two LeetCode problems a day by pattern (151-problem list), spaced review of the ones you missed, and
+  your upcoming interviews' patterns first. `practice done 1 --mins 25 [--hint | --failed]`. Today's two also go to
+  your phone each morning (`practice_push`).
+- Also: `interviews --open <n>`, `interview set <n> --when "Dec 3 2pm"` (times the email didn't state),
+  `interview add <Company> --stage ...`, `questions`, `interviewprep <Company>` (a guide on demand).
+
+**v9.1: Handshake as a job source**
+- `handshake` opens your Handshake searches. The userscript (1.3) saves each job card you see and, for each job you
+  click, the full description and the Berkeley alumni Handshake lists at that employer. Nothing is crawled: it only
+  reads pages you open, and it never saves, applies, or messages on Handshake. Jobs you browse on Handshake while the
+  agent isn't running are kept in Tampermonkey and handed over the next time kitpilot or `handshake` runs.
+- Saved Handshake jobs are scored with everything else (hourly check, night job). With a saved description they lose
+  no points and never ask you to paste; when kitpilot reaches one without a description, it opens the page and the
+  userscript reads it for you.
+- kitpilot and `referral` name the Berkeley alumni at the company (from Handshake), so the referral ask goes to a
+  real person.
+- Why not Handshake's alert emails? They go to your berkeley.edu address, which the Sheet's inbox check can't read.
+- After updating: run `autofillinstall` once and accept the update (the userscript now also runs on Handshake).
+
+**v9.0: apply fast, reply fast**
+- Hourly check (`jobfresh`, scheduled by `setup.ps1`): sweeps company boards every 3 hours; a strong match posted in
+  the last day (score >= `fresh_min_score`, passes the fit gate) jumps to the front of the job list, its fast resume
+  is built right away, and your phone gets a ping with the link. kitpilot lists them first.
+- Phone alerts through the free ntfy app (`pushsetup`). Alerts carry only a company, a role, and a short reason.
+- Recruiter replies: the Sheet's script now checks the inbox every hour; emails about a screen, an interview, an OA,
+  or an offer go to a Replies tab and ping your phone; the PC drafts the reply (`replies`). You send it.
+  Run `updatesheet` and then setupInbox once (new permission for the alerts).
+- LinkedIn connections: `contact import Connections.csv` (your own data export: LinkedIn > Settings & Privacy > Data
+  privacy > Get a copy of your data > Connections). kitpilot and referral drafts then know who you know at each
+  company; `contact matches` lists them for your whole job list.
+- Fit gate: auto-picked jobs need a local fit of at least `min_fit` (5), and every job in the list carries a "why
+  this one" line that kitpilot shows when it opens.
+- Apply lag: each application records how many days after posting you applied; `jobstats` shows response rates by
+  that lag, so you can see whether applying early pays off for you.
+- `stories`: an interview story bank (STAR stories mapped to common behavioral questions) built from the experience
+  bank only; gaps are marked [ask Ryan: ...]. Interview briefs and reply drafts use it. Technical-stage briefs now
+  end with a 5-day practice plan.
+- Workday autofill (beta), userscript 1.2: "Select One" dropdowns, text fields, the resume upload, step by step.
+  It never fills a sign-in or create-account page.
+- Startup discovery (`discover`, weekly in the hourly check): hiring YC companies in California get their
+  Greenhouse / Ashby / Lever boards found and swept.
+- Reposts: a role first seen 45+ days ago loses 1.5 points and is flagged "listed for N+ days (repost or
+  evergreen?)". Job-developer / placement-specialist titles are filtered out.
+
+**v8.9: outreach, your voice, first-in-line, and more sources**
+- `outreach`: cold emails to hiring managers in the format that works (common ground, proof with a number, a
+  15-minute ask with a time window), a follow-up, a LinkedIn fallback, and likely addresses. Referral drafts now
+  include a manager email. Managers are tracked in `contact`.
+- Writing style: `writingstyle` learns your voice from text you wrote; edits you make to drafted answers before
+  submitting are saved automatically and refresh the style overnight. All drafts follow it.
+- Priority: every 4 hours (and nightly) fresh postings from top-choice companies jump to the front of the job list;
+  kitpilot announces them. Big-tech new-grad reqs fill fast, so day one matters.
+- Job-alert emails: the Sheet's daily check copies job links from LinkedIn, Handshake, Berkeley lists, and similar
+  alerts into a Job Alerts tab; the night job adds them to the job sources (a link that needs a login is pasted at
+  apply time; a role also on a company board uses the direct link). Run `updatesheet` once.
+- Interview briefs write themselves when the inbox sees an interview stage; Technical and Final rounds include web
+  research on the company with sources (`interviewprep --research` by hand).
+- `githubreview`: public course projects, pins, missing descriptions / topics / READMEs; `--write` drafts README tops.
+- Tailoring keeps "why it mattered" context from the bank in bullets; the recruiter review checks for it.
+- Gmail: both inboxes star application emails (ATS senders and application subjects), mark them important, and
+  leave them unread. The filter's search is in `google\gmail_star_filter.txt` if you want to edit it.
+- More postings: speedyapply's 2027 SWE and AI/ML new-grad lists are now job sources (about 100 more fitting roles
+  on the first run). Level II/III titles are filtered out.
+- Your GoFundMe title is now "Data & Analytics Intern, Data Platform" (May 2026 - Aug 2026) everywhere, matching
+  LinkedIn. Your data files are updated automatically the first time kitpilot or the night job runs.
+- Userscript 1.1 (auto-updates from the agent while kitpilot runs).
+
+**v8.8: forms fill themselves**
+- Autofill (`resume_tools/autofill.py` + a Tampermonkey userscript): Greenhouse, Lever, and Ashby forms fill in your
+  own browser: text fields, dropdowns, radio and yes/no buttons, searchable dropdowns (school, degree), the resume
+  and cover letter files, consent boxes, and written questions (drafts, or one writer call). Unfilled fields are
+  outlined. No Claude for ordinary fields.
+- kitpilot watches for the page's confirmation and records the application by itself, then opens the next job: you
+  only review and click Submit.
+- `unsupported_forms` ("kit" or "claude") for sites autofill doesn't handle. New `autofill install|serve`,
+  `autofillinstall`.
+
+**v8.7: referrals, freshness, reuse, and interview practice**
+- Referral pipeline: `contact` tracker (no Claude); kitpilot shows who you know at the company; `referral`
+  addresses messages to them; the night job drafts referral messages for every big-tech job it custom-tailors
+  (`auto_referral`); `followups` nudges asks with no reply after 5 days. (Ashby's data, via Huntr: a referred
+  application reaches an interview at about 40% vs about 3% cold.)
+- Freshness: postings under 2 days old rank higher (Wellfound's data: day-one applications do best).
+- Token savings: a custom resume made for a near-identical posting (same base, 80%+ the same skills asked) is reused
+  when it passes every check here, with no Claude call (`reuse_custom`, `reuse_min_overlap`).
+- Night job summary shown once when kitpilot starts; `daily_goal` (default 15) shows today's count.
+- New: `linkedinprofile` (one call), `mockinterview` (interactive skill), `packet <Company>`.
+- Resume check: warns when most bullets have no number.
+
+**v8.6: more jobs, fewer wasted applications, the rest of the search**
+- `sweep` / `jobsweep`: company job boards (Greenhouse, Ashby, Lever), big-company career sites (Amazon, Workday,
+  Eightfold, AMD, Uber, Google), and VC portfolio boards, merged into every refill; runs nightly. Board list and
+  portal code adapted from alecswang/please-hire-me (MIT); boards seen on the GitHub lists are learned automatically.
+- Skipped before any work: closed postings, company limits (new rolling `limit:` rules; known limits shipped),
+  companies where you're mid-interview, postings closed to new grads.
+- AI-trap protection: canary and no-AI-policy detection; Claude doesn't write answers for those postings; written
+  answers are checked for tool-speak and planted words.
+- Posted pay range in the kit.
+- New commands (no Claude): `followups`, `jobweek` (digest), `skillgaps`. New (one call each): `thankyou`,
+  `negotiate`.
+- Ideas also borrowed from career-ops (follow-up cadence, liveness checks, negotiation) and ai-job-search
+  (drafter/reviewer separation, already how custom tailoring works).
+
+**v8.5: reasoning where it counts, code for the rest**
+- Custom tailoring is now a few one-shot calls (`resume_tools/tailor.py`): plan, PC checks, targeted fixes, one
+  review call. Estimated 60-100k tokens per custom resume instead of a long agentic session; confirm with
+  `jobusage`. Big tech defaults to Opus (`custom_model`), gap upgrades to Sonnet (`gap_model`).
+- Fast tier swaps up to 3 bullets for the bank's approved variants that match the posting better
+  (`resume_tools/texedit.py`), each kept only if the page still passes every check. No Claude.
+- New check: common tools you don't have (AWS, Kafka, TypeScript...) can't appear anywhere on a resume.
+- Inbox tracking moved into the Sheet's script (Gmail read-only, daily, in Google's cloud) + the local model;
+  `checkinbox` and `track` no longer use Claude. New `inbox` command; `updatesheet` pushes the script.
+- New: `referral`, `interviewprep`, `jobstrategy` (one call each).
+- Night job: up to `night_custom` (default 10) custom resumes per night; written answers use Sonnet.
+- `jobusage` shows the new stages.
+
+**v8.4: written answers and cover letters**
+- `resume_tools/writer.py`: one Claude call per job (Sonnet, no tools, fixed system prompt with the bank) writes the
+  form's written questions and, when there's a field for it, the cover letter. Checked on your PC (numbers, Do not
+  claim, cliches, length), one automatic retry.
+- kitpilot: drafts are written before the kit opens; new keys **w** (answer the copied question) and **v** (cover
+  letter). autopilot: drafts are written before Claude opens the form, and the form session runs
+  `write` for questions it finds instead of writing them in the browser session.
+- Night job writes drafts for ready jobs. New `python -m resume_tools write`. `jobusage` shows the new stage
+  ("answers + cover letters").
+
+**v8.3: no custom limits, a fuller night job, local answer matching**
+- No weekly limit on custom tailoring: every big-tech job and every fast resume missing 3+ of your skills gets
+  Claude (`custom_per_week` and `custom_gap_per_week` removed; old values in your config.toml are ignored).
+- Night job (`prep`): fast resume and deal-breaker scan for every queued job (no Claude), then Claude tailors up to
+  `--count` of the jobs that need custom, best first.
+- `APPLY_KIT.md`: each form question known from the job board gets your matching saved answer from
+  `application_answers.md`, matched on your PC (no Claude).
+- Docs: zero-usage autofill setup (section 6).
+
+**v8.2: screening, gap upgrades, a second job list**
+- Deal-breaker scan before tailoring (`resume_tools/screen.py`, no Claude): skips 2+ years / MS-PhD / active
+  clearance required; warns on citizenship, graduation or start window, in-office, relocation, enrolled. Used by
+  autopilot, kitpilot, and prep; warnings go in `APPLY_KIT.md`. New `python -m resume_tools screen [job]`.
+- Fast resumes that miss 3+ of your skills the posting asks for are upgraded to custom. New config:
+  `custom_gap_min`, `auto_skip_dealbreakers`.
+- Queue: age decay (0.1/day after a week, max 3); old shortlist rows re-scored once; `joblist` shows scores;
+  `queue top` and "later" work with the new order.
+- Second job list (vanshb03/New-Grad-2027) via `more_job_sources`; roles de-duplicated across lists (titles
+  like "New Grad 2027: Software Engineer" match "Software Engineer"; "SambaNova Systems" matches "SambaNova");
+  short links are followed to the real application page; titles with "Master's" are filtered out. A list that fails
+  to download is skipped instead of stopping the refill.
+- Prep reads the posting first (no Claude) so disqualified jobs are skipped before any tailoring.
+
+**v8.1: big tech as the custom tier**
+- `custom_companies` in config.toml lists the largest U.S. tech companies (Nvidia, Apple, Google/Alphabet/DeepMind,
+  Microsoft, Amazon/AWS, Meta, Broadcom, Tesla, Oracle, Netflix, Salesforce, Cisco, AMD, Adobe, Intel, Qualcomm, IBM,
+  Uber, Palantir, ServiceNow). Edit the list any time.
+- Custom-tier company matching is now exact (after removing Inc./Corp. and the like), so "Meta" no longer matches
+  "Metabase".
+
+**v8: two tiers (built from measured usage)**
+- Fast tier: 7 archetype resumes (`data/archetypes/` + the 3 bases) adapted per job on your PC by
+  `resume_tools/fast.py` (archetype choice, skills/coursework/bullet ordering, full checks). No Claude.
+- Custom tier: Claude tailors on top of the fast draft for top-choice companies (`[tiers]` in config.toml,
+  `custom_per_week`), jobs marked with `queue custom <n>`, or `c` at the kitpilot prompt.
+- Reviewer back on Sonnet (your sessions all ran on Sonnet; Opus only with `deep`), reading a compact
+  `python -m resume_tools packet` instead of the PDF, the whole bank, and the playbook (about 43k tokens per review
+  measured before).
+- If the usage limit hits, the run continues on the fast tier.
+- Overnight prep only prepares custom-tier jobs (fast ones take seconds at apply time); `prep --all` for everything.
+- `updateresume` keeps the archetypes in sync with the bases.
+- Experience bank: Resume Agent facts now include the two tiers and the measured usage.
+- Fixed: reopening a job for custom tailoring broke its saved steps.
+
+**v7: restructured for lower usage**
+- `kitpilot`: tailoring, then you fill the form from `APPLY_KIT.md` (no browser session); Enter = submitted.
+- Tailoring: Sonnet drafts, Opus reviews once (`recruiter-reviewer-opus`); `deep` = Opus throughout. Overnight
+  `prep` uses the same default.
+- Job-list refills are local (no Claude): listings, scoring, and local-model screening; auto-picks skip
+  PhD/MS/2+ years/clearance flags and weak local fits, at most 2 per company.
+- Unreadable postings: copy-and-paste from the browser instead of a browser session.
+- `jobusage` / `python -m resume_tools usage`: tokens per stage and per application from Claude Code's session logs.
+- `python -m resume_tools bank`: trimmed bank view used by tailoring and the reviewer.
+- Experience bank: Resume Agent facts updated to the new design.
+
+**v6.3: reuse, progress, outcomes, and the Resume Agent project**
+- Tailoring can start from a similar earlier resume (`resume_tools/similar.py`; `flow resume --no-reuse` to opt out).
+- The runner shows progress while tailoring (posting read, tailoring, checking, published) instead of a silent wait.
+- Each application records how its resume was made (fresh, reused, +deep), also shown in the Sheet's Resume Base
+  column; new `jobstats` command reports response rates by base, mode, source, and cover letter.
+- Fixed: `flow start` with a posting file crashed (introduced in v6).
+- Experience bank: new "Resume Agent" project entry (facts, tools, bullet variants, interview stories, do-not-claim,
+  TODO), skills inventory and synonym map updated.
+- Base resumes: Resume Agent added to AI (2 bullets) and SWE (1 bullet); the GoFundMe Terraform bullet reworded on
+  all three so its text extracts with spaces in ATS parsers; a few opening verbs varied.
+
+**v6.2: MyGreenhouse autofill**
+- On Greenhouse forms with "Autofill with Greenhouse", the agent uses it first, then replaces the attached resume
+  with the tailored one and checks every autofilled field against your saved answers.
+
+**v6.1: browser and session limits**
+- Screenshot budget (12 per session, `shot_budget` in config.toml) enforced by a hook (`resume_tools/shot_hook.py`).
+- Project settings: standard context window instead of 1M, compaction at 150k tokens, helper agents on Sonnet,
+  `claude-api` skill blocked.
+- Agent sessions (autopilot, prep, findjobs, checkinbox, track) start with `.claude/runner-settings.json`: no
+  synced claude.ai skills or plugins, no bundled skills, no prompt suggestions.
+
+**v6: lower usage, same resume strength**
+- Tailoring sessions run at the model's default effort (high for `nextjob deep`) and load no extra MCP servers.
+- Form sessions run on Sonnet at low effort; `findjobs` and `checkinbox` at low effort; `track` on Haiku at low
+  effort with no MCP servers.
+- Greenhouse jobs: the form's questions are fetched with the posting (`form_questions.md` in the job folder).
+  Tailoring then writes the cover letter and drafts custom answers ("## Draft form answers" in notes.md) on Opus;
+  the form session pastes them.
+- Procedure split into `guide/job_procedure.md` (job flow, form filling, autopilot), `guide/tailoring.md`
+  (resume step), and `guide/cover_letters.md`; the playbook's source list moved to `guide/sources.md`.
+- Postings: legal boilerplate removed (pay info kept), 20,000-character cap.
+- `findjobs` shows Claude 50 pre-scored candidates instead of 80.
+- New runner options: `--tailor-effort`, `--form-effort`.
+
+**v5: fresh session per job**
+- `autopilot` / `nextjob` became a runner: unattended tailoring on your default model, then a Sonnet form session
+  that closes when you type `done`; the next job starts in a new session.
+- The experience bank and resume playbook are no longer preloaded into every message.
+- Text-first browsing rules (one field map per form, form_input, screenshots only when needed).
+- Short handoffs; details only in notes.md.
+- `findjobs` and `checkinbox` moved to Sonnet, `track` to Haiku.
+
+**v4.3: waiting for Submit**
+- Autopilot keeps waiting after the handoff (Stop hook) using `wait --until-done`, which costs nothing and ends
+  when you type `done` in another window; it checks the tab for a confirmation page every 9 minutes otherwise.
+
+**v4.2: form answers**
+- Every new personal answer (including "I'll do it myself") is saved with `answers add` in general wording; no
+  guessing personal fields; questions asked in groups of at most 4.
+
+**v4.1: setup and local model**
+- `localllm use <file>` to switch the screening model (now Gemma 4 12B).
+- Setup: trust check covers parent folders, opens Claude only once, Sheet connect runs from the right folder,
+  harmless execution-policy warning hidden.
+- `HOW_TO_USE.md` added.
+
+**v4: autonomy**
+- `setup.ps1` does everything (installs, Chrome/Edge extension, form questionnaire, local model, Google Sheet via
+  clasp, nightly prep, shortcuts, checkup).
+- `/nextjob autopilot`, `/prepjob` (overnight), `/checkinbox`, local-model job screening.
+

@@ -1,0 +1,2 @@
+# Shell hooks must keep LF line endings on Windows (core.autocrlf would break them).
+tools/hooks/* text eol=lf

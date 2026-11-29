@@ -1,0 +1,101 @@
+# Copy of the default settings. Your own settings live in config.toml (not committed); setup.ps1 creates it from this file on a new machine.
+# resume-agent settings. Paths may use ~ and environment variables; relative paths are relative to this folder.
+
+[folders]
+data_dir = "data"          # YOUR files: experience bank, 3 base resumes, answers, company rules, transcript
+resumes_dir = "resumes"    # one folder per application: tailored resume, cover letter, posting, notes
+jobs_dir = "jobs"          # job queue, applied list, history (managed by the agent)
+also_copy_to = ""          # optional: also copy each finished resume PDF here, e.g. "~/Downloads"
+
+[latex]
+latex_cmd = "pdflatex"     # or "tectonic"
+
+[findjobs]
+max_age_days = 30          # ignore postings older than this
+queue_target = 25          # /findjobs tops the queue up to about this many jobs
+queue_low = 5              # warn when fewer jobs than this are left
+preferred_companies = []   # e.g. ["Google", "Stripe"]: small ranking boost
+job_sources = ["https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json"]
+# Extra lists in the same format, merged and de-duplicated by company + role ([] to turn off).
+# Also include roles found by `sweep` (company job boards, big-company career sites, VC portfolio boards).
+use_sweeps = true
+sweep_minutes = 8
+more_job_sources = ["https://raw.githubusercontent.com/vanshb03/New-Grad-2027/dev/.github/scripts/listings.json"]
+# Markdown-table lists (GitHub READMEs): speedyapply's 2027 SWE and AI/ML new-grad lists (v8.9).
+md_job_sources = ["https://raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/NEW_GRAD_USA.md",
+  "https://raw.githubusercontent.com/speedyapply/2027-AI-College-Jobs/main/NEW_GRAD_USA.md"]
+
+[rules]
+# Screenshots allowed per Claude session before the browser has to use text tools (they're the costliest part).
+shot_budget = 12
+# Never allowed on a resume or cover letter (from "Not true for me" / "Do not claim" in the bank).
+# Lowercase entries match any case; others match exact case. Remove one once it becomes true.
+forbidden_terms = [
+  "CompTIA", "Cybersecurity Certificate", "Chief Head Coordinator",
+  "Spark", "Kafka", "Flink", "Scala", "TypeScript", "pgvector",
+  "fully offline", "RAG", "Stored Procedures",
+  "AWS", "S3", "EC2", "IAM", "EKS", "SQLAlchemy", "Node.js", "Microservices", "(in progress)",
+  "shipped to production", "code-signed",
+]
+
+[tiers]
+# Fast tier (default): a pre-built archetype resume adapted to the posting on your PC. No Claude usage.
+# Custom tier: Claude tailors the resume (Sonnet drafts + Sonnet review; `deep` = Opus throughout).
+# Jobs at these companies (exact name; and at preferred_companies) always get custom tailoring. No weekly limit.
+# Press c at the kitpilot prompt to make any job custom.
+# A fast resume that leaves out this many of your skills the posting asks for is upgraded to custom.
+custom_gap_min = 3
+# Models for custom tailoring (a few one-shot calls each): big tech / marked jobs, gap upgrades, recruiter review.
+custom_model = "opus"
+gap_model = "sonnet"
+review_model = "sonnet"
+# kitpilot fills Greenhouse / Lever / Ashby forms in your browser (Tampermonkey userscript; autofillinstall).
+autofill = true
+# Sites autofill can't fill (Workday and other account portals): "kit" = you fill them, "claude" = Claude fills them
+# in the browser (much more usage).
+unsupported_forms = "kit"
+# Reuse a custom resume made for a near-identical posting when it passes every check (no Claude).
+reuse_custom = true
+reuse_min_overlap = 0.8
+# Night job drafts referral messages for big-tech jobs it custom-tailors.
+auto_referral = true
+# kitpilot shows today's applications against this goal (0 = off).
+daily_goal = 15
+# Custom resumes the night job tailors per run (the rest happen when autopilot reaches them).
+night_custom = 10
+# Skip postings that require 2+ years, an MS/PhD, or an active clearance before any tailoring (false = only warn).
+auto_skip_dealbreakers = true
+# Skip postings that have closed, and new roles at a company where you're already interviewing.
+check_open = true
+skip_while_interviewing = true
+# v8.9. A new posting (this many days old or less) from a company in custom_companies / preferred_companies jumps
+# to the front of the job list, and kitpilot tells you when it starts.
+priority_days = 3
+# When the inbox sees a recruiter screen / technical / final round, the night job writes the interview brief.
+auto_interviewprep = true
+# Interview briefs for these stages also look up the company's engineering blog and recent news (more usage).
+research_stages = ["Technical", "Final"]
+# Job-alert emails (LinkedIn, Handshake, Berkeley EECS lists, ...) found by the Sheet's daily inbox check feed the list.
+use_alerts = true
+# v9.1: Handshake jobs you look at (the userscript saves cards and descriptions; run `handshake` to open your searches)
+use_handshake = true
+# Rebuild your writing-style profile after this many answers you edited before submitting.
+style_rebuild_after = 5
+github_user = "ryanphan07"
+# v9.0. A strong match (score >= fresh_min_score) posted within fresh_hours jumps the line, gets its resume built right
+# away (no Claude), and pings your phone (after pushsetup). The hourly check sweeps company boards every
+# sweep_every_hours.
+fresh_hours = 24
+fresh_min_score = 6.0
+sweep_every_hours = 3
+# Local-model fit score (0-10) below which a job never enters the list automatically.
+min_fit = 5
+# Interview windows that reply drafts offer (your time zone). Example: ["Mon-Fri 13:00-17:00", "Sat 10:00-12:00"]
+availability = ["Mon-Fri 13:00-17:00"]
+timezone_label = "PT"
+# Weekly: look up YC startups that are hiring in California and add their job boards to the sweep.
+discover_startups = true
+custom_companies = ["Nvidia", "Apple", "Google", "Alphabet", "Google DeepMind", "Microsoft", "Amazon", "Amazon Web Services", "Meta",
+  "Broadcom", "Tesla", "Oracle", "Netflix", "Salesforce", "Cisco", "AMD", "Adobe", "Intel", "Qualcomm", "IBM", "Uber",
+  "Palantir", "ServiceNow"]
+

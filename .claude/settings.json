@@ -1,0 +1,59 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Bash(python -m resume_tools *)",
+      "Bash(py -m resume_tools *)",
+      "PowerShell(python -m resume_tools *)",
+      "PowerShell(py -m resume_tools *)",
+      "WebFetch",
+      "WebSearch",
+      "mcp__claude-in-chrome"
+    ],
+    "ask": [
+      "Edit(/data/experience_bank.md)",
+      "Edit(/data/ryan_resume_SWE.tex)",
+      "Edit(/data/ryan_resume_data.tex)",
+      "Edit(/data/ryan_resume_AI.tex)",
+      "Edit(/data/company_rules.md)"
+    ],
+    "deny": [
+      "Skill(claude-api)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/resume_tools/hook.py"
+            ],
+            "timeout": 180
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp__claude-in-chrome__computer|mcp__claude-in-chrome__browser_batch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/resume_tools/shot_hook.py"
+            ],
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "env": {
+    "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000"
+  }
+}

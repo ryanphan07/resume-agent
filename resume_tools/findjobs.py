@@ -1,0 +1,365 @@
+"""Find new-grad SWE / Data / AI roles in California that fit Ryan, from public listing feeds.
+
+Sources: the SimplifyJobs New-Grad-Positions listings plus any extra lists in the same format (config
+job_sources + more_job_sources), merged and de-duplicated by company + role.
+Filtering and scoring are deterministic; Claude then reviews the shortlist for fit (see the
+/findjobs skill) before anything is added to the queue.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, datetime
+
+import httpx
+
+from .data import Config, company_key, parse_rules, same_company
+from .fetch import SHORTENER
+from .store import Store, job_id, norm_url
+
+BAY_AREA = [
+    "SF", "San Francisco", "South SF", "South San Francisco", "Oakland", "Berkeley", "Emeryville", "Alameda",
+    "San Jose", "Santa Clara", "Sunnyvale", "Mountain View", "Palo Alto", "East Palo Alto", "Menlo Park",
+    "Redwood City", "San Mateo", "Foster City", "Cupertino", "Milpitas", "Fremont", "Newark", "Hayward",
+    "Burlingame", "San Carlos", "San Bruno", "Belmont", "Brisbane", "Los Altos", "Los Gatos", "Campbell",
+    "Pleasanton", "Livermore", "Walnut Creek", "San Ramon", "Dublin, CA", "Bay Area", "Santa Cruz",
+]
+OTHER_CA = ["Los Angeles", "LA", "San Diego", "Irvine", "Sacramento", "Santa Monica", "Pasadena", "El Segundo",
+            "Culver City", "Long Beach", "Torrance", "Carlsbad", "Davis", "Santa Barbara", "Riverside", "Fresno",
+            "Folsom", "Roseville", "Rancho Cordova", "McClellan Park", ", CA", "California"]
+
+TITLE_OK = re.compile(r"\b(software|swe|sde|developer|engineer|engineering|data|machine learning|ml|ai|backend|"
+                      r"back-end|full[- ]?stack|platform|infrastructure|cloud|systems|devops|sre|reliability|"
+                      r"applied scientist|forward deployed)\b", re.I)
+TITLE_ROLE = re.compile(r"\b(engineer|developer|sde|swe|programmer|scientist)\b", re.I)
+TITLE_BAD = re.compile(
+    r"\b(senior|sr\.?|staff|principal|lead|manager|director|head of|phd|postdoc|intern|internship|co-?op|"
+    r"hardware|mechanical|electrical|firmware|asic|fpga|rf|analog|silicon|chip|verification|manufacturing|"
+    r"technician|operator|sales|account|support specialist|recruit|marketing|quality associate|clearance|"
+    r"ts/sci|secret|polygraph|nurse|clinical|civil|chemical|process engineer|field service|"
+    r"solutions consultant|teacher|tutor|research scientist|master'?s|ms/phd|"
+    r"(engineer|developer|scientist|sde)\s*(ii|iii|iv|2|3)|level\s*(ii|iii|2|3)|job developer|job placement|"
+    r"placement specialist)\b", re.I)
+TITLE_NEWGRAD = re.compile(r"new grad|new college grad|university grad|graduate|early career|entry|associate|"
+                           r"junior|\bI\b|\b1\b|20(26|27)", re.I)
+TITLE_STRENGTH = re.compile(r"backend|back-end|platform|infrastructure|distributed|data|ai\b|ml\b|machine learning|"
+                            r"llm|inference|agent|cloud|api|full[- ]?stack|systems|security|reliability", re.I)
+TITLE_WEAK = re.compile(r"ios|android|mobile|embedded|robotics|game|graphics|frontend|front-end|ui\b|test|qa\b|"
+                        r"automation engineer|salesforce|sap\b|servicenow developer|mainframe|cobol", re.I)
+
+CATEGORIES = {"Software", "AI/ML/Data", "Software Engineering", "Data Science, AI & Machine Learning"}
+
+
+@dataclass
+class Candidate:
+    id: str
+    company: str
+    role: str
+    location: str
+    url: str
+    posted: str
+    score: float
+    flags: list[str]
+    base_hint: str
+    source: str = "Simplify new-grad list"
+    posted_ts: float = 0.0
+
+
+def _loc_score(locs: list[str]) -> tuple[float, str]:
+    joined = "; ".join(locs)
+    if any(re.search(rf"(^|[\s;,]){re.escape(c)}\b", joined) for c in BAY_AREA):
+        return 3.0, joined
+    if any(re.search(rf"(^|[\s;,]){re.escape(c)}\b", joined) or c in joined for c in OTHER_CA):
+        return 1.5, joined
+    if re.search(r"remote", joined, re.I) and re.search(r"US|United States|USA", joined):
+        return 0.5, joined
+    return 0.0, joined
+
+
+def _base_hint(title: str) -> str:
+    t = title.lower()
+    if re.search(r"\b(ml|ai|machine learning|llm|inference|applied scientist|agent|genai|nlp|model)\b", t):
+        return "AI"
+    if re.search(r"\b(data engineer|data scientist|analytics|data platform engineer|etl|warehouse|bi\b|data infrastructure)", t):
+        return "Data" if "platform" not in t else "SWE"
+    return "SWE"
+
+
+def title_score(cfg: Config, company: str, title: str) -> float:
+    score = 0.0
+    if TITLE_NEWGRAD.search(title):
+        score += 2
+    if TITLE_STRENGTH.search(title):
+        score += 1.5
+    if TITLE_WEAK.search(title):
+        score -= 2
+    if re.search(r"scientist", title, re.I):
+        score -= 1  # Ryan targets engineering roles; data science is a weaker fit
+    if any(same_company(company, p) for p in cfg.preferred_companies):
+        score += 1
+    return score
+
+
+def rescore_row(cfg: Config, row: dict) -> float:
+    """Score a queue row on the same scale as findjobs (used for rows migrated from the old shortlist)."""
+    loc, _ = _loc_score([x.strip() for x in re.split(r"[;|]", row.get("location", "")) if x.strip()])
+    score = loc + title_score(cfg, row.get("company", ""), row.get("role", ""))
+    if re.search(r"greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co", row.get("url", ""), re.I):
+        score += 1
+    if re.search(r"shortlist|hand-picked|manual", (row.get("source", "") + " " + row.get("reason", "")), re.I):
+        score += 1  # picked by hand: a small edge over an automatic pick
+    return round(score, 2)
+
+
+SHORT_TITLE = re.compile(r"^\s*(new grad(uate)?|university grad(uate)?|early career|entry[- ]level)\s*(20\d\d)?\s*[:\-–|]\s*", re.I)
+
+
+def norm_title(t: str) -> str:
+    """'New Grad 2027: Software Engineer 🛂' and 'Software Engineer' are the same role in two lists."""
+    t = SHORT_TITLE.sub("", t or "")
+    t = re.sub(r"\s*[\(\[]?(20(26|27)|new grad)[\)\]]?\s*$", "", t, flags=re.I)
+    return re.sub(r"[^a-z0-9]", "", t.lower())
+
+
+def source_name(url: str) -> str:
+    m = re.search(r"githubusercontent\.com/([^/]+)/([^/]+)/", url)
+    if not m:
+        return "job list"
+    return {"SimplifyJobs": "Simplify new-grad list"}.get(m.group(1), f"{m.group(1)}/{m.group(2)} list")
+
+
+_AGE = re.compile(r"(\d+)\s*(mo|h|d|w|y)\b", re.I)
+
+
+def _clean_cell(c: str) -> str:
+    c = re.sub(r"<[^>]+>", " ", c)
+    c = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", c)
+    return re.sub(r"\s+", " ", c.replace("**", "").replace("&amp;", "&")).strip()
+
+
+def parse_md_table(text: str, source: str) -> list[dict]:
+    """Rows from a GitHub README job table (Company | Position/Role | Location | ... | Apply/Posting | Age/Posted),
+    in the same shape as the JSON lists. A row starting with an arrow continues the company above."""
+    now, out, header, company = time.time(), [], None, ""
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            header = None if not line.strip() else header
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        low = [_clean_cell(c).lower() for c in cells]
+        if "company" in low and any(k in low for k in ("position", "role")):
+            header = {name: i for i, name in enumerate(low)}
+            continue
+        if header is None or set(line.replace("|", "").strip()) <= set("-: "):
+            continue
+        get = lambda *names: next((cells[header[n]] for n in names if n in header and header[n] < len(cells)), "")
+        comp = _clean_cell(get("company"))
+        company = company if comp in ("↳", "") else comp
+        title = _clean_cell(get("position", "role"))
+        link_cell = get("posting", "apply", "application", "application/link", "link")
+        m = re.search(r'href="([^"]+)"|\]\((https?://[^)\s]+)\)', link_cell)
+        url = (m.group(1) or m.group(2)) if m else ""
+        if not (company and title and url) or "🔒" in line:
+            continue
+        age = _AGE.search(_clean_cell(get("age", "posted", "date posted")))
+        mult = {"h": 3600, "d": 86400, "w": 7 * 86400, "mo": 30 * 86400, "y": 365 * 86400}
+        posted = now - int(age.group(1)) * mult[age.group(2).lower()] if age else now
+        out.append({"title": title, "company_name": company, "url": url, "active": True, "is_visible": True,
+                    "locations": [l.strip() for l in re.split(r"<br\s*/?>|;", get("location")) if l.strip()]
+                    or [_clean_cell(get("location"))], "date_posted": posted, "_source": source})
+    return out
+
+
+def fetch_listings(cfg: Config, log=print, include_sweeps: bool = True) -> list[dict]:
+    """All configured lists, newest first per role. A list that fails to download is skipped (unless all fail)."""
+    out, errors = [], []
+    srcs = list(dict.fromkeys(cfg.job_sources + cfg.more_job_sources))
+    with httpx.Client(timeout=60, follow_redirects=True) as c:
+        for src in srcs:
+            try:
+                r = c.get(src)
+                r.raise_for_status()
+                data = r.json()
+            except Exception as e:  # noqa: BLE001 - one bad list shouldn't stop the refill
+                errors.append(f"{source_name(src)}: {e}")
+                continue
+            rows = data if isinstance(data, list) else data.get("listings", [])
+            for x in rows:
+                if isinstance(x, dict):
+                    x["_source"] = source_name(src)
+                    out.append(x)
+        for src in getattr(cfg, "md_job_sources", []) or []:
+            try:
+                r = c.get(src)
+                r.raise_for_status()
+                name = "/".join(src.split("/")[3:5])
+                out += parse_md_table(r.text, name)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{src.split('/')[4] if src.count('/') > 4 else src}: {e}")
+    if errors and not out:
+        raise RuntimeError("; ".join(errors))
+    for e in errors:
+        log(f"(Skipped a job list that didn't download: {e})")
+    if include_sweeps and cfg.use_sweeps:
+        from .sweep import load
+        swept = load(cfg.jobs_dir)
+        if swept:
+            out += swept  # straight from company boards and career sites (python -m resume_tools sweep)
+    if include_sweeps and getattr(cfg, "use_alerts", False):
+        from .alerts import load as load_alerts, merge_into
+        out = merge_into(out, load_alerts(cfg))  # job-alert emails, only roles the other sources don't have
+    if include_sweeps and getattr(cfg, "use_handshake", True):
+        from .alerts import merge_into as _merge
+        from .handshake import listings as hs_listings
+        out = _merge(out, hs_listings(cfg))  # Handshake pages you looked at; direct board links win on duplicates
+    return out
+
+
+def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict]) -> tuple[list[Candidate], dict]:
+    now = time.time()
+    applied = store.applied()
+    applied_urls = {norm_url(a["url"]) for a in applied if a.get("url")}
+    applied_keys = {(a.get("company", "").lower(), a.get("role", "").lower()) for a in applied}
+    queue = store.queue()
+    queued = {r["id"] for r in queue}
+    role_key = lambda c, t: (company_key(c), norm_title(t))
+    queued_roles = {role_key(r["company"], r["role"]) for r in queue}
+    applied_roles = {role_key(a.get("company", ""), a.get("role", "")) for a in applied}
+    skipped = store.skipped_ids()
+    rules = parse_rules(rules_text)
+    stats = {"listings": len(listings), "active": 0, "fit": 0}
+    seen, out = set(), []
+    # A role listed in several lists: keep the copy with a direct link (short links hide the ATS and need a redirect).
+    direct_roles = {role_key(x.get("company_name", ""), x.get("title", "")) for x in listings
+                    if x.get("active") and x.get("url") and not SHORTENER.search(x["url"])}
+    for x in listings:
+        if not x.get("active") or not x.get("is_visible", True):
+            continue
+        stats["active"] += 1
+        title, company, url = x.get("title", ""), x.get("company_name", ""), x.get("url", "")
+        if x.get("category") and x["category"] not in CATEGORIES:
+            continue
+        if SHORTENER.search(url or "") and role_key(company, title) in direct_roles:
+            continue
+        if not url or not TITLE_OK.search(title) or not TITLE_ROLE.search(title) or TITLE_BAD.search(title):
+            continue
+        degrees = set(x.get("degrees") or [])
+        if degrees and "Bachelor's" not in degrees:
+            continue  # PhD- or Master's-only
+        posted = x.get("date_posted") or x.get("date_updated") or now
+        if now - posted > cfg.max_age_days * 86400:
+            continue
+        loc_score, loc = _loc_score(x.get("locations") or [])
+        if loc_score == 0:
+            continue
+        jid = job_id(url)
+        if (jid in queued or jid in skipped or norm_url(url) in applied_urls or (company.lower(), title.lower()) in applied_keys
+                or role_key(company, title) in queued_roles or role_key(company, title) in applied_roles):
+            continue
+        dedup = (company_key(company), norm_title(title), tuple(sorted(x.get("locations") or [])))
+        if jid in seen or dedup in seen:
+            continue
+        seen.update({jid, dedup})
+        flags = []
+        score = loc_score + title_score(cfg, company, title)
+        age_days = (now - posted) / 86400
+        score += 1.5 if age_days < 2 else 1 if age_days < 7 else 0.5 if age_days < 14 else 0  # day-one applications do best
+        spons = x.get("sponsorship", "")
+        if "Citizenship" in spons:
+            flags.append("US citizenship required")
+        for note in store.rule_blocks(company, rules_text):
+            if note.startswith(("BLOCKED", "CAP REACHED", "LIMIT REACHED")):
+                flags.append("company cap reached")
+                score -= 10
+            else:
+                flags.append(note.split(":")[0].lower())
+        if x.get("_login"):
+            score -= 1  # a LinkedIn/Handshake link with no saved description: you paste the posting at apply time
+            flags.append("posting needs paste")
+        if store.prior_applications(company):
+            flags.append("applied to this company before")
+        if re.search(r"greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co", url, re.I):
+            score += 1  # no account needed: the agent can fill these end to end
+            flags.append("no account needed")
+        elif re.search(r"myworkdayjobs|oraclecloud|taleo|icims|successfactors|amazon\.jobs|google\.com/about/careers|"
+                       r"careers\.microsoft|jobs\.apple|bytedance|tiktok", url, re.I):
+            flags.append("needs an account")
+        if any(f.startswith("blocked") or f == "company cap reached" for f in flags):
+            stats["blocked"] = stats.get("blocked", 0) + 1
+            continue
+        out.append(Candidate(jid, company, title, loc, url,
+                             datetime.fromtimestamp(posted).strftime("%Y-%m-%d"), round(score, 2), flags,
+                             _base_hint(title), x.get("_source") or "Simplify new-grad list", float(posted)))
+    out.sort(key=lambda c: (-c.score, c.posted), reverse=False)
+    out.sort(key=lambda c: c.posted, reverse=True)
+    out.sort(key=lambda c: -c.score)  # stable sorts: score first, newest first within a score
+    # The same role is often listed more than once (one listing per location set): keep the best-scored one.
+    kept, roles = [], set()
+    for c in out:
+        k = role_key(c.company, c.role)
+        if k not in roles:
+            roles.add(k)
+            kept.append(c)
+    out = kept
+    stats["fit"] = len(out)
+    _mark_reposts(store, out, now)
+    return out, stats
+
+
+def _mark_reposts(store: Store, cands: list, now: float) -> None:
+    """Ghost-job guard: remember when each role was first seen; a role still (or again) listed 45+ days later is
+    probably a repost or an evergreen req, so it ranks lower."""
+    p = store.dir / "seen_postings.json"
+    try:
+        seen = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    for c in cands:
+        k = f"{company_key(c.company)}|{norm_title(c.role)}"
+        first = seen.setdefault(k, now)
+        age = (now - first) / 86400
+        if age >= 45:
+            c.score = round(c.score - 1.5, 2)
+            c.flags.append(f"listed for {int(age)}+ days (repost or evergreen?)")
+    if len(seen) > 20000:
+        seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-15000:])
+    p.write_text(json.dumps(seen), encoding="utf-8")
+
+
+BAY = re.compile(r"san francisco|bay area|oakland|berkeley|emeryville|palo alto|mountain view|menlo park|"
+                 r"sunnyvale|san jose|santa clara|redwood city|san mateo|foster city|cupertino|fremont|south san", re.I)
+
+
+def why_line(c: dict, now: float | None = None) -> str:
+    """One plain line on why a job made the list, when the local model gave no reason."""
+    if c.get("fit_reason"):
+        return str(c["fit_reason"])
+    import time as _t
+    parts = [{"SWE": "general SWE", "Data": "data engineering", "AI": "AI engineering"}.get(c.get("base_hint", ""),
+                                                                                         c.get("base_hint", "")) + " role"]
+    loc = c.get("location", "")
+    parts.append("Bay Area" if BAY.search(loc) else ("remote" if re.search(r"remote", loc, re.I) else "California"))
+    ts = c.get("posted_ts") or 0
+    if ts:
+        h = ((now or _t.time()) - ts) / 3600
+        parts.append("posted in the last few hours" if h < 6 else "posted today" if h < 24 else
+                     f"posted {int(h // 24)} day(s) ago")
+    good = [f for f in c.get("flags") or [] if re.search(r"new grad|priority|bachelor|2027", f, re.I)]
+    if good:
+        parts.append(good[0])
+    parts.append(f"score {c.get('score')}")
+    return ", ".join(p for p in parts if p)
+
+
+def gate(c: dict, min_fit: float) -> str:
+    """Why a candidate fails the fit gate ("" = passes)."""
+    flags = " ".join(c.get("flags") or []).lower()
+    m = re.search(r"\d+\+ yrs required|ms required|phd required|clearance", flags)
+    if m:
+        return m.group(0)
+    if isinstance(c.get("fit"), (int, float)) and c["fit"] < min_fit:
+        return f"local fit {c['fit']}/10 is under {min_fit}"
+    return ""
