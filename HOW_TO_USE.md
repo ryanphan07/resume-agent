@@ -197,7 +197,7 @@ only when you'd rather not fill a long form yourself.
 | `referral` | Sonnet | default |
 | `interviewprep`, `jobstrategy` | Opus | high / default |
 | Filling the form (`autopilot` only) | Sonnet | low |
-| Job-list refills (automatic) | none: local scoring + Gemma 4 12B | n/a |
+| Job-list refills (automatic) | none: local scoring + local model (Qwen4) | n/a |
 | `findjobs` (when you run it) | Sonnet | low |
 | `checkinbox`, `track` | none: Sheet script + local model | n/a |
 | `updateresume`, `applyto` | your default | default |
@@ -277,19 +277,29 @@ you to paste them at apply time.
 - Run it now: `prepjobs`.
 - Turn it off: `Unregister-ScheduledTask "resume-agent nightly prep"`. Turn it back on: re-run `setup.ps1`.
 
-**Local model (Gemma 4 12B).** Used only by `findjobs`, to read the top postings and score fit and requirements
-(years, degree, clearance, citizenship) before Claude picks. It loads only while `findjobs` runs, then shuts down.
-All resume, cover letter, and form work stays on Claude.
-- Check it: `python -m resume_tools localllm status`
-- Test it: `python -m resume_tools localllm test`
-- Switch models (any .gguf in `C:\ai\models`):
-  `python -m resume_tools localllm use Qwen3.5-9B-Q4_K_M.gguf`
+**Local model (Qwen4-35B-A3B, with Qwen3.5-9B as fallback).** Used by `findjobs` to read the top postings and score
+fit and requirements (years, degree, clearance, citizenship) before Claude picks, and by `checkinbox` to sort emails
+the Sheet couldn't. It loads only while those run, then shuts down. All resume, cover letter, and form work stays on
+Claude.
+- Which model: `detect` picks the best complete model it finds (Qwen4 UD-IQ4_XS, then Qwen3.5-9B, then Qwen4
+  UD-Q4_K_S) and the newest llama.cpp build. In a test on 40 of your postings (Dec 2026), Qwen4 got 1 of 160
+  requirement flags wrong and the 9B got 20, at the same speed.
+- Fail-safes: Qwen4 needs about 5.7 GB of Windows RAM, so when less than 4 GB is available it uses the 9B instead
+  (`min_free_gb` in `jobs\local_llm.json`). If a model won't load, it tries the other one; if neither loads, or the
+  model stops answering, `findjobs` and `checkinbox` carry on without it. A deleted model or server folder is noticed
+  and re-detected (at most once a day). A server already running on the port with another model is left alone.
+- Check it: `python -m resume_tools localllm status` (model, fallback, server, RAM now, which one it would use)
+- Test it: `python -m resume_tools localllm test` (one posting and one email)
+- Find models again: `python -m resume_tools localllm detect`
+- Switch models: `python -m resume_tools localllm use Qwen3.5-9B-Q4_K_M.gguf` (a split model: give its
+  `-00001-of-0000N.gguf` file; the other parts must be next to it)
+- Compare models on your own postings: `python tools\llm_eval.py` (freeze, run, score; data in `jobs\eval\`)
 
 ---
 
 ## 4. Managing the job list
 
-- **Refill:** `findjobs` (Gemma pre-scores, Claude picks the best fits: Bay Area first, then the rest of
+- **Refill:** `findjobs` (the local model pre-scores, Claude picks the best fits: Bay Area first, then the rest of
   California, preferring sites that don't need an account). Autopilot and nightly prep also refill automatically.
 - **Company boards and career sites (v8.6):** `jobsweep` (also run by the night job once a day) reads company
   job boards directly, before roles reach the GitHub lists: about 240 Greenhouse/Ashby boards known to be live,
@@ -417,8 +427,9 @@ How it stays in sync:
   that company, and the email clearly says rejected, assessment (HackerRank, CodeSignal...), recruiter call,
   technical interview, final round, or offer. Statuses only move forward (a rejection can come at any stage).
   "Thanks for applying" confirmations are ignored.
-- Anything less certain goes to the **Inbox Review** tab. `checkinbox` hands those to Gemma on your PC; it applies
-  only confident answers and lists the rest for you (`inbox --resolve <n> "<Status>"` or `inbox --dismiss <n>`).
+- Anything less certain goes to the **Inbox Review** tab. `checkinbox` hands those to the local model on your PC; it
+  applies only confident answers, never changes an application that already has an offer or was accepted, rejected,
+  or withdrawn, and lists the rest for you (`inbox --resolve <n> "<Status>"` or `inbox --dismiss <n>`).
 - Setup, once: run `updatesheet`. In the Apps Script editor it opens, choose **setupInbox** in the function menu,
   click **Run**, and allow the permissions with the Google account that receives your application emails
   (the email in `data\application_answers.md`). If the Sheet belongs to a different Google account, its inbox is the one read:
@@ -493,6 +504,7 @@ fresh history (`tools\go_public.ps1`).
 | Sheet says not connected | Re-run `setup.ps1`, or `python -m resume_tools sheet connect <web app URL>` from the folder. |
 | Wrong Google account opens a Google page | Open it in an InPrivate window (Ctrl+Shift+N) and sign in with the right account. |
 | Nightly prep didn't run | Check `jobs\prep.log`; the PC has to be on and you logged in. |
+| Local model not used | `python -m resume_tools localllm status`, then `localllm detect`. The server's own log is next to the model file (`*.resume-agent.log`). |
 | A form answer is wrong | Fix it in `data\application_answers.md` (or `answers add`). |
 | Claude says the screenshot budget is used up | Normal: it switches to text tools. If a site truly needs more, raise `shot_budget` in `config.toml` (or fill that field yourself). |
 
@@ -519,6 +531,23 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.13: Qwen4 as the local model, and fail-safes around it**
+- The local model is now Qwen4-35B-A3B (UD-IQ4_XS) on llama.cpp b13042, with Qwen3.5-9B as the fallback. The old
+  setting pointed at Gemma 4 12B, which was deleted, so screening and inbox sorting had silently stopped. `agentupdate`
+  re-detects once and prints what it picked. Tested on 40 real postings: Qwen4 got 1 of 160 requirement flags wrong,
+  the 9B got 20 (it mixed up "no visa sponsorship" with "US citizenship required" and invented MS requirements).
+- Detection: picks the newest llama.cpp build, counts a split model only when every part is present, and ignores
+  Maneframe's bundled copies. Each model family gets the llama-server flags it needs.
+- Fail-safes: the smaller model is used when Windows has less than 4 GB of RAM free, or when the big one won't load;
+  `findjobs` and `checkinbox` carry on without the local model if neither loads or it stops answering (they used to
+  crash). Bad JSON is retried once; out-of-range answers are clamped; an email status outside the list is never acted
+  on. A port held by another program's server moves to the next free port.
+- Inbox: the local model no longer changes an application that already has an offer or was accepted, rejected, or
+  withdrawn. In the test, Qwen4 read IBM's withdrawal confirmation as a rejection; that now goes to you instead.
+- Fit scores record which model made them; scores from before 9.13 are redone as time allows. `localllm use` keeps
+  the old scores as `fit_cache.previous.json` instead of deleting them. `localllm status` and `test` say more.
+- New: `tools\llm_eval.py` compares models on your own postings and emails (data stays in `jobs\eval\`).
 
 **v9.11: Workday postings that answer 429**
 - Some Workday sites (BMO, Exelixis) refuse a cold API call with `429 Too Many Requests`. The fetcher now loads the

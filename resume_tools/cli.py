@@ -35,7 +35,7 @@ Other:
   autopilot [N] [deep] [quick]   apply job after job, one fresh Claude session per job (what `autopilot` runs)
   prep [--count N]               night job: fast resumes for every queued job (no Claude), then N custom resumes (Claude)
   apps [--all]                   list applications (for /checkinbox)   answers add "Q" "A"   wait --seconds N
-  localllm detect|status|test    optional local model used only to pre-screen job fit in findjobs
+  localllm detect|status|test|use  optional local model: screens job fit (findjobs) and sorts unclear emails (inbox)
 """
 
 from __future__ import annotations
@@ -457,6 +457,23 @@ def publish_cover(cfg, job, body: str):
 
 RANK = {"Applied": 0, "No Response": 0, "Online Assessment": 1, "Recruiter Screen": 2, "Technical Interview": 3,
         "Final Round": 4, "Offer": 5, "Accepted": 6, "Rejected": 9, "Withdrawn": 9}
+LOCKED_STATUSES = {"Offer", "Accepted", "Rejected", "Withdrawn"}  # the local model never changes these by itself
+
+
+def email_action(status: str, company: str, confidence: float, apps: dict[str, str]) -> str:
+    """What checkinbox does with the local model's reading of one email: "dismiss" (no change, sure of it),
+    "update" (a clear step forward, or a rejection, for an application that isn't settled yet), or "ask" (Ryan
+    decides). An application that already has an offer, was accepted, rejected, or withdrawn is never changed
+    automatically: a withdrawal confirmation read as a rejection must not overwrite "Withdrawn"."""
+    from .sheet import STATUSES
+    if status == "none":
+        return "dismiss" if confidence >= 0.8 else "ask"
+    if status not in STATUSES or company not in apps or confidence < 0.85:
+        return "ask"
+    current = apps.get(company) or "Applied"
+    if current in LOCKED_STATUSES:
+        return "ask"
+    return "update" if status == "Rejected" or RANK.get(status, 0) > RANK.get(current, 0) else "ask"
 
 
 def cmd_inbox(a, cfg):
@@ -511,33 +528,47 @@ def cmd_inbox(a, cfg):
     if not rows:
         out("Nothing needs a look.")
         return
-    from .localllm import LocalLLM, classify_email
+    from .localllm import LocalLLM, classify_email, repair
     apps = {x.get("Company", ""): x.get("Status", "Applied") for x in (sh.list_applications() or [])}
-    llm = LocalLLM(store)
     left = rows
+    if not a.list:
+        repair(store, out)
+    llm = LocalLLM(store, log=lambda m: out("   " + m))
     if llm.available and not a.list:
         out(f"Sorting {len(rows)} unclear email(s) with the local model...")
-        left = []
-        with llm:
-            for row in rows:
-                try:
-                    c = classify_email(llm, str(row.get("From", "")), str(row.get("Subject", "")),
-                                       str(row.get("Snippet", "")), list(apps))
-                except Exception:  # noqa: BLE001
-                    left.append(row)
-                    continue
-                st, co = c.get("status"), c.get("company", "")
-                if st == "none" and c.get("confidence", 0) >= 0.8:
-                    sh.inbox_done([str(row["Message ID"])], "local model: no change")
-                elif st in STATUSES and co in apps and c.get("confidence", 0) >= 0.85 and \
-                        (st == "Rejected" or RANK.get(st, 0) > RANK.get(apps[co], 0)):
-                    sh.update_status(company=co, status=st, note=f"email: {str(row.get('Subject', ''))[:80]}")
-                    sh.inbox_done([str(row["Message ID"])], f"local model: {st}")
-                    apps[co] = st
-                    out(f"   Updated: {co} -> {st} ({c.get('reason', '')[:80]})")
-                else:
-                    row["Guess"] = f"{st} ({c.get('confidence', 0):.0%}): {c.get('reason', '')[:60]}"
-                    left.append(row)
+        left, done = [], set()
+        try:
+            with llm:
+                fails = 0
+                for row in rows:
+                    if fails >= 3 or not llm.alive():
+                        out("   The local model stopped answering; the rest are left for you.")
+                        break
+                    try:
+                        c = classify_email(llm, str(row.get("From", "")), str(row.get("Subject", "")),
+                                           str(row.get("Snippet", "")), list(apps))
+                        fails = 0
+                    except Exception:  # noqa: BLE001
+                        fails += 1
+                        left.append(row)
+                        done.add(id(row))
+                        continue
+                    done.add(id(row))
+                    st, co, conf = c["status"], c["company"], c["confidence"]
+                    act = email_action(st, co, conf, apps)
+                    if act == "dismiss":
+                        sh.inbox_done([str(row["Message ID"])], "local model: no change")
+                    elif act == "update":
+                        sh.update_status(company=co, status=st, note=f"email: {str(row.get('Subject', ''))[:80]}")
+                        sh.inbox_done([str(row["Message ID"])], f"local model: {st}")
+                        apps[co] = st
+                        out(f"   Updated: {co} -> {st} ({c.get('reason', '')[:80]})")
+                    else:
+                        row["Guess"] = f"{st}{' / ' + co if co else ''} ({conf:.0%}): {c.get('reason', '')[:60]}"
+                        left.append(row)
+        except RuntimeError as e:  # no model could be loaded
+            out(f"   Local model couldn't start ({e}).")
+        left += [r for r in rows if id(r) not in done]
         sh.flush()
     if left:
         out(f"\n{len(left)} email(s) for you to look at:")
@@ -768,9 +799,24 @@ def migrate_config(quiet: bool = False) -> bool:
     return True
 
 
+def migrate_local_llm(cfg, quiet: bool = False) -> None:
+    """9.13: settings written before 9.13 (or pointing at deleted files) are re-detected once, so the agent moves to
+    the newest llama-server and the best model on disk without a manual `localllm detect`."""
+    from .localllm import CONFIG_VERSION, load, needs_redetect, repair
+    store = Store(cfg)
+    conf = load(store)
+    if needs_redetect(conf):  # forced only for pre-9.13 settings; missing files are re-checked at most once a day
+        repair(store, (lambda m: None) if quiet else out, force=conf.get("config_version") != CONFIG_VERSION)
+
+
 def migrate(cfg, quiet: bool = False) -> int:
     """Apply MIGRATIONS to data/*.tex, data/archetypes/*.tex, the bank, and saved answers (idempotent, no Claude)."""
     migrate_config(quiet)
+    try:
+        migrate_local_llm(cfg, quiet)
+    except Exception as e:  # noqa: BLE001  (optional feature: never block the rest of the update)
+        if not quiet:
+            out(f"Local model settings not updated ({e.__class__.__name__}: {e}); run python -m resume_tools localllm detect")
     files = [*cfg.data_dir.glob("*.tex"), *(cfg.data_dir / "archetypes").glob("*.tex"),
              cfg.data_dir / "experience_bank.md", cfg.data_dir / "application_answers.md"]
     changed = 0
@@ -2178,10 +2224,14 @@ def cmd_doctor(a, cfg):
     else:
         line(False, "Google Sheet not connected yet", "Run setup.ps1 again (it creates and connects the sheet), or README 'Google Sheet by hand'")
     line(True, f"Job queue: {len(store.queue())} job(s); applied: {len(store.applied())}")
-    from .localllm import LocalLLM, load as load_llm
+    from .localllm import LocalLLM, load as load_llm, needs_redetect
     llm_conf = load_llm(store)
     if llm_conf and llm_conf.get("enabled") and LocalLLM(store).available:
-        line(True, f"Local model for job screening: {Path(llm_conf['model']).name}")
+        fb = llm_conf.get("fallback_model")
+        line(not needs_redetect(llm_conf), f"Local model (job screening, inbox sorting): {Path(llm_conf['model']).name}"
+             + (f", fallback {Path(fb).name}" if fb else ""), "python -m resume_tools localllm detect")
+    elif llm_conf:
+        line(False, "Local model is set up but its files are missing", "python -m resume_tools localllm detect")
     else:
         out("  --   Local model not set up (optional; python -m resume_tools localllm detect)")
     if os.name == "nt":
@@ -2471,51 +2521,92 @@ def cmd_apps(a, cfg):
 
 
 def cmd_localllm(a, cfg):
-    from .localllm import LocalLLM, detect, load
+    from . import localllm as L
     store = Store(cfg)
     if a.action == "detect":
-        out("Looking for llama-server and your Qwen models (up to 2 minutes)...")
-        conf = detect(store)
+        out("Looking for llama-server and your models (up to 2 minutes)...")
+        conf = L.detect(store)
         out(json.dumps(conf, indent=1))
-        out("Local model ready for job screening." if conf["enabled"] else
+        out(f"Local model ready: {Path(conf['model']).name}" + (f", fallback {Path(conf['fallback_model']).name}"
+                                                                if conf.get("fallback_model") else "")
+            if conf["enabled"] else
             "Not found. Set \"server\" and \"model\" in jobs/local_llm.json by hand (paths to llama-server.exe and a .gguf).")
     elif a.action == "use":
-        from .localllm import config_path
-        conf = load(store) or {}
+        conf = L.load(store) or {}
         if not a.model:
             out("Usage: python -m resume_tools localllm use <path to .gguf or file name>")
             sys.exit(1)
         p = Path(a.model).expanduser()
         if not p.is_file() and conf.get("model"):
-            # A bare file name: look next to the current model (and one level up).
+            # A bare file name: look next to the current model (and one and two levels up).
             here = Path(conf["model"]).parent
-            hits = [h for root in (here, here.parent) for h in root.rglob(a.model)] if here.exists() else []
+            roots = [here, here.parent, here.parent.parent]
+            hits = [h for root in roots if root.exists() for h in root.rglob(a.model)]
             p = hits[0] if hits else p
         if not p.is_file() or p.suffix.lower() != ".gguf":
             out(f"Not found: {a.model}. Give the full path to the .gguf file.")
             sys.exit(1)
+        if not L.model_ok(p):
+            missing = [x.name for x in L.model_parts(p) if not x.is_file()]
+            out(f"{p.name} is part of a split model, and {', '.join(missing)} is missing next to it.")
+            sys.exit(1)
+        old = conf.get("model", "")
         conf["model"] = str(p.resolve())
+        if conf.get("fallback_model") == conf["model"]:
+            conf["fallback_model"] = old if old and L.model_ok(old) and not L.ram_hungry(old) else ""
         conf["enabled"] = bool(conf.get("server"))
-        config_path(store).write_text(json.dumps(conf, indent=1), encoding="utf-8")
-        (store.dir / "fit_cache.json").unlink(missing_ok=True)  # scores from the old model
+        conf["config_version"] = L.CONFIG_VERSION
+        conf.setdefault("detected", datetime.now().isoformat(timespec="seconds"))
+        L.save(store, conf)
+        fit_p = store.dir / "fit_cache.json"
+        if fit_p.exists():  # scores from the old model: keep a copy, start fresh
+            fit_p.replace(store.dir / "fit_cache.previous.json")
         out(f"Local model set to {p.name}. Test it with: python -m resume_tools localllm test")
     elif a.action == "status":
-        conf = load(store)
+        conf = L.load(store)
         if not conf:
             out("Local model: disabled (not configured; run: python -m resume_tools localllm detect).")
-        else:
-            on = conf.get("enabled") and LocalLLM(store).available
-            out(f"Local model: {'enabled' if on else 'disabled'} ({Path(conf.get('model') or '-').name})")
+            return
+        llm = L.LocalLLM(store)
+        out(f"Local model: {'enabled' if conf.get('enabled') and llm.available else 'disabled'}")
+        for k, label in (("model", "model"), ("fallback_model", "fallback")):
+            m = conf.get(k)
+            if m:
+                state = "ok" if L.model_ok(m) else "MISSING"
+                out(f"  {label:9} {Path(m).name} ({L.model_bytes(m) / 1e9:.1f} GB, {state})")
+        srv = conf.get("server") or "-"
+        out(f"  server    {Path(srv).parent.name or srv} ({'ok' if Path(srv).is_file() else 'MISSING'})")
+        free = L.avail_gb()
+        if free is not None:
+            out(f"  RAM       {free} GB available now (a large model needs {conf.get('min_free_gb', L.DEFAULT_MIN_FREE_GB)})")
+        pick = llm.choose()
+        out(f"  would use {Path(pick[0]).name if pick else 'nothing'}")
+        if L.needs_redetect(conf):
+            out("  Settings are out of date or point at missing files: run python -m resume_tools localllm detect")
     elif a.action == "test":
-        llm = LocalLLM(store)
+        L.repair(store, out)
+        llm = L.LocalLLM(store, log=lambda m: out("  " + m))
         if not llm.available:
             sys.exit("Not configured or files missing (run: python -m resume_tools localllm detect).")
         sample = ("Software Engineer, New Grad (2027). San Francisco. Build backend services in Python and Go, "
                   "REST APIs, PostgreSQL, Kubernetes. BS in CS. 0-1 years of experience. No sponsorship needed.")
-        with llm:
-            t0 = time.time()
-            res = llm.screen(sample)
-        out(f"OK in {time.time() - t0:.1f}s: {json.dumps(res)}")
+        try:
+            with llm:
+                out(f"Loaded {Path(llm.model).name}" + (f" in {llm.load_seconds} s" if llm.load_seconds else
+                                                        " (already running)"))
+                t0 = time.time()
+                res = llm.screen(sample)
+                out(f"Screening OK in {time.time() - t0:.1f}s: {json.dumps(res)}")
+                t0 = time.time()
+                em = L.classify_email(llm, "Acme Recruiting <jobs@acme.example>", "Your Acme application",
+                                      "Thank you for applying. After careful review we have decided not to move "
+                                      "forward with your application at this time.", ["Acme"])
+                out(f"Email sorting OK in {time.time() - t0:.1f}s: {json.dumps(em)}")
+        except RuntimeError as e:
+            sys.exit(f"Local model couldn't start: {e}")
+        bad = [] if res.get("years_required", 9) <= 1 and res.get("fit", 0) >= 6 else ["screening"]
+        bad += [] if em.get("status") == "Rejected" else ["email sorting"]
+        out("All good." if not bad else f"Loaded, but the answers look off for: {', '.join(bad)}.")
 
 
 def overnight(cfg, line: str, reset: bool = False) -> None:
@@ -2926,7 +3017,7 @@ def local_refill(cfg, env=None) -> str:
     """Refill the job list with no Claude usage: listings + scoring (+ local model screening when set up)."""
     from .localllm import load as load_llm
     conf = load_llm(Store(cfg))
-    screen = ["--screen", "25"] if conf and conf.get("enabled") else []
+    screen = ["--screen", "25"] if conf and (conf.get("enabled") or conf.get("model")) else []  # findjobs repairs stale settings
     _cli("findjobs", "--show", "0", *screen, env=env)
     need = max(cfg.queue_target - len(Store(cfg).queue()), 0)
     return _cli("findjobs", "--auto", str(need), env=env).splitlines()[-1] if need else "Queue already full."

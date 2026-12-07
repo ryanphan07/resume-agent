@@ -63,8 +63,8 @@ question the first time it appears (the answer is saved and reused).
 resume, cover letter, posting, and notes (keyword table, changes, gaps, talking points, form answers) are in
 `resumes\<Company>\`.
 
-**Local model:** your Qwen model (llama-server) is used only by `findjobs`, to read the top postings and score fit
-and requirements before Claude picks. All resume, cover letter, and form work stays on Claude. Optional; set up by
+**Local model:** your Qwen model (llama-server) is used by `findjobs`, to read the top postings and score fit
+and requirements before Claude picks, and by `checkinbox`, to sort emails the Sheet couldn't. All resume, cover letter, and form work stays on Claude. Optional; set up by
 `setup.ps1` or `python -m resume_tools localllm detect`.
 
 ## If something stops halfway

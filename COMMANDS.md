@@ -23,7 +23,7 @@ call; **yes** = more usage.
 
 | Command | What it does | Claude |
 |---|---|---|
-| `checkinbox` | Runs the inbox check now and prints status changes; Gemma sorts unclear emails; lists what's left for you. `checkinbox --days 30` looks further back | none |
+| `checkinbox` | Runs the inbox check now and prints status changes; the local model sorts unclear emails; lists what's left for you. `checkinbox --days 30` looks further back | none |
 | `autofillinstall` | One time: install the userscript that fills Greenhouse / Lever / Ashby / Workday (beta) forms (needs Tampermonkey in Edge) | none |
 | `kitpilot` | Main loop: for each job, gets the resume ready and opens the form already filled (Greenhouse, Lever, Ashby; Workday after you sign in). You review and click Submit; it records it and opens the next job. Other sites open with `APPLY_KIT.md` for you to fill | none for fast jobs and ordinary fields; small for written answers; yes for custom |
 | `kitpilot 5` | Same, stop after 5 applications | |
@@ -144,7 +144,9 @@ Withdrawn, No Response.
 | `python -m resume_tools doctor` | Checks the setup (Python packages, LaTeX, Claude Code, Sheet) | none |
 | `python -m resume_tools importdata [zip]` | Installs a `resume_update_*.zip` from a Claude chat into data\ (newest in Downloads by default), backs up what it replaces, and re-checks all 7 resumes | none |
 | `python -m resume_tools publiccheck` | Checks that nothing git tracks has your email, phone, GPA, address, or a token (the repo is public); the commit hook runs it on every commit | none |
-| `python -m resume_tools localllm status` | Whether the local model (Gemma) is set up | none |
+| `python -m resume_tools localllm status` | The local model (Qwen4, fallback Qwen3.5-9B): model, server, RAM, which one it would use | none |
+| `python -m resume_tools localllm test` | Loads the local model and runs one posting and one email through it | none |
+| `python -m resume_tools localllm detect` | Finds llama-server and your models again (after you add or delete one) | none |
 
 ## Settings (`config.toml`)
 
