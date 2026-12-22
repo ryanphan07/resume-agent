@@ -117,7 +117,8 @@ overwritten. Rows you add by hand are picked up, so the agent won't apply there 
   signed in to the same Claude account.
 - A posting won't load: `applyto` it anyway; Claude reads the page in Chrome instead.
 - Claude asks permission for every step: you didn't accept the folder trust prompt. Run `claude` in the folder once.
-- Autopilot didn't notice your Submit (some sites show no confirmation page): type `done` yourself.
+- Autopilot didn't notice your Submit (some sites show no confirmation page): type `done` yourself (in kitpilot,
+  press Enter).
 - Nightly prep: see `jobs\prep.log`. Turn it off with `Unregister-ScheduledTask "resume-agent nightly prep"`.
 - A true skill gets flagged: add its exact wording to the bank, or remove it from `forbidden_terms` in `config.toml`.
 

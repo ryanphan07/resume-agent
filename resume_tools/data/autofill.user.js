@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.3
+// @version      1.4
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -24,8 +24,13 @@
   'use strict';
   const TOKEN = '__TOKEN__';
   const BASE = 'http://127.0.0.1:__PORT__';
-  const DONE_RE = /thank you for (applying|your application|your interest)|application (has been |was )?(submitted|received)|we('ve| have) received your application|thanks for applying|your application is (in|complete)|successfully (submitted|applied)/i;
-  let filled = false, panel = null, reported = false, raN = 0;  // raN: field ids stay unique across Workday steps
+  // [tested] tests/test_autofill_plan.py runs the marked blocks with node.
+  const DONE_RE = /thank you for (applying|your application)|application (has been |was )?(submitted|received)|we('ve| have) received your application|thanks for applying|your application is (in|complete)|successfully (submitted|applied)/i;
+  const DONE_PATH = /\/(confirmation|thanks|thank[-_]?you)\/?$/i;
+  // Success wording alone proves nothing: it must be a page filled in this load, or a confirmation page.
+  const provesSubmit = (text, path, filledHere) => DONE_RE.test(text) && (filledHere || DONE_PATH.test(path));
+  // [/tested]
+  let filled = false, filledHere = false, panel = null, reported = false, raN = 0;  // raN: field ids stay unique across Workday steps
 
   function post(path, body, timeout) {
     return new Promise((resolve, reject) => {
@@ -168,12 +173,18 @@
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+  // [tested]
+  const words = s => (s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // The exact option, or the only one that starts with these whole words. Anything looser can pick the wrong answer.
   function bestOption(opts, text) {
-    const want = text.toLowerCase();
-    return opts.find(o => clean(o.innerText).toLowerCase() === want) ||
-      opts.find(o => clean(o.innerText).toLowerCase().startsWith(want)) ||
-      opts.find(o => clean(o.innerText).toLowerCase().includes(want.split(/[ ,(]/)[0]));
+    const want = words(text);
+    if (!want) return undefined;
+    const exact = opts.find(o => words(o.innerText) === want);
+    if (exact) return exact;
+    const starts = opts.filter(o => words(o.innerText).startsWith(want + ' '));
+    return starts.length === 1 ? starts[0] : undefined;
   }
+  // [/tested]
 
   async function pickListbox(el, text) {
     el.click();
@@ -305,6 +316,7 @@
       return;
     }
     if (!plan.ok) { say([plan.error || 'The agent had a problem.'], '#f44336'); return; }
+    filledHere = true;
     const r = await apply(plan);
     const lines = [`${plan.job}`, `Filled ${r.ok} field(s).`];
     if (r.missed) lines.push(`${r.missed} need you (outlined in yellow).`);
@@ -317,9 +329,9 @@
     const check = () => {
       if (reported) return;
       const t = document.body ? (document.body.innerText || document.body.textContent || '').slice(0, 20000) : '';
-      if (DONE_RE.test(t) && !hasForm()) {
+      if (provesSubmit(t, location.pathname, filledHere) && !hasForm()) {
         reported = true;
-        post('/submitted', {}, 15000).then(() => say(['Submitted. Recorded; the next job is opening.'], '#4caf50')).catch(() => {});
+        post('/submitted', {}, 15000).then(() => say(['Submitted. Told the resume agent; its window says whether it was recorded.'], '#4caf50')).catch(() => {});
       }
     };
     check();

@@ -1805,6 +1805,14 @@ def cmd_check(a, cfg):
     sys.exit(0 if rep.ok else 1)
 
 
+def _add_applied(store: Store, row: dict) -> bool:
+    try:
+        return store.add_applied(row)
+    except OSError as e:  # Windows: the file is open in Excel
+        sys.exit(f"NOT RECORDED: {store.applied_p} couldn't be written ({e.strerror}). Close it if it's open in "
+                 "Excel, then run done again (in kitpilot: press Enter).")
+
+
 def cmd_done(a, cfg):
     store, pf = ctx(cfg)
     job = store.current()
@@ -1813,7 +1821,7 @@ def cmd_done(a, cfg):
         row = {"id": jid, "date_applied": date.today().isoformat(), "company": a.company, "role": a.role or "",
                "location": "", "url": a.url or "", "base": "", "cover_letter": "", "folder": "", "source": "manual",
                "status": "Applied"}
-        if not store.add_applied(row):
+        if not _add_applied(store, row):
             out("Already recorded.")
             return
         Sheet(store).record_application({**row, "notes": a.notes or ""})
@@ -1829,11 +1837,6 @@ def cmd_done(a, cfg):
         sys.exit(1)
     if "application" not in job.steps:
         out("(The form wasn't marked as filled, but recording it as submitted since Ryan says it's done.)")
-    job.mark("submitted")
-    job.status = "applied"
-    if a.notes:
-        job.notes = (job.notes + "\n" + a.notes).strip()
-    job.save()
     qrow = next((r for r in store.queue() if r["id"] == job.id), {})
     posted, lag = (qrow.get("date_posted") or "")[:10], ""
     try:
@@ -1845,12 +1848,20 @@ def cmd_done(a, cfg):
            "cover_letter": {"ready": "yes"}.get(job.cover_letter, job.cover_letter or ""),
            "folder": str(job.folder.relative_to(ROOT)) if job.folder.is_relative_to(ROOT) else str(job.folder),
            "source": job.source, "status": "Applied", "mode": job.mode, "date_posted": posted, "lag_days": lag}
-    fresh = store.add_applied(row)
-    store.remove_from_queue(job.id)
+    fresh = _add_applied(store, row)  # first: if it fails, the job stays in progress
+    job.mark("submitted")
+    job.status = "applied"
+    if a.notes:
+        job.notes = (job.notes + "\n" + a.notes).strip()
+    job.save()
     store.set_current(None)
     store.log("applied", id=job.id, company=job.company, role=job.role, url=job.url)
     if fresh:
         Sheet(store).record_application({**row, "notes": job.notes})
+    try:
+        store.remove_from_queue(job.id)
+    except OSError:
+        out("(queue.csv couldn't be written; this job is dropped from it the next time the list is read.)")
     push_queue(store)
     out(f"APPLIED: {job.company} | {job.role}  ({date.today():%b} {date.today().day})"
         + (f"  ({lag} day(s) after it was posted)" if lag else ""))
@@ -3054,9 +3065,17 @@ def _ask(prompt: str) -> str:
     return "q" if line is None else line.strip().lower()
 
 
+def _drop_waiting_keys() -> None:
+    ended = False
+    while not _LINES.empty():
+        ended = _LINES.get_nowait() is None or ended
+    if ended:  # end of input: keep it, or the next prompt waits forever
+        _LINES.put(None)
+
+
 def _ask_or_submitted(prompt: str, job) -> str:
     """A key from the keyboard, or "" when the autofill userscript reports this job's form was submitted."""
-    from .autofill import EVENTS, _ids
+    from .autofill import EVENTS, STATE, _ids
     print(prompt, end="", flush=True)
     _start_reader()
     while True:
@@ -3071,10 +3090,13 @@ def _ask_or_submitted(prompt: str, job) -> str:
             ev = EVENTS.get_nowait()
         except queue.Empty:
             continue
-        if ev.get("type") == "submitted" and (not _ids(ev.get("url")) or _ids(ev.get("url")) & _ids(job.url)
-                                              or "confirmation" in (ev.get("url") or "")):
-            print("\n   The page confirmed your submission.")
-            return ""
+        if ev.get("type") == "submitted":
+            ids = _ids(ev.get("url"))
+            if ids & _ids(job.url) or (not ids and job.id in STATE.filled):
+                print("\n   The page confirmed your submission.")
+                return ""
+            print("\n   A page reported a submission that can't be matched to this job, so nothing was recorded.\n"
+                  "   If you did submit this one, press Enter.\n" + prompt, end="", flush=True)
         if ev.get("type") == "filled":
             need = ev.get("missing") or 0
             print(f"\n   Form filled{f'; {need} field(s) need you (outlined in yellow)' if need else ''}. "
@@ -3190,17 +3212,21 @@ def write_for_job(cfg, claude, job, env, questions=None, cover=None, model="sonn
     if res["limit"]:
         out("   Claude usage limit reached: write these yourself (the kit lists them).")
         return {"status": "limit", **res}
+    failed = res.get("failed") or {}  # never saved, so never typed into a form
+    res["answers"] = [(q, "" if q in failed else a) for q, a in res["answers"]]
     save_answers(job, res["answers"])
     if cover and res["cover"]:
-        rep = publish_cover(cfg, job, res["cover"])
-        if rep.ok:
+        bad = [p for p in res["problems"] if p.startswith("cover letter: ")]
+        rep = None if bad else publish_cover(cfg, job, res["cover"])
+        if rep and rep.ok:
             out(f"   Cover letter ready: {job.cover_pdf}")
         else:
             (job.folder / "cover_letter_draft.txt").write_text(res["cover"] + "\n", encoding="utf-8")
+            res["cover_failed"] = "; ".join(bad or rep.errors)
             out(f"   Cover letter didn't pass its checks; draft saved to cover_letter_draft.txt:\n   "
-                + "; ".join(rep.errors)[:300])
-    if res["problems"]:
-        out("   Read these before pasting: " + "; ".join(res["problems"])[:300])
+                + res["cover_failed"][:300])
+    for q, why in failed.items():
+        out(f"   Not saved, write this one yourself ({why[:200]}): {q[:100]}")
     return {"status": "ok", **res}
 
 
@@ -3353,6 +3379,10 @@ def run_kit(cfg, job, env, claude=None, writer_model="sonnet") -> str:
     if claude:
         out("   Written question the kit doesn't have? Copy it from the form (Ctrl+C), then press w.\n"
             "   Cover letter field the kit doesn't mention? Press v.")
+    if not _reader:  # keys typed before the reader existed are still waiting in the terminal: let it take them
+        _start_reader()
+        time.sleep(0.2)
+    _drop_waiting_keys()  # an extra Enter from the last job must not record this one
     while True:
         ans = _ask_or_submitted("   Enter = submitted   w = write answer   v = cover letter   s = skip   l = later   "
                                 "c = custom-tailor   a = Claude fills it   q = stop > " if claude else
@@ -3380,7 +3410,11 @@ def run_kit(cfg, job, env, claude=None, writer_model="sonnet") -> str:
             write_kit(cfg, job, False)  # the kit now has the new drafts too
             continue
         if ans == "":
-            _cli("done", "--notes", "autofill" if auto else "kit mode", env=env)
+            said = _cli("done", "--notes", "autofill" if auto else "kit mode", env=env)
+            current = Store(cfg).current()
+            if current and current.id == job.id:  # not recorded: stay on this job
+                out(said)
+                continue
             return "applied"
         if ans == "s":
             _cli("skip", "--reason", "skipped in kit mode", env=env)

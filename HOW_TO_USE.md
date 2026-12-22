@@ -15,7 +15,8 @@ Folder: `%USERPROFILE%\Documents\resume-agent`. All commands below work from any
    questions answered, written questions answered by Claude (or from overnight drafts), cover letter attached when
    the form has a field for one.
 3. You read it over, fix anything outlined in yellow, and click **Submit**.
-4. The page confirms, kitpilot records it in the Sheet, and the next job opens by itself.
+4. The page confirms, kitpilot records it in the Sheet, and the next job opens by itself. (Some sites' confirmation
+   can't be matched to the job: kitpilot says so, or keeps waiting. Press **Enter** then.)
 
 Everything else (finding jobs, deal-breaker checks, resumes, custom tailoring for big tech, referral drafts, inbox
 tracking) happens overnight or in the background. Every hour the PC also checks for fresh strong matches (they jump
@@ -57,7 +58,9 @@ while kitpilot runs, talking only to this PC (127.0.0.1, with a secret token). I
 in or creates accounts, and never touches a CAPTCHA. It checks "I acknowledge the privacy policy" boxes and tells
 you it did; anything it isn't sure of is left for you, outlined in yellow. Dropdowns it couldn't match, odd
 custom questions, and GPA when optional are left blank. Postings that ask for answers without AI get no written
-answers from Claude.
+answers from Claude. A drafted answer or cover letter that fails the fact checks (a number or tool you don't have,
+for one) is not saved or typed in: the field is outlined for you, and the panel says why. A page that belongs to no
+job on your list gets nothing.
 
 ## 1. How it works
 

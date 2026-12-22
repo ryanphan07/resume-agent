@@ -233,7 +233,11 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
     if essays and job and claude:
         qs = [q for _, q, _ in essays if not q.startswith("__")]
         want_cover = any(q.startswith("__cover") for _, q, _ in essays) and not have_cover
-        res = write_for_job(cfg, claude, job, qs, want_cover, env or {})
+        res = write_for_job(cfg, claude, job, env=env or {}, questions=qs, cover=want_cover)
+        failed, cover_failed = res.get("failed") or {}, res.get("cover_failed")
+        notes += [f"Left for you, the drafted answer failed its checks ({why}): {q[:70]}" for q, why in failed.items()]
+        if cover_failed:
+            notes.append(f"Cover letter left for you, the draft failed its checks: {cover_failed[:150]}")
         answered = dict(res.get("answers") or [])
         cover_txt = (job.folder / "cover_letter.txt").read_text(encoding="utf-8") if (job.folder / "cover_letter.txt").exists() else ""
         for fid, q, req in essays:
@@ -243,7 +247,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 fills.append({"id": fid, "value": cover_txt.strip(), "draft": True, "q": "cover letter"})
             elif answered.get(q):
                 fills.append({"id": fid, "value": answered[q], "draft": True, "q": q})
-            elif req or not q.startswith("__"):
+            elif req or not q.startswith("__") or cover_failed:
                 missing.append(fid)
         if res.get("status") == "policy":
             notes.append("This posting asks for answers without AI: the written questions are left for you.")
@@ -259,6 +263,7 @@ class _State:
     claude: str | None = None
     env: dict | None = None
     current = None  # the Job kitpilot is on
+    filled: set = set()  # ids of the jobs whose form was filled since this process started
     edits: dict = {}  # question -> {q, draft, final}: drafted answers as Ryan left them (for the writing style)
 
 
@@ -271,17 +276,19 @@ def _ids(url: str) -> set[str]:
 
 
 def job_for(url: str):
+    """The job this page belongs to, or None. The current job stands in only when the page or its URL has no ids."""
     from .store import Store
     cfg = STATE.cfg
     cur = STATE.current
-    if cur and (not _ids(url) or _ids(url) & _ids(cur.url)):
+    ids = _ids(url)
+    if cur and (not ids or ids & _ids(cur.url)):
         return cur
     store = Store(cfg)
     for meta in cfg.resumes_dir.glob("*/job.json"):
         j = store.load_job(meta.parent)
-        if j and _ids(url) & _ids(j.url):
+        if j and ids & _ids(j.url):
             return j
-    return cur
+    return cur if cur and not _ids(cur.url) else None
 
 
 def _file(path: Path) -> dict | None:
@@ -320,13 +327,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/plan"):
             job = job_for(req.get("url", ""))
             if not job:
-                return self._send(200, {"ok": False, "error": "No job in progress: start kitpilot."})
+                return self._send(200, {"ok": False, "error": "This page isn't a job on your list, so nothing was filled."
+                                        if _ids(req.get("url", "")) else "No job in progress: start kitpilot."})
             try:
                 plan = build_plan(STATE.cfg, job, req.get("fields") or [], STATE.claude, STATE.env, log=lambda *_: None)
             except Exception as e:  # noqa: BLE001 - report to the panel, keep the server alive
                 return self._send(200, {"ok": False, "error": f"{type(e).__name__}: {e}"})
             plan.update(ok=True, job=f"{job.company} | {job.role}", resume=_file(job.pdf),
                         cover=_file(job.cover_pdf) if job.cover_pdf.exists() else None)
+            STATE.filled.add(job.id)
             EVENTS.put({"type": "filled", "url": req.get("url"), "missing": len(plan["missing"])})
             return self._send(200, plan)
         if self.path.startswith("/handshake"):
