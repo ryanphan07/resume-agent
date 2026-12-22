@@ -66,3 +66,11 @@ required, sponsorship wording, in-office or relocation requirements, citizenship
   tell you what you need (guide/application_playbook.md, "Token-efficient browsing").
 - Keep replies short: the details go in notes.md, not the chat. No recaps of steps already reported.
 - Don't load skills that aren't part of this workflow (for example claude-api).
+
+## Development sessions
+Only when the launch prompt says this is a development session, in Ryan's clone of the repo that has no personal files. The job commands above do not apply.
+1. The brief is a file under `.briefs/`. Do that task only. It was written by a planner that reads main (docs/planner.md), so a file name in it may be wrong: adapt and say so in the PR.
+2. Work on the brief's branch. Every new behavior gets a test. Update README.md, COMMANDS.md or HOW_TO_USE.md when what they describe changes. Say what the change means for the files already in his `data/` and `jobs/` folders.
+3. Before each commit, `python -m pytest -q` and `python -m resume_tools publiccheck` must pass. If `pdflatex` is missing here, the compile tests skip and CI runs them.
+4. Title the PR like the version history (`v9.14: <what changed>`) and end its body with the `Built by:` line from the launch prompt. Watch CI with `gh pr checks <n> --watch`. Never merge and never push to main; Ryan merges, then runs `agentupdate`.
+5. `.github/pr-guard.json` lists protected files. A hook blocks editing them unless the brief's `Protected files allowed:` line names them. If the task needs another one, leave it and say so in the PR.
