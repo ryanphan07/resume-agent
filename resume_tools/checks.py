@@ -301,8 +301,8 @@ def source_checks(rep: Report, tex: str, base_tex: str, corpus: str, forbidden: 
         if n > 3:
             rep.warnings.append(f"Keyword \"{kw}\" appears {n} times in bullets (aim for at most 2-3).")
 
-    # Rough pre-check for orphan risk on items the PDF check can't see (e.g. compile failed).
-    for item in re.findall(r"\\resumeItem\{(.*?)\}\s*\n", b):
+    # Rough line-length guess, only without a PDF (compile failed): with one, pdf_checks has counted the real lines.
+    for item in [] if rep.compiled else re.findall(r"\\resumeItem\{(.*?)\}\s*\n", b):
         n = len(latex_to_plain(item).strip())
         if n > 235:
             rep.warnings.append(f"Bullet is about {n} chars; likely 3 lines (2 lines hold about 230): \"{latex_to_plain(item)[:50].strip()}...\"")

@@ -186,3 +186,41 @@ def test_ats_checks_need_name_contact_and_headers():
     joined = " ".join(rep.errors)
     assert "isn't the name" in joined and "no email" in joined and "no phone" in joined
     assert "'Education'" in joined and "'Experience'" in joined
+
+
+# ------------------------------------------------------------------ character-count guess vs the PDF
+LONG_BULLET = "Built " + "a service that answers access questions " * 6
+GUESS = "likely 3 lines"
+
+
+def check_long_bullet(monkeypatch, tmp_path, base_tex, corpus, pdf_lines):
+    """check_resume on a resume with a bullet over 235 characters; pdf_lines None means there is no PDF."""
+    tex = edit(base_tex, "{Built a Python/FastAPI service with 18 REST endpoints that answers access questions for 3 accounts}",
+               "{" + LONG_BULLET + "}")
+    pdf = tmp_path / "fake.pdf"
+    pdf.write_bytes(b"%PDF-1.4 tiny")
+    rep = checks.Report(compiled=True, pages=1, pdf_path=pdf) if pdf_lines else checks.Report(latex_error="no LaTeX")
+    monkeypatch.setattr(checks, "compile_tex", lambda *a: rep)
+    if pdf_lines:
+        lines = [{"text": t, "x0": 58.6 if i else 50.0, "top": i * 11.0} for i, t in enumerate(pdf_lines)]
+        monkeypatch.setattr(checks.pdfplumber, "open", lambda p: FakePDF([FakePage(lines)]))
+    return compiled(tex, base_tex, corpus, tmp_path)
+
+
+def test_long_bullet_on_two_pdf_lines_is_not_warned(monkeypatch, tmp_path, base_tex, corpus):
+    rep = check_long_bullet(monkeypatch, tmp_path, base_tex, corpus,
+                            ["• Built a service that answers access questions", "and keeps every answer consistent for all"])
+    assert not any(GUESS in w for w in rep.warnings)
+    assert not any("Bullet runs" in e for e in rep.errors)
+
+
+def test_long_bullet_on_three_pdf_lines_still_fails(monkeypatch, tmp_path, base_tex, corpus):
+    rep = check_long_bullet(monkeypatch, tmp_path, base_tex, corpus,
+                            ["• Built a service that answers", "access questions and keeps every", "answer consistent for all accounts"])
+    assert any("Bullet runs 3 lines" in e for e in rep.errors)
+    assert not any(GUESS in w for w in rep.warnings)
+
+
+def test_long_bullet_without_a_pdf_is_still_warned(monkeypatch, tmp_path, base_tex, corpus):
+    rep = check_long_bullet(monkeypatch, tmp_path, base_tex, corpus, None)
+    assert any(GUESS in w for w in rep.warnings)
