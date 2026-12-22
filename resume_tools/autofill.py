@@ -44,6 +44,8 @@ def profile(cfg: Config) -> dict:
     raw = {k.lower(): v for k, v in saved_answers(cfg)}
     get = lambda *keys: next((raw[k] for k in raw for key in keys if key in k), "")
     name = get("name")
+    location = next((v for k, v in raw.items() if re.search(r"\blocation", k)), "")  # not "relocation"
+    sponsor = next((v for k, v in raw.items() if "sponsorship" in k and "without" not in k), "")  # opposite question
     first = re.search(r"first:\s*([^,)]+)", name)
     last = re.search(r"last:\s*([^,)]+)", name)
     full = _first(name)
@@ -52,8 +54,9 @@ def profile(cfg: Config) -> dict:
         "first_name": first.group(1).strip() if first else full.split()[0] if full else "",
         "last_name": last.group(1).strip() if last else full.split()[-1] if full else "",
         "email": _first(get("email")),
-        "phone": (re.search(r"\+?[\d][\d ()+.-]{8,}\d", get("phone")) or re.search(r".*", "")).group(0).strip(),
-        "location": _first(get("location")),
+        "phone": (re.search(r"\+?\(?\d[\d ()+.-]{8,}\d", get("phone")) or re.search(r".*", "")).group(0).strip(),
+        "location": _first(location),
+        "city": _first(location).split(",")[0],
         "linkedin": _first(get("linkedin")),
         "github": _first(get("github")),
         "school": _first(get("school")),
@@ -62,7 +65,7 @@ def profile(cfg: Config) -> dict:
         "grad": "May 2027", "grad_month": "May", "grad_year": "2027",
         "start": _first(get("earliest start", "start date")) or "June 2027",
         "authorized": _first(get("authorized to work", "work authorization")),
-        "sponsorship": _first(get("sponsorship")),
+        "sponsorship": _first(sponsor),
         "gender": _first(get("gender")),
         "race": _first(get("race")),
         "hispanic": "No" if re.search(r"hispanic or latino:\s*no", get("race"), re.I) else "",
@@ -78,28 +81,94 @@ def profile(cfg: Config) -> dict:
     return p
 
 
-# (label pattern, profile key or literal); first match wins. Order matters (specific before general).
+# (label pattern, profile key or literal, wordings that look alike but ask something else); first match wins. Order
+# matters (specific before general). A wrong match goes to an employer: when in doubt, leave the field for Ryan.
 RULES = [
-    (r"18 years|age of 18|at least 18", "literal:Yes"), (r"security clearance|active clearance", "literal:No"),
-    (r"non-?compete|non-?solicit", "literal:No"),
-    (r"\bfirst name|given name|legal first", "first_name"), (r"\blast name|family name|surname|legal last", "last_name"),
-    (r"preferred (first )?name", "first_name"), (r"^(full )?name\b|your name|legal name", "full_name"),
-    (r"e-?mail", "email"), (r"phone|mobile", "phone"),
-    (r"linkedin", "linkedin"), (r"github", "github"), (r"website|portfolio|personal (site|url)|other (url|link)", "website"),
-    (r"sponsor|visa", "sponsorship"),
-    (r"authori[sz]ed|legally (able|eligible|permitted)|eligible to work|right to work|work authori", "authorized"),
-    (r"hispanic|latin", "hispanic"), (r"\brace\b|ethnic", "race"), (r"gender|sex\b", "gender"),
-    (r"veteran", "veteran"), (r"disabilit", "disability"),
-    (r"school|university|college|institution", "school"), (r"\bdegree\b", "degree"),
-    (r"discipline|major|field of study|area of study", "discipline"),
-    (r"graduation (month)|month of graduation", "grad_month"), (r"graduation (year)|year of graduation|class of", "grad_year"),
-    (r"graduat|expected (completion|grad)", "grad"),
-    (r"start date|earliest (start|available)|when can you start|availability", "start"),
-    (r"how did you (hear|find|learn)|where did you (hear|find)|source", "heard"),
-    (r"text message|sms", "sms"), (r"previously (worked|employed|applied)|ever (worked|been employed)|former employee", "previously"),
-    (r"\bgpa\b|grade point", "gpa"), (r"languages? (do you )?speak|languages\b", "languages"),
-    (r"(current )?(city|location)|where are you (located|based)|address", "location"),
+    (r"18 years|age of 18|at least 18", "literal:Yes",
+     r"\bunder\b|younger|less than|below|months|weeks|credit|years of (\w+ ){0,2}experience"),
+    (r"security clearance|active clearance", "literal:No", r"obtain|eligib|willing|able to|level|which|what"),
+    (r"non-?compete|non-?solicit", "literal:No", r"\b(agree|sign|willing|accept)\b"),
+    (r"(previously|ever) (been )?(employed|worked|interned) (for|at|by|here)\b|former employee|"
+     r"current or former .{0,30}employee|worked (for|at) [^?]{1,40}\bbefore\b", "previously",
+     r"\b(for|at|in) an? |government|military|applied"),
+    (r"how did you (first )?(hear|(learn|find out) (about|of)|find (this|us|our|out about))|how were you referred|"
+     r"where did you (first )?(hear|find|see|learn about)|^(referral |application |candidate )?source\b", "heard", r"\bcode\b"),
+    (r"first (and|&) last", "full_name", ""),
+    (r"\bfirst name|given name|legal first", "first_name", ""),
+    (r"\blast name|family name|surname|legal last", "last_name", ""),
+    (r"preferred (first )?name", "first_name", r"pronunc"),
+    (r"^(full )?name\b(?! of)|your name|legal name", "full_name", r"pronunc"),
+    (r"e-?mail", "email", r"experience|marketing"),
+    (r"\bphone\b|telephone|\bmobile (number|phone)|^mobile\W*$", "phone", r"^country|^phone (country|code)|phone code|extension|device|type|screen|interview"),
+    (r"linkedin", "linkedin", r"experience|years"),
+    (r"github", "github", r"experience|years|actions|copilot"),
+    (r"website|portfolio|personal (site|url)|other (url|link)", "website", r"experience|years|password"),
+    (r"sponsor|\bvisa\b", "sponsorship", ""),
+    (r"authori[sz]ed|legally (able|eligible|permitted)|eligib(le|ility) to work|right to work|work authori", "authorized", r"remote"),
+    (r"\bhispanic|\blatin", "hispanic", r"experience"), (r"\brace\b(?! condition)|ethnic", "race", r"experience"),
+    (r"gender|\bsex\b", "gender", r"pronoun|transgender|pay gap|experience"),
+    (r"veteran", "veteran", r"spouse|family|experience"),
+    (r"disabilit", "disability", r"accommodat|experience|software|accessib"),
+    (r"\bgpa\b|grade point", "gpa", r"high school|major|minimum"),
+    (r"^(current )?(school|university|college|institution)\b|(school|university|college|institution) (name|attended)|"
+     r"name of (your |the )?(school|university|college|institution)|educational? institution|"
+     r"(which|what|your|current|most recent) (school|university|college|institution)\b|"
+     r"(school|university|college|institution) (that )?you (attend|graduat)", "school",
+     r"high school|major|degree|gpa|graduation|start|end date|school year|city|location|state|country|address"),
+    (r"^(highest |current )?degree\b|(your|highest|current) (\w+ )?degree\b|(what|which) degree\b|type of degree|"
+     r"degree (type|level|pursued|earned|program|name)|level of (education|degree)|education level", "degree",
+     r"^to what|degree in\b|major|discipline|high school|obtained|completed"),
+    (r"^(academic |college |university )?(major|discipline)s?\b|field of study|area of study|did you major|"
+     r"(your|declared|college|academic|university|undergraduate|intended) (major|discipline)\b|"
+     r"degree (major|discipline)|major ?/ ?(minor|field)|your degree in\b", "discipline",
+     r"project|challenge|accomplishment|achievement|contribution|high school|gpa"),
+    (r"graduation month(?! ?(and|&|/))|month of graduation", "grad_month", r"high school"),
+    (r"graduation year|year of graduation|class of|what year.*graduat", "grad_year", r"high school"),
+    (r"\bgraduation\b|\bgraduat(e|ing)\b|expected (completion|grad)|\bgrad (date|year|month)", "grad",
+     r"high school|\bgraduate (student|degree|school|program|course|research|studies)"),
+    (r"^((your|desired|preferred|earliest|anticipated|expected|available|potential|target|possible) )*start date\b|"
+     r"earliest .{0,20}(start|available)|when (can|could|would|will) you (be (able|available) to )?(start|begin|join)|"
+     r"when are you (able|available) to (start|begin|join)|date .{0,20}(available|can you) (to )?(start|begin)|"
+     r"your start date|^availability( to start)?\W*$", "start",
+     r"\b(month|year|current|previous)\b|education|school"),
+    (r"text messag|\bsms\b", "sms", r"experience"),
+    (r"languages? (do you |can you )?(speak|read)|languages? spoken|spoken languages?|^languages?\W*$|"
+     r"languages are you fluent", "languages", ""),
+    (r"^city\W*$", "city", ""),
+    (r"^(current |candidate )?(city|location)\b|(your|current) (city|location)\b|(city|location)[^?]{0,15}you (live|reside)|"
+     r"where are you (currently )?(located|based|living)|where do you (currently )?(live|reside)", "location",
+     r"prefer|\bof\b|applying|office|position|job|work"),
 ]
+# About the applicant: never a yes/no question, and never about somebody else or a signature.
+FACTS = {"first_name", "last_name", "full_name", "email", "phone", "location", "city", "school", "degree", "discipline",
+         "gpa", "grad", "grad_month", "grad_year", "start"}
+CONTACT = {"first_name", "last_name", "full_name", "email", "phone", "location", "city", "linkedin", "github", "website"}
+YES_NO = re.compile(r"^(do|does|did|are|is|am|was|were|have|has|will|would|can|could|may)\b", re.I)
+SOMEONE_ELSE = re.compile(r"\breferr|\breference|emergency|recruiter|\bmanager|supervisor|parent|guardian|spouse|partner|"
+                          r"employer|company|signature|\bsign\b|certif|attest", re.I)
+ESSAY_LEAD = re.compile(r"^(please )?(describe|why|explain|walk|tell us (about|why)|(give|share) (us )?an example)\b", re.I)
+# Work authorization and sponsorship: the saved answers are about the US.
+ABROAD = re.compile(r"\b(canada|canadian|united kingdom|uk|u\.k\.|europe|european|eu|india|germany|ireland|australia|"
+                    r"singapore|mexico|japan|china|brazil|france|netherlands|israel|poland|"
+                    r"ontario|toronto|vancouver|london|dublin|berlin|bangalore|bengaluru)\b", re.I)
+WITHOUT = re.compile(r"(without|with no|(not|don['’]t) (require|need|requiring|needing|in need of)|no need for)\b[^.?!]{0,40}?(sponsor\w*|restrictions?|visa)"
+                     r"(\W+sponsor\w*)?", re.I)
+OTHER_VISA_QUESTION = re.compile(r"^(what|which)\b.*\b(visa|immigration|sponsorship|authori[sz]ation|eligibility)|restrict|expir|"
+                                 r"temporar|permanent basis|permanently|been sponsored|"
+                                 r"^(current )?(visa|immigration|work authori[sz]ation) (status|type|category)|"
+                                 r"\b(hold|held|on) (an? )?([\w-]+ )?visa", re.I)
+# A "not" that WITHOUT didn't account for, or "authorized ... and/or ... sponsorship": Yes and No can't be told apart.
+NEGATED = re.compile(r"\b(not(?! limited)|never|no)\b|n['’]t\b", re.I)
+TWO_PART = re.compile(r"(authori[sz]ed|eligible|right to work)\b.*(\band\b|\bor\b|\bbut\b|\?).*(sponsor|\bvisa\b)", re.I)
+# A saved note to the agent, not something to type into the form.
+NOT_AN_ANSWER = re.compile(r"^\s*(leave (it |this )?(blank|empty)|i(['’]ll| will) (do|fill|answer|handle) (it|this)|"
+                           r"(do not|don['’]?t) (fill|answer)|ask me\b|skip\b)", re.I)
+# Words that don't change what is being asked, when matching a question to a saved one.
+FILLER = set("s what please provide enter indicate role position job annual desired expected expectation optional required".split())
+# Agreements Ryan decides himself; the ordinary privacy and terms boxes are ticked.
+LEGAL = re.compile(r"arbitrat|non-?compete|non-?solicit|background (check|investigation|screen)|drug|\bsms\b|text messag|"
+                   r"marketing|future (opportunit|role|opening|position)|talent (community|pool|network)|waiv|relocat|"
+                   r"sponsor|\bvisa\b|clearance|citizen", re.I)
 CONSENT = re.compile(r"privacy|consent|acknowledg|data (processing|protection)|i (have read|understand|agree)|terms", re.I)
 ESSAY = re.compile(r"why|describe|tell us|explain|what (interests|excites|draws|motivates|makes)|share|walk us|example|"
                    r"how would you|how have you|a time|project|challenge|proud|interest|anything else|additional information|"
@@ -126,7 +195,8 @@ def choose(options: list[str], want: str) -> str | None:
         if hits:
             return min(hits, key=len)
     for o, n in opts:
-        if n.startswith(w) or w.startswith(n) and len(n) > 3:
+        # whole words only: "No" is not the start of "Not sure" or "None of the above"
+        if re.match(re.escape(w) + r"\b", n) or (len(n) > 3 and re.match(re.escape(n) + r"\b", w)):
             return o
     ww = {x for x in w.split() if x not in STOP}
     best, score = None, 0.0
@@ -144,18 +214,63 @@ def choose(options: list[str], want: str) -> str | None:
     return None
 
 
+def _yes_no(s: str) -> str:
+    m = re.match(r"\s*(yes|no)\b", s, re.I)
+    return m.group(1).lower() if m else ""
+
+
+def _work_rights(lab: str, key: str, prof: dict) -> str:
+    rest = WITHOUT.sub(" ", lab)
+    if ABROAD.search(lab) or OTHER_VISA_QUESTION.search(rest) or NEGATED.search(rest) or TWO_PART.search(rest):
+        return ""
+    if rest == lab:
+        return prof.get(key, "")
+    if re.search(r"sponsor|\bvisa\b", rest, re.I):  # asks it both ways round
+        return ""
+    can, needs = _yes_no(prof.get("authorized", "")), _yes_no(prof.get("sponsorship", ""))
+    if can == "no" or needs == "yes":
+        return "No"
+    return "Yes" if (can, needs) == ("yes", "no") else ""
+
+
+def _question_words(s: str) -> set[str]:
+    from .cli import SYNONYMS
+    words = re.findall(r"[a-z0-9+#]+", re.sub(r"\bu\.s\.(a\.)?", "us", s.lower()))
+    return {SYNONYMS.get(w, w.rstrip("s") if len(w) > 4 else w) for w in words if w not in STOP} - FILLER
+
+
+def _saved(lab: str, answers: list[tuple[str, str]]) -> str:
+    """The answer saved for this same question. One shared word is not enough: every word that matters must agree."""
+    q = _question_words(lab)
+    hits = {v for k, v in answers if q and _question_words(k) == q}
+    return _first(hits.pop()) if len(hits) == 1 else ""
+
+
+def _rule_value(lab: str, prof: dict, required: bool) -> str | None:
+    """What the rules say; None when none of them knows the question."""
+    if ESSAY_LEAD.search(lab):
+        return None
+    for pat, key, unless in RULES:
+        if not re.search(pat, lab, re.I) or (unless and re.search(unless, lab, re.I)):
+            continue
+        if (key in FACTS and YES_NO.search(lab)) or (key in CONTACT and SOMEONE_ELSE.search(lab)):
+            continue
+        if key.startswith("literal:"):
+            return key.split(":", 1)[1]
+        if key in ("sponsorship", "authorized"):
+            return _work_rights(lab, key, prof)
+        if key == "gpa" and not required:
+            return ""
+        return prof.get(key, "")
+    return None
+
+
 def value_for(label: str, prof: dict, answers: list[tuple[str, str]], required: bool) -> str:
     lab = (label or "").strip()
-    for pat, key in RULES:
-        if re.search(pat, lab, re.I):
-            if key.startswith("literal:"):
-                return key.split(":", 1)[1]
-            v = prof.get(key, "")
-            if key == "gpa" and not required:
-                return ""
-            return v
-    from .cli import match_answer
-    return _first(match_answer("- " + lab, answers)) if answers else ""
+    val = _rule_value(lab, prof, required)
+    if val is None:
+        val = _saved(lab, answers)
+    return "" if NOT_AN_ANSWER.search(val) else val
 
 
 # ------------------------------------------------------------------------------------------------ the plan
@@ -173,7 +288,8 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
     def draft_for(label: str) -> str:
         key = label.strip().lower()
         for q, a in drafts.items():
-            if q[:60] in key or key[:60] in q:
+            # a one-word or empty label inside a drafted question is not that question
+            if q == key or (len(min(q, key, key=len).split()) > 1 and (q[:60] in key or key[:60] in q)):
                 return a
         return ""
 
@@ -192,7 +308,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 missing.append(fid)
             continue
         if typ == "checkbox":
-            if CONSENT.search(lab):
+            if CONSENT.search(lab) and not LEGAL.search(lab):
                 fills.append({"id": fid, "check": True})
                 notes.append(f"Checked: {lab[:70]}")
             elif req:

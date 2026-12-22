@@ -1,0 +1,300 @@
+"""Which saved answer goes into which form field. A wrong match goes straight to an employer, so every wording here
+is pinned: it gets exactly this answer, or it is left for Ryan (LEFT). Made-up applicant, not a real person."""
+
+from __future__ import annotations
+
+import pytest
+
+from resume_tools import autofill
+
+LEFT = None
+
+ANSWERS = """# Application answers (made-up applicant)
+
+- Name: Jordan Quinn Rivera (first: Jordan, last: Rivera)
+- Email: jordan.rivera@example.org
+- Phone: (555) 010-4477
+- Location: Testville, CA
+- LinkedIn: https://www.linkedin.com/in/jordan-example
+- GitHub: https://github.com/jordan-example
+- School: Example State University
+- GPA: 3.42
+- Earliest start date: June 2027
+- Authorized to work in the US: Yes
+- Sponsorship required: No
+- Gender: Female
+- Race: Asian
+- Veteran status: I am not a protected veteran
+- Disability: No, I do not have a disability
+- SMS updates: No
+- Previously worked at the company: No
+
+## Learned answers
+- ZIP code: 00000 (saved 2026-01-05)
+- Street address: 1 Test Lane (saved 2026-01-05)
+- Are you willing to relocate?: Yes (saved 2026-01-05)
+- Salary expectations: 100000 (saved 2026-01-05)
+- Do you have 2+ years of Java experience?: Yes (saved 2026-01-05)
+- Experience with R: Yes (saved 2026-01-05)
+- Signature: I'll do it myself (saved 2026-01-05)
+- Pronouns: leave blank (saved 2026-01-05)
+"""
+
+NAME, FIRST, LAST = "Jordan Quinn Rivera", "Jordan", "Rivera"
+EMAIL, PHONE, CITY = "jordan.rivera@example.org", "(555) 010-4477", "Testville, CA"
+LINKEDIN, GITHUB = "https://www.linkedin.com/in/jordan-example", "https://github.com/jordan-example"
+SCHOOL, DEGREE, MAJOR = "Example State University", "Bachelor's", "Computer Science"
+GRAD, START = "May 2027", "June 2027"
+
+WORDINGS: list[tuple[str, str | None]] = [
+    # names
+    ("First Name", FIRST), ("Legal First Name", FIRST), ("Given name", FIRST), ("Preferred First Name", FIRST),
+    ("Preferred name", FIRST), ("Last Name", LAST), ("Family name", LAST), ("Surname", LAST), ("Full name", NAME),
+    ("Name", NAME), ("Your name", NAME), ("Legal name", NAME), ("First and last name", NAME),
+    ("Middle name", LEFT), ("Name of your university", SCHOOL), ("Preferred name pronunciation", LEFT),
+    ("Emergency contact first name", LEFT), ("Name of the employee who referred you", LEFT),
+    ("Referrer email", LEFT), ("Reference phone number", LEFT), ("Current company name", LEFT),
+    ("Legal name of your current employer", LEFT), ("Type your full name as your electronic signature", LEFT),
+    # contact
+    ("Email", EMAIL), ("Email Address", EMAIL), ("E-mail", EMAIL), ("Phone", PHONE), ("Phone Number", PHONE),
+    ("Mobile number", PHONE), ("Telephone", PHONE), ("Phone Extension", LEFT), ("Phone Device Type", LEFT),
+    ("Country Phone Code", LEFT), ("Years of mobile development experience", LEFT),
+    ("Do you have experience building email infrastructure?", LEFT),
+    # where
+    ("Location", CITY), ("Location (City)", CITY), ("Current location", CITY), ("City", "Testville"),
+    ("City, State", CITY), ("Where are you currently located?", CITY), ("What city do you live in?", CITY),
+    ("Where are you based?", CITY), ("Street address", "1 Test Lane"), ("ZIP code", "00000"),
+    ("Address", LEFT), ("Address Line 2", LEFT), ("Preferred office location", LEFT),
+    ("Which location are you applying for?", LEFT), ("Are you located in the Bay Area?", LEFT),
+    # relocation
+    ("Are you willing to relocate?", "Yes"), ("Are you open to relocation?", LEFT),
+    ("Are you willing to relocate to London?", LEFT), ("Do you require relocation assistance?", LEFT),
+    ("Are you able to work from our San Francisco location three days a week?", LEFT),
+    # links
+    ("LinkedIn Profile", LINKEDIN), ("LinkedIn URL", LINKEDIN), ("GitHub", GITHUB), ("GitHub URL", GITHUB),
+    ("Website", GITHUB), ("Portfolio URL", GITHUB), ("Personal website", GITHUB), ("Other links", GITHUB),
+    ("Portfolio password", LEFT), ("How many years of experience do you have building websites?", LEFT),
+    # work authorization and sponsorship, both polarities
+    ("Are you legally authorized to work in the United States?", "Yes"),
+    ("Are you authorized to work in the country in which you are applying?", "Yes"),
+    ("Are you currently eligible to work in the U.S.?", "Yes"), ("Work authorization", "Yes"),
+    ("Do you have the right to work in the US?", "Yes"),
+    ("Will you now or in the future require sponsorship for employment visa status (e.g. H-1B)?", "No"),
+    ("Do you require visa sponsorship?", "No"), ("Will you need sponsorship to work for us?", "No"),
+    ("Sponsorship", "No"), ("Do you require sponsorship to be authorized to work in the US?", "No"),
+    ("Are you authorized to work in the US without sponsorship?", "Yes"),
+    ("Are you legally authorized to work in the United States without requiring sponsorship?", "Yes"),
+    ("Can you work in the US without visa sponsorship?", "Yes"),
+    ("Are you able to work in the United States and will not require sponsorship?", "Yes"),
+    ("Are you authorized to work in the US without restriction?", "Yes"),
+    ("Do you require sponsorship? Answer No if you can work without restriction.", LEFT),
+    ("Are you authorized to work in Canada?", LEFT), ("Do you require sponsorship to work in the UK?", LEFT),
+    ("What is your current visa status?", LEFT), ("Which visa do you hold?", LEFT),
+    ("Are you currently on an F-1 visa?", LEFT), ("Immigration status", LEFT),
+    ("Are you a U.S. citizen or permanent resident?", LEFT),
+    ("Are there any restrictions on your work authorization?", LEFT),
+    ("Will your work authorization expire within a year?", LEFT),
+    # start date and availability
+    ("Start date", START), ("Earliest start date", START), ("What is your earliest possible start date?", START),
+    ("When can you start?", START), ("If hired, when could you start?", START),
+    ("When are you available to start?", START), ("Desired start date", START), ("Availability", START),
+    ("Start date month", LEFT), ("Start date year", LEFT), ("End date year", LEFT),
+    ("Education start date", LEFT), ("What is your availability for a phone screen next week?", LEFT),
+    ("Do you have experience with high availability systems?", LEFT), ("Notice period", LEFT),
+    # salary
+    ("Salary expectations", "100000"), ("What are your salary expectations?", "100000"),
+    ("Desired salary", "100000"), ("What is your current salary?", LEFT), ("Current compensation", LEFT),
+    ("What are your hourly salary expectations?", LEFT),
+    # years of experience and skills
+    ("Years of experience", LEFT), ("How many years of professional software experience do you have?", LEFT),
+    ("Do you have 2+ years of Java experience?", "Yes"), ("Do you have 5+ years of Java experience?", LEFT),
+    ("Experience with R", "Yes"), ("Experience with C", LEFT), ("Experience with C++", LEFT),
+    ("Which programming languages are you proficient in?", LEFT), ("Coding languages", LEFT),
+    ("Have you ever worked with Kubernetes?", LEFT), ("Have you debugged a race condition?", LEFT),
+    ("What data sources have you worked with?", LEFT), ("Have you contributed to open source projects?", LEFT),
+    ("Do you have experience with distributed mechanisms?", LEFT), ("How did you learn Python?", LEFT),
+    ("Languages", "English"), ("What languages do you speak?", "English"), ("Spoken languages", "English"),
+    # school, degree, graduation
+    ("School", SCHOOL), ("University", SCHOOL), ("College or University", SCHOOL), ("School Name", SCHOOL),
+    ("Which university are you currently attending?", SCHOOL), ("What school do you attend?", SCHOOL),
+    ("High school name", LEFT), ("Will you be returning to school after this internship?", LEFT),
+    ("Are you currently enrolled in an accredited university?", LEFT),
+    ("Have you worked at a financial institution?", LEFT),
+    ("Degree", DEGREE), ("Highest degree", DEGREE), ("Which degree are you pursuing?", DEGREE),
+    ("Degree type", DEGREE), ("Do you have a Master's degree?", LEFT), ("Do you have a college degree?", LEFT),
+    ("To what degree are you comfortable with ambiguity?", LEFT),
+    ("Discipline", MAJOR), ("Major", MAJOR), ("What is your major?", MAJOR), ("Field of study", MAJOR),
+    ("College major", MAJOR), ("What is your degree in?", MAJOR),
+    ("What was your major accomplishment last year?", LEFT),
+    ("Do you have a degree in a related field of study?", LEFT),
+    ("Graduation date", GRAD), ("Expected graduation date", GRAD), ("When do you expect to graduate?", GRAD),
+    ("Expected graduation month and year", GRAD), ("Graduation month", "May"), ("Graduation year", "2027"),
+    ("What year will you graduate?", "2027"), ("Will you graduate before June 2027?", LEFT),
+    ("Have you graduated?", LEFT), ("Are you a graduate student?", LEFT), ("High school graduation year", LEFT),
+    # GPA (the field is optional here; required GPA fields are tested below)
+    ("GPA", LEFT), ("Undergraduate GPA", LEFT), ("College GPA", LEFT), ("What was your GPA at graduation?", LEFT),
+    # demographics
+    ("Gender", "Female"), ("Gender identity", "Female"), ("Sex", "Female"), ("Race", "Asian"),
+    ("Race / Ethnicity", "Asian"), ("Veteran Status", "I am not a protected veteran"),
+    ("Are you a protected veteran?", "I am not a protected veteran"),
+    ("Disability Status", "No, I do not have a disability"),
+    ("Pronouns", LEFT), ("Preferred gender pronouns", LEFT), ("Do you identify as transgender?", LEFT),
+    ("Sexual orientation", LEFT), ("Are you the spouse of a veteran?", LEFT),
+    ("Do you need a disability accommodation for your interview?", LEFT),
+    ("Are you comfortable calculating risk under pressure?", LEFT),
+    # how did you hear
+    ("How did you hear about us?", "Job board"), ("How did you hear about this job?", "Job board"),
+    ("Where did you find this position?", "Job board"), ("Source", "Job board"),
+    ("How did you hear about us? (e.g. LinkedIn, GitHub, a friend)", "Job board"),
+    # previous employment
+    ("Have you previously worked at Acme?", "No"), ("Have you previously been employed by Acme?", "No"),
+    ("Have you ever worked for Acme or its subsidiaries?", "No"),
+    ("Are you a current or former employee of Acme?", "No"), ("Have you worked at Visa before?", "No"),
+    ("Have you previously applied to Acme?", LEFT), ("Have you previously worked at a startup?", LEFT),
+    ("Are you a current or former government employee?", LEFT), ("Have you ever been employed?", LEFT),
+    # age, clearance, agreements
+    ("Are you at least 18 years of age?", "Yes"), ("Are you 18 years or older?", "Yes"),
+    ("Are you under 18 years of age?", LEFT), ("Do you have at least 18 months of experience?", LEFT),
+    ("Do you have an active security clearance?", "No"), ("Are you able to obtain a security clearance?", LEFT),
+    ("What level of security clearance do you hold?", LEFT),
+    ("Are you currently subject to a non-compete agreement?", "No"),
+    ("Are you willing to sign a non-compete agreement?", LEFT),
+    ("Do you agree to our arbitration agreement?", LEFT), ("Do you consent to a background check?", LEFT),
+    ("Would you like to receive SMS text messages about your application?", "No"),
+    # other wordings of the above, and their look-alikes
+    ("Phone number (including country code)", PHONE), ("Phone Country Code", LEFT), ("Name of School", SCHOOL),
+    ("Level of degree", DEGREE), ("Most recent degree obtained", LEFT), ("School city", LEFT), ("School year", LEFT),
+    ("What date are you available to begin employment?", START), ("Start date at your current job", LEFT),
+    ("Desired annual salary", "100000"), ("Have you worked for Acme before?", "No"),
+    ("How did you first hear about this opportunity?", "Job board"), ("Where do you currently reside?", CITY),
+    ("Are you eligible to work in the US without the need for employer sponsorship?", "Yes"),
+    ("Can you provide proof of eligibility to work in the US?", "Yes"),
+    ("Are you authorized to work in Toronto?", LEFT), ("Is your work authorization temporary?", LEFT),
+    ("Are you authorized to work in the US on a permanent basis?", LEFT),
+    ("Have you ever been sponsored for a visa?", LEFT),
+    ("Do you have experience building accessibility software for people with disabilities?", LEFT),
+    # negations and two-part questions
+    ("Are you legally authorized to work in the US and not in need of sponsorship?", "Yes"),
+    ("Are you authorized to work in the US and don't require sponsorship?", "Yes"),
+    ("Are you authorized to work in the US, not requiring sponsorship?", "Yes"),
+    ("Are you authorized to work in the US with no sponsorship?", "Yes"),
+    ("Will you now or in the future require sponsorship, including but not limited to H-1B?", "No"),
+    ("Do you require sponsorship for work authorization?", "No"),
+    ("Are you authorized to work in the US and will not now or in the future require sponsorship?", LEFT),
+    ("Are you legally authorized to work in the US and will you require sponsorship?", LEFT),
+    ("Are you authorized to work in the US or do you need sponsorship?", LEFT),
+    ("Is it true that you will never need visa sponsorship?", LEFT), ("You won't require sponsorship, correct?", LEFT),
+    ("Are you not legally authorized to work in the US?", LEFT),
+    # must be left blank
+    ("Signature", LEFT), ("Today's date", LEFT), ("Social Security Number", LEFT), ("Date of birth", LEFT),
+    ("Country of citizenship", LEFT), ("Nickname", LEFT), ("Twitter handle", LEFT), ("References", LEFT),
+    ("Are you related to anyone who works here?", LEFT), ("Have you ever been terminated from a job?", LEFT),
+    ("What is your favorite programming language?", LEFT), ("Are you comfortable working weekends?", LEFT),
+    ("Tell us about a time you disagreed with a teammate about gender diversity goals", LEFT),
+    ("Why do you want to work at our university lab?", LEFT), ("Describe your experience with GitHub Actions", LEFT),
+    ("", LEFT),
+]
+
+CHECKBOXES: list[tuple[str, bool]] = [
+    ("I acknowledge that I have read the privacy policy", True),
+    ("I consent to the processing of my data as described in the Privacy Notice", True),
+    ("I have read and agree to the Terms of Service", True), ("I understand and agree", True),
+    ("I agree to the mutual arbitration agreement", False), ("I agree to the non-compete terms", False),
+    ("I consent to a background check", False), ("I consent to receive SMS text messages", False),
+    ("I agree to receive marketing emails", False),
+    ("I consent to being contacted about future opportunities", False),
+    ("I acknowledge that I will not be offered visa sponsorship", False),
+    ("I understand that this role requires me to relocate", False), ("Subscribe to our newsletter", False),
+]
+
+
+@pytest.fixture
+def answers_cfg(cfg):
+    (cfg.data_dir / "application_answers.md").write_text(ANSWERS, encoding="utf-8")
+    return cfg
+
+
+def fill(cfg, label: str, typ: str = "text", options: list[str] | None = None, required: bool = False):
+    """What the form gets for one field: the value, the option or True for a ticked box; LEFT when it is Ryan's."""
+    field = {"id": "f", "label": label, "type": typ, "options": options or [], "required": required}
+    plan = autofill.build_plan(cfg, None, [field], None, None)
+    if not plan["fills"]:
+        return LEFT
+    got = plan["fills"][0]
+    return got.get("value", got.get("option", got.get("type_text", got.get("check"))))
+
+
+def test_table_is_large_and_has_no_repeats():
+    labels = [w for w, _ in WORDINGS]
+    assert len(labels) >= 120
+    assert len(labels) == len(set(labels))
+
+
+@pytest.mark.parametrize("label,expected", WORDINGS, ids=[w or "(no label)" for w, _ in WORDINGS])
+def test_wording(answers_cfg, label, expected):
+    assert fill(answers_cfg, label) == expected
+
+
+@pytest.mark.parametrize("label,ticked", CHECKBOXES, ids=[w for w, _ in CHECKBOXES])
+def test_checkbox(answers_cfg, label, ticked):
+    assert fill(answers_cfg, label, "checkbox") == (True if ticked else LEFT)
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("GPA", "3.42"), ("Undergraduate GPA", "3.42"), ("Cumulative GPA", "3.42"), ("College GPA", "3.42"),
+    ("What was your GPA at graduation?", "3.42"), ("High school GPA", LEFT), ("Major GPA", LEFT)])
+def test_required_gpa(answers_cfg, label, expected):
+    assert fill(answers_cfg, label, required=True) == expected
+
+
+@pytest.mark.parametrize("label,options,expected", [
+    ("Are you authorized to work in the US?", ["Yes", "No"], "Yes"),
+    ("Do you require sponsorship?", ["Yes", "No"], "No"),
+    ("Gender", ["Male", "Female", "Decline to self-identify"], "Female"),
+    ("School", ["Example State University", "Other"], SCHOOL),
+    ("Do you require sponsorship?", ["Not sure", "Yes"], LEFT),
+    ("Do you require sponsorship?", ["None of the above", "Yes"], LEFT),
+    ("Degree", ["Bachelor's Degree", "Master's Degree"], "Bachelor's Degree"),
+    ("Favorite color", ["Red", "Blue"], LEFT),
+])
+def test_dropdown(answers_cfg, label, options, expected):
+    assert fill(answers_cfg, label, "select", options) == expected
+
+
+@pytest.mark.parametrize("authorized,sponsorship,expected", [
+    ("Yes", "No", "Yes"), ("Yes", "Yes", "No"), ("No", "Yes", "No"), ("Yes", "It depends", LEFT)])
+def test_without_sponsorship_follows_both_answers(cfg, authorized, sponsorship, expected):
+    text = ANSWERS.replace("in the US: Yes", f"in the US: {authorized}").replace(
+        "Sponsorship required: No", f"Sponsorship required: {sponsorship}")
+    (cfg.data_dir / "application_answers.md").write_text(text, encoding="utf-8")
+    assert fill(cfg, "Are you authorized to work in the US without sponsorship?") == expected
+
+
+def test_a_without_sponsorship_key_is_not_read_as_the_sponsorship_answer(cfg):
+    text = ANSWERS.replace("- Sponsorship required: No",
+                           "- Authorized without sponsorship: Yes\n- Sponsorship required: No")
+    (cfg.data_dir / "application_answers.md").write_text(text, encoding="utf-8")
+    assert fill(cfg, "Do you require sponsorship?") == "No"
+
+
+def test_a_relocation_key_is_not_read_as_the_location(cfg):
+    text = ANSWERS.replace("- Location:", "- Relocation: Yes\n- Location:")
+    (cfg.data_dir / "application_answers.md").write_text(text, encoding="utf-8")
+    assert fill(cfg, "Current location") == CITY
+
+
+def test_two_saved_answers_for_the_same_question_are_left(cfg):
+    (cfg.data_dir / "application_answers.md").write_text(
+        ANSWERS + "- Favorite editor: vim\n- Your favorite editor?: emacs\n", encoding="utf-8")
+    assert fill(cfg, "Favorite editor") == LEFT
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("Why Acme?", "Because."), ("Why Acme? (200 words)", "Because."), ("", LEFT), ("Acme?", LEFT)])
+def test_draft_needs_its_own_question(cfg, monkeypatch, label, expected):
+    from types import SimpleNamespace
+    (cfg.data_dir / "application_answers.md").write_text(ANSWERS, encoding="utf-8")
+    monkeypatch.setattr("resume_tools.writer.drafted", lambda _: "### Why Acme?\nBecause.\n")
+    job = SimpleNamespace(cover_pdf=cfg.jobs_dir / "none.pdf")
+    plan = autofill.build_plan(cfg, job, [{"id": "f", "label": label, "type": "textarea"}], None, None)
+    assert (plan["fills"][0]["value"] if plan["fills"] else LEFT) == expected
