@@ -275,6 +275,7 @@ class Job:
     steps: dict = field(default_factory=dict)  # step -> ISO time done (or "n/a")
     cover_letter: str = ""  # "", "uploaded", "pasted", "not offered"
     notes: str = ""
+    retailor: str = ""  # custom tailoring a usage limit interrupted (its `why`); the next run does it
     mode: str = ""  # how the resume was made: fresh | reused, plus "+deep" (for jobstats)
 
     @property

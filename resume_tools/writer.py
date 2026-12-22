@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import checks
 from .data import Config, load_project
+from .oneshot import limit_message
 
 MARK = "WRITE-TASK"  # first words of every request, so `jobusage` can count this stage
 ESSAY = re.compile(r"^why\b|\b(describe|tell us|tell me|explain|why (do|are|would|this|our|us|the|you)|what (interests|excites|draws|"
@@ -213,8 +214,9 @@ def write(cfg: Config, claude: str, job, questions: list[str], cover: bool, env:
     fix, answers, letter, problems = "", [], "", []
     for attempt in range(2):
         text = _call(claude, system, _task(job, questions, cover, fix), model, effort, env)
-        if re.search(r"usage limit|rate limit|limit reached|out of usage|hit your limit", text, re.I) and "===" not in text:
-            return {"answers": [], "cover": "", "problems": [text[:200]], "limit": True}
+        msg = limit_message(text)
+        if msg:
+            return {"answers": [], "cover": "", "problems": [msg], "limit": True}
         answers, letter = parse(text, len(questions))
         problems = []
         for i, a in enumerate(answers):

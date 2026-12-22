@@ -217,8 +217,9 @@ def outreach(cfg, claude, job, company: str, role: str, who: str, notes: str, ap
 def run(cfg, claude, task: str, env, model: str, effort: str | None = None, tools: str | None = None,
         timeout: int = 900) -> str:
     text = oneshot.call(claude, system_file(cfg), task, model, effort, env, timeout=timeout, tools=tools)
-    if oneshot.limited(text):
-        raise RuntimeError("Claude usage limit reached; try again later.")
+    msg = oneshot.limit_message(text)
+    if msg:
+        raise oneshot.UsageLimit(f"Claude usage limit reached: {msg}")
     return text.strip()
 
 
