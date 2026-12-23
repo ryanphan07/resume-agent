@@ -554,6 +554,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your own `cap` or `limit` now really replaces the shipped one for that company.
 - Your files are not rewritten. Run `jobstatus` once and fix any line it names.
 
+**v9.26: cold emails go to the right company and a correctly spelled name**
+- `outreach` takes a domain from a posting only when it is the company's whole name (or a usual variant such as
+  `withpersona.com`). Before, Meta could get `metabase.com` and Box `dropbox.com`; now those are marked as a guess.
+- Accents, titles, degrees, hyphenated names and particles are handled: "Dr. José Álvarez, PhD" gives `jose.alvarez`.
+  A name that can't be written in a-z gives no address, so use the LinkedIn note. Write names as "First Last":
+  everything after a comma is dropped.
+- Drafts and contacts saved earlier keep their old address; check an unsent one before you send it.
+
 **v9.24: Web research no longer sees your bank or resume, and a failed call is never saved**
 - Prep guides now take two Claude calls. The first (Sonnet) searches the web and is given only the company, role,
   round, and assessment platform. The second (Opus) has your bank, stories, resume, the posting, and the employer's
