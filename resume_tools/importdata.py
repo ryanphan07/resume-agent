@@ -11,6 +11,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from .store import write_atomic
+
 ALLOWED = {".md", ".tex", ".pdf"}
 
 
@@ -88,7 +90,7 @@ def cmd_importdata(a, cfg) -> None:
     installed, skipped, backup = install(zp, cfg.data_dir)
     seen[_digest(zp)] = {"file": zp.name, "installed": datetime.now().isoformat(timespec="seconds")}
     seen_path.parent.mkdir(parents=True, exist_ok=True)
-    seen_path.write_text(json.dumps(seen, indent=2), encoding="utf-8")
+    write_atomic(seen_path, json.dumps(seen, indent=2))
     out(f"Installed {len(installed)} file(s) from {zp.name} into {cfg.data_dir}:")
     for f in installed:
         out("  " + f)

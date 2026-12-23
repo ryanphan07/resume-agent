@@ -23,7 +23,7 @@ from pathlib import Path
 
 import httpx
 
-from .store import Store
+from .store import Store, write_atomic
 
 CONFIG_VERSION = "9.13"  # detect() stamps this; doctor re-runs detect once for configs written before it
 PREFERRED_MODELS = [  # first match wins. Tested 2026-12-07 on 40 real postings (jobs/eval): requirement-flag errors
@@ -143,7 +143,7 @@ def load(store: Store) -> dict:
 
 
 def save(store: Store, conf: dict) -> None:
-    config_path(store).write_text(json.dumps(conf, indent=1), encoding="utf-8")
+    write_atomic(config_path(store), json.dumps(conf, indent=1))
 
 
 def default_roots() -> list[Path]:
@@ -488,12 +488,12 @@ def screen_candidates(store: Store, cands: list[dict], top: int, log=print) -> i
                 res["seconds"] = round(time.time() - t0, 1)
                 res["model"] = name
                 cache[c["id"]] = res
-                cache_p.write_text(json.dumps(cache, indent=1), encoding="utf-8")
+                write_atomic(cache_p, json.dumps(cache, indent=1))
                 done += 1
                 log(f"  fit {res.get('fit')}/10  {c['company']} | {c['role'][:60]}  ({res['seconds']} s)")
     except RuntimeError as e:  # nothing could be loaded: report and move on
         log(f"  Local model couldn't start ({e}). Skipping fit screening this time.")
-    cache_p.write_text(json.dumps(cache, indent=1), encoding="utf-8")
+    write_atomic(cache_p, json.dumps(cache, indent=1))
     return done
 
 
