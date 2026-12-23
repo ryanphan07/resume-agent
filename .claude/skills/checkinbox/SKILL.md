@@ -24,6 +24,7 @@ Read-only on email: never send, reply, archive, delete, label, or click links in
    - offer -> Offer
    Command: `python -m resume_tools sheet update "<Company>" --status "<Status>" [--round N] [--next "<what>"] [--date YYYY-MM-DD] --note "<email date>: <one line>"`
    Only move a status forward (never from Technical Interview back to Recruiter Screen) unless it's a rejection.
-   If two applications match one company, use the role named in the email; if unclear, note it and skip.
+   If two applications match one company, the command lists their ids: run it again with the id of the role named
+   in the email in place of the company; if unclear, note it and skip.
 5. Reply with a short table: company | new status | next step and date. List anything that needs Ryan's action
    (scheduling links, assessment deadlines) first, with the deadline.

@@ -13,4 +13,5 @@ Accepted, Rejected, Withdrawn, No Response. Pull out the interview round number,
 
 `python -m resume_tools sheet update "<Company>" --status "<Status>" [--round N] [--next "<next step>"] [--date YYYY-MM-DD] [--note "<note>"]`
 
-Confirm in one line. If the company isn't found, show close matches from `python -m resume_tools status` and ask.
+Confirm in one line. If the company isn't found, show close matches from `python -m resume_tools status` and ask. If it says several
+applications match, ask which one, then run the command again with that id in place of the company.

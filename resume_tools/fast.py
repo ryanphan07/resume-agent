@@ -83,7 +83,7 @@ COURSE_TERMS = {
 COMMON_TERMS = ("aws", "gcp", "azure", "typescript", "node.js", "spark", "kafka", "flink", "scala", "rust", "kotlin",
                 "swift", "c#", ".net", "ruby", "rails", "php", "graphql", "redis", "mongodb", "elasticsearch", "pytorch",
                 "tensorflow", "cuda", "vllm", "rag", "spring", "angular", "vue", "next.js", "django", "flask",
-                "bigquery", "redshift", "databricks", "tableau", "looker", "s3", "ec2", "lambda", "grpc", "protobuf")
+                "bigquery", "redshift", "databricks", "tableau", "looker", "s3", "ec2", "lambda", "grpc", "protobuf", "kubernetes", "terraform")
 
 
 def _norm(text: str) -> str:

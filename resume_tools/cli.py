@@ -445,8 +445,11 @@ def publish_cover(cfg, job, body: str):
     pf = load_project(cfg)
     tmpl = (cfg.data_dir / "cover_letter_template.tex").read_text(encoding="utf-8")
     when = f"{date.today():%B} {date.today().day}, {date.today().year}"
+    post = job.folder / "posting.md"
     rep = checks.check_cover(body, job.company, tmpl, pf.corpus, cfg.forbidden_terms, job.folder / "build",
-                             job.cover_pdf.stem, cfg.latex_cmd, when)
+                             job.cover_pdf.stem, cfg.latex_cmd, when,
+                             post.read_text(encoding="utf-8", errors="replace") if post.exists() else "",
+                             Store(cfg).company_names())
     if rep.ok:
         shutil.copy2(rep.pdf_path, job.cover_pdf)
         shutil.copy2(job.folder / "build" / f"{job.cover_pdf.stem}.tex", job.cover_pdf.with_suffix(".tex"))
@@ -477,6 +480,20 @@ def email_action(status: str, company: str, confidence: float, apps: dict[str, s
     return "update" if status == "Rejected" or RANK.get(status, 0) > RANK.get(current, 0) else "ask"
 
 
+def applications_for(store: Store, name: str) -> list[dict]:
+    """The applications a status change for name (a company, or one application's Job ID) is about."""
+    rows = store.applied()
+    return ([r for r in rows if r.get("id") == name]
+            or [r for r in rows if same_company(r.get("company", ""), name)])
+
+
+def several_applications(rows: list[dict], again: str) -> str:
+    return ("Several applications match, so nothing was changed:\n"
+            + "\n".join(f"  {r.get('id')}  {r.get('company')} | {r.get('role')} ({r.get('status') or 'Applied'}, "
+                        f"applied {r.get('date_applied') or '?'})" for r in rows)
+            + f"\nRun it again for one of them, by its id: python -m resume_tools {again}")
+
+
 def cmd_inbox(a, cfg):
     """Inbox tracking without Claude: the Sheet's script reads Gmail (read-only) and applies clear updates; the
     emails it couldn't classify are sorted here by the local model, or listed for Ryan."""
@@ -497,8 +514,16 @@ def cmd_inbox(a, cfg):
                 if not status:
                     sys.exit(f"Status must be one of: {', '.join(STATUSES)}")
                 company = a.resolve[2] if len(a.resolve) > 2 else str(row.get("Guessed Company", "")).split(" / ")[0]
-                sh.update_status(company=company, status=status, note=f"email: {str(row.get('Subject', ''))[:80]}")
-                sh.flush()
+                match = applications_for(store, company)
+                if len(match) > 1:
+                    sys.exit(several_applications(match, f'inbox --resolve {n + 1} "{status}" <id>'))
+                if match:
+                    company = match[0]["company"]
+                sh.update_status(company=company, jid=match[0]["id"] if match else "", status=status,
+                                 note=f"email: {str(row.get('Subject', ''))[:80]}")
+                _, err = sh.flush()
+                if err.startswith("Sheet refused") and f"update {company}:" in err:
+                    sys.exit(f"{err}\nThe email stays in the list.")
                 out(f"{company}: {status}")
             sh.inbox_done([str(row["Message ID"])], "you" if a.resolve else "dismissed")
             return
@@ -530,7 +555,8 @@ def cmd_inbox(a, cfg):
         out("Nothing needs a look.")
         return
     from .localllm import LocalLLM, classify_email, repair
-    apps = {x.get("Company", ""): x.get("Status", "Applied") for x in (sh.list_applications() or [])}
+    sheet_rows = sh.list_applications() or []
+    apps = {x.get("Company", ""): x.get("Status", "Applied") for x in sheet_rows}
     left = rows
     if not a.list:
         repair(store, out)
@@ -557,10 +583,14 @@ def cmd_inbox(a, cfg):
                     done.add(id(row))
                     st, co, conf = c["status"], c["company"], c["confidence"]
                     act = email_action(st, co, conf, apps)
+                    mine = [x for x in sheet_rows if same_company(str(x.get("Company", "")), co)]
+                    if act == "update" and len(mine) != 1:  # which application is the email about? Ryan decides
+                        act = "ask"
                     if act == "dismiss":
                         sh.inbox_done([str(row["Message ID"])], "local model: no change")
                     elif act == "update":
-                        sh.update_status(company=co, status=st, note=f"email: {str(row.get('Subject', ''))[:80]}")
+                        sh.update_status(company=co, jid=str(mine[0].get("Job ID") or ""), status=st,
+                                         note=f"email: {str(row.get('Subject', ''))[:80]}")
                         sh.inbox_done([str(row["Message ID"])], f"local model: {st}")
                         apps[co] = st
                         out(f"   Updated: {co} -> {st} ({c.get('reason', '')[:80]})")
@@ -591,23 +621,32 @@ TRACK_WORDS = [("Accepted", r"accepted (the |an |their )?offer|signed"), ("Offer
 
 def cmd_track(a, cfg):
     """`track Stripe moved to final round on 2026-12-03`: update the Sheet from plain words, on this PC (no Claude)."""
-    from .data import same_company
     from .sheet import Sheet
     text = " ".join(a.words).strip()
     store = Store(cfg)
     apps = store.applied()
-    hits = sorted({r["company"] for r in apps if r.get("company") and (r["company"].lower() in text.lower()
-                   or any(same_company(r["company"], w) for w in re.findall(r"[A-Za-z][\w.&-]{2,}", text)))},
-                  key=len, reverse=True)
+
+    def named(company: str) -> bool:  # as whole words: "Block" is not named by "Blockchain.com"
+        return bool(re.search(rf"(?<![\w.&-]){re.escape(company)}(?![\w&-]|\.\w)", text, re.I))
+
+    words = re.findall(r"[A-Za-z][\w.&-]{2,}", text)
+    hits = {r["company"] for r in apps if r.get("company")
+            and (named(r["company"]) or any(same_company(r["company"], w) for w in words))}
+    # "Scale AI rejected" names Scale AI, not the separate entry "Scale" inside it.
+    hits = {h for h in hits if not any(o != h and named(o) and re.search(rf"\b{re.escape(h)}\b", o, re.I) for o in hits)}
     if not hits:
         sys.exit("Which company? Start with its name, e.g.: track Stripe final round Dec 3")
+    rows = [r for r in apps if r.get("company") in hits]
+    if len(rows) > 1:
+        sys.exit(several_applications(rows, 'sheet update <id> --status "<Status>"'))
+    company = rows[0]["company"]
     status = next((st for st, pat in TRACK_WORDS if re.search(pat, text, re.I)), None)
     rnd = re.search(r"round\s*(\d)", text, re.I)
     when = re.search(r"\b(20\d\d-\d\d-\d\d)\b", text)
-    Sheet(store).update_status(company=hits[0], status=status, round=int(rnd.group(1)) if rnd else None,
-                               next_date=when.group(1) if when else None, note=text)
+    Sheet(store).update_status(company=company, jid=rows[0]["id"], status=status,
+                               round=int(rnd.group(1)) if rnd else None, next_date=when.group(1) if when else None, note=text)
     sent, err = Sheet(store).flush()
-    out(f"{hits[0]}: {status or 'note added'}" + (f" (round {rnd.group(1)})" if rnd else "")
+    out(f"{company}: {status or 'note added'}" + (f" (round {rnd.group(1)})" if rnd else "")
         + (f", next {when.group(1)}" if when else "") + (f"  [{err}]" if err else ""))
 
 
@@ -1819,6 +1858,11 @@ def _add_applied(store: Store, row: dict) -> bool:
 def cmd_done(a, cfg):
     store, pf = ctx(cfg)
     job = store.current()
+    if job and a.company and not same_company(a.company, job.company):
+        sys.exit(f"Nothing recorded: the job in progress is {job.company} | {job.role}, not {a.company}.\n"
+                 "If you submitted the open one: python -m resume_tools done\n"
+                 f"To record {a.company}: python -m resume_tools park (keeps the open job's progress), then "
+                 f"python -m resume_tools done --company \"{a.company}\" --role \"{a.role or '<role>'}\"")
     if not job and a.company:
         jid = job_id(a.url or "", a.company, a.role or "")
         row = {"id": jid, "date_applied": date.today().isoformat(), "company": a.company, "role": a.role or "",
@@ -2158,17 +2202,20 @@ def cmd_sheet(a, cfg):
     elif a.action == "update":
         if not a.arg:
             sys.exit("Usage: sheet update <Company> --status \"Recruiter Screen\" [--round 1] [--next ...] [--date YYYY-MM-DD] [--note ...]")
-        from .data import same_company
-        if not any(same_company(r["company"], a.arg) or a.arg.lower() in r["company"].lower() for r in store.applied()):
+        match = applications_for(store, a.arg)
+        if not match:
             sys.exit(f"No application to '{a.arg}' found. Check the spelling (python -m resume_tools status), or "
                      "run `python -m resume_tools sheet pull` if you added it in the sheet yourself.")
+        if len(match) > 1:
+            sys.exit(several_applications(match, 'sheet update <id> --status "<Status>"'))
+        one = match[0]
         try:
-            sh.update_status(company=a.arg, status=a.status, round=a.round, next_step=a.next, next_date=a.date, note=a.note)
+            sh.update_status(company=one["company"], jid=one["id"], status=a.status, round=a.round, next_step=a.next,
+                             next_date=a.date, note=a.note)
         except SheetError as e:
             sys.exit(str(e))
         if a.status:
-            store.replace_applied([{**r, "status": a.status} if a.arg.lower() in r["company"].lower() else r
-                                   for r in store.applied()])
+            store.replace_applied([{**r, "status": a.status} if r["id"] == one["id"] else r for r in store.applied()])
         err = sync_sheet(store, quiet=True)
         out("Updated." if not err else err if err.startswith("Sheet refused") else
             "Saved locally; it will sync to the sheet automatically.")
