@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from resume_tools import checks
+import pytest
+
+from resume_tools import checks, writer
 from resume_tools.data import claimable
 
 from conftest import edit, source_report
@@ -52,10 +54,48 @@ def test_number_only_in_do_not_claim_is_still_invented(bank):
     assert any("Numbers not found" in e and "42" in e for e in rep.errors)
 
 
-def test_years_are_never_counted_as_invented_numbers(base_tex, corpus):
-    tex = edit(base_tex, "for 3 accounts", "for 3 accounts in 2031")
-    rep = source_report(tex, base_tex, corpus)
+@pytest.mark.parametrize("claim,number", [
+    ("for 2000 accounts", "2000"),
+    ("for 2,048 accounts", "2048"),
+    ("for 3 accounts in 2031", "2031"),
+])
+def test_an_invented_number_that_looks_like_a_year_is_an_error(base_tex, corpus, claim, number):
+    rep = source_report(edit(base_tex, "for 3 accounts", claim), base_tex, corpus)
+    assert any("Numbers not found" in e and f"'{number}'" in e for e in rep.errors)
+
+
+@pytest.mark.parametrize("date", ["May 2031", "Sept. 2031", "september 2031", "Fall 2031"])
+def test_a_year_in_a_date_is_not_a_number_error(base_tex, corpus, date):
+    rep = source_report(edit(base_tex, "for 3 accounts", f"for 3 accounts since {date}"), base_tex, corpus)
     assert not any("Numbers not found" in e for e in rep.errors)
+
+
+def test_a_year_the_bank_has_passes_anywhere():
+    assert checks.unsupported_numbers("in 2031, for 2,031 users", "Founded in 2031") == []
+
+
+def test_a_comma_between_a_month_and_a_number_is_not_a_date():
+    assert checks.unsupported_numbers("In May, 2000 users joined", "") == ["2000"]
+
+
+@pytest.mark.parametrize("text", ["Spring 2026", "spring of 2027", "spring semester", "the spring quarter",
+                                  "Spring term"])
+def test_a_season_is_not_the_spring_framework(text):
+    assert checks.unknown_tools(text, "") == []
+
+
+@pytest.mark.parametrize("text,tool", [("Spring Boot", "spring"), ("built with Spring", "spring"),
+                                       ("swift", "swift"), ("Spring terminal", "spring")])
+def test_other_uses_are_still_tools(text, tool):
+    assert checks.unknown_tools(text, "") == [tool]
+
+
+def test_a_season_in_the_bank_does_not_back_the_framework():
+    assert checks.unknown_tools("Spring Boot", "spring 2026") == ["spring"]
+
+
+def test_a_form_answer_may_name_a_spring_start():
+    assert writer.claim_problems("I can start in spring 2027.", "Graduating May 2027", "") == []
 
 
 def test_skill_not_in_bank_is_an_error(base_tex, corpus):
@@ -200,6 +240,27 @@ def test_cover_letter_length_limits(tmp_path, corpus):
     rep = cover(medium, tmp_path, corpus=corpus)
     assert not any("hard limit" in e for e in rep.errors)
     assert any("aim for under 200" in w for w in rep.warnings)
+
+
+def test_a_letter_may_repeat_the_postings_year_but_not_invent_one(tmp_path, corpus):
+    def numbers(body):
+        rep = checks.check_cover(body, "Examplecorp", TEMPLATE, corpus, [], tmp_path, "cl", latex_cmd="no-such-latex",
+                                 posting="Examplecorp's 2031 new grad program.")
+        return [e for e in rep.errors if "Numbers not found" in e]
+
+    assert numbers(GOOD_BODY + " I want to join your 2031 new grad program.") == []
+    assert "'2032'" in numbers(GOOD_BODY + " I want to join your 2032 new grad program.")[0]
+
+
+def test_a_letter_naming_a_tool_from_neither_the_bank_nor_the_posting_fails(tmp_path, corpus):
+    def tools(extra, posting=""):
+        rep = checks.check_cover(GOOD_BODY + extra, "Examplecorp", TEMPLATE, corpus, [], tmp_path, "cl",
+                                 latex_cmd="no-such-latex", posting=posting)
+        return [e for e in rep.errors if "Tools not in" in e]
+
+    assert "terraform" in tools(" I run Terraform daily.")[0]
+    assert tools(" Your Terraform work interests me.", posting="Examplecorp uses Terraform.") == []
+    assert tools(" I use PostgreSQL and React.") == []
 
 
 def test_render_cover_escapes_latex_specials():
