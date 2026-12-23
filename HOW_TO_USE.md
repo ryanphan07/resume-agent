@@ -396,8 +396,11 @@ you to enter it.
 ```
 - block: Databricks | until: 2026-12-01 | 30-day reapply rule
 - cap: TikTok, ByteDance | max: 2 | combined application limit
+- limit: OpenAI | max: 5 | days: 180 | 5 applications in any 180 days
 ```
-Blocked companies are skipped by `findjobs` and autopilot; capped ones stop once the limit is reached.
+Blocked companies are skipped by `findjobs` and autopilot; capped ones stop once the limit is reached. A rule that
+can't be read blocks that company until you fix the line, and a message shows you which one. Your own `cap` or `limit`
+for a company replaces the one shipped with the agent.
 
 ---
 
@@ -540,6 +543,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.28: a typo in your settings or company rules is reported**
+- A misspelled setting in `config.toml` ("autofil") or a value of the wrong type now shows one `resume-agent:` message.
+  The default is used; a misspelling is never applied as a guess.
+- In `data\company_rules.md`, `Block:`, `*` bullets and `Max:` now work. A line with an unreadable date or number, or a
+  `cap`/`limit` without a `max`, blocks that company until you fix it, instead of crashing the command.
+- Your own `cap` or `limit` now really replaces the shipped one for that company.
+- Your files are not rewritten. Run `jobstatus` once and fix any line it names.
 
 **v9.21: Two runs at once lose nothing**
 - The night job, autopilot and a command you type can now run at the same time. Changes to the job list, the applied
