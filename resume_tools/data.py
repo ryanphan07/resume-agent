@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
+import sys
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date
 from pathlib import Path
 
@@ -20,6 +22,16 @@ DEFAULT_FORBIDDEN = [
     "AWS", "S3", "EC2", "IAM", "EKS", "SQLAlchemy", "Node.js", "Microservices", "(in progress)",
     "shipped to production", "code-signed",
 ]
+
+
+_told: set[str] = set()
+
+
+def _tell(msg: str) -> None:
+    """Report a mistake in one of Ryan's files, once per process. stderr: hooks and commands may read stdout."""
+    if msg not in _told:
+        _told.add(msg)
+        print(f"resume-agent: {msg}", file=sys.stderr)
 
 
 @dataclass
@@ -91,16 +103,44 @@ def _expand(v: str) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+# Field annotation -> what to call it in a message. The annotation decides, not the default's own type: several
+# decimal settings have whole-number defaults (sweep_minutes: float = 8).
+_EXPECTED = {"bool": "true or false", "int": "a whole number", "float": "a number", "str": "text in quotes",
+             "list[str]": "a list of text", "Path": "a folder name that is not empty"}
+
+
+def _typed(kind: str, v):
+    """v as a setting of this kind, or None when it is the wrong type."""
+    if kind == "Path":
+        return _expand(v) if isinstance(v, str) and v.strip() else None
+    if kind == "list[str]":
+        v = [v] if isinstance(v, str) else v
+        return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
+    types = {"bool": bool, "int": int, "float": (int, float), "str": str}[kind]
+    # bool is a subclass of int, so it has to be ruled out for numbers
+    return v if isinstance(v, types) and (kind == "bool" or not isinstance(v, bool)) else None
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path or Path(os.environ.get("RESUME_AGENT_CONFIG", ROOT / "config.toml"))
     cfg = Config()
     if path.exists():
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        for section in (raw, *[v for v in raw.values() if isinstance(v, dict)]):
+        kinds = {f.name: f.type for f in fields(Config)}
+        sections = (raw, *[v for v in raw.values() if isinstance(v, dict)])
+        given = {k for section in sections for k in section}
+        for section in sections:
             for k, v in section.items():
-                if isinstance(v, dict) or not hasattr(cfg, k):
+                if k not in kinds:
+                    close = difflib.get_close_matches(k, list(kinds), 1, 0.8)
+                    if not isinstance(v, dict) and close and close[0] not in given:
+                        _tell(f'{path.name}: "{k}" is not a setting, did you mean "{close[0]}"?')
                     continue
-                setattr(cfg, k, _expand(v) if k.endswith("_dir") else v)
+                value = _typed(kinds[k], v)
+                if value is None:
+                    _tell(f'{path.name}: "{k}" should be {_EXPECTED[kinds[k]]}, so the default is used')
+                    continue
+                setattr(cfg, k, value)
     return cfg
 
 
@@ -124,12 +164,21 @@ KNOWN_LIMITS = _KL.read_text(encoding="utf-8") if _KL.exists() else ""
 def load_project(cfg: Config) -> ProjectFiles:
     d = cfg.data_dir
     read = lambda name: (d / name).read_text(encoding="utf-8") if (d / name).exists() else ""
+    own = read("company_rules.md")
     return ProjectFiles(
         bank=read("experience_bank.md"),
         bases={k: read(f) for k, f in BASE_FILES.items()},
         answers=read("application_answers.md"),
-        rules=read("company_rules.md") + "\n" + KNOWN_LIMITS,
+        rules=own + "\n" + _shipped_limits(own),
     )
+
+
+def _shipped_limits(own: str) -> str:
+    """KNOWN_LIMITS without the lines for companies Ryan set his own cap or limit for. A block of his leaves the
+    shipped line in: a block can end."""
+    mine = [n for r in parse_rules(own) if r.kind != "block" for n in r.names]
+    return "\n".join(line for line in KNOWN_LIMITS.splitlines()
+                     if not any(same_company(n, m) for r in parse_rules(line) for n in r.names for m in mine))
 
 
 def claimable(bank: str) -> str:
@@ -159,23 +208,41 @@ class Rule:
 
 
 def parse_rules(text: str) -> list[Rule]:
+    """The block/cap/limit lines of a rules file. A rule that can't be read blocks its companies: a wrong skip costs
+    one job until the line is fixed, a wrong application can't be taken back."""
     rules = []
     for line in text.splitlines():
-        m = re.match(r"\s*-\s*(block|cap|limit):\s*(.+)$", line)
+        m = re.match(r"\s*[-*]\s*(block|cap|limit)\s*:\s*(.+)$", line, re.I)
         if not m:
+            if re.match(r"\s*[-*]\s*(block|cap|limit)\b(?!\s*:).*\|", line, re.I):
+                _tell(f"rule not applied, it needs a colon after the first word in company_rules.md: {line.strip()}")
             continue
-        kind, rest = m.groups()
+        kind, rest = m.group(1).lower(), m.group(2)
         parts = [p.strip() for p in rest.split("|")]
         names = [n.strip() for n in parts[0].split(",") if n.strip()]
         r = Rule(kind, names, reason=parts[-1] if len(parts) > 1 else "")
+        readable = True
         for p in parts[1:]:
-            if p.startswith("until:"):
-                v = p.split(":", 1)[1].strip()
-                r.until = None if v == "always" else date.fromisoformat(v)
-            elif p.startswith("max:"):
-                r.max = int(p.split(":", 1)[1])
-            elif p.startswith("days:"):
-                r.days = int(p.split(":", 1)[1])
+            f = re.match(r"(until|max|days)\s*:\s*(.*)$", p, re.I)
+            if not f:
+                continue
+            key, v = f.group(1).lower(), f.group(2).strip()
+            try:
+                if key == "until":
+                    r.until = None if v.lower() == "always" else date.fromisoformat(v)
+                elif key == "max":
+                    r.max = int(v)
+                else:
+                    r.days = int(v)
+                    readable = readable and r.days >= 1
+            except ValueError:
+                readable = False
+        if not readable or (kind != "block" and r.max < 1):
+            why = f"rule not understood, fix this line in company_rules.md: {line.strip()}"
+            _tell(why)
+            r = Rule("block", names, reason=why)
+        elif kind == "limit" and not r.days:
+            r.days = 365
         rules.append(r)
     return rules
 
