@@ -4,10 +4,12 @@ gets an interview far more often than a cold one). Kept in jobs/contacts.csv on 
 from __future__ import annotations
 
 import csv
+import io
 from datetime import date
 from pathlib import Path
 
 from .data import Config, same_company
+from .store import locks_jobs, write_atomic
 
 FIELDS = ["n", "name", "company", "role", "how", "link", "email", "status", "last_contact", "notes"]
 STATUSES = ["new", "asked", "replied", "referred", "declined", "no-reply"]
@@ -26,17 +28,19 @@ def load(cfg: Config) -> list[dict]:
 
 
 def save(cfg: Config, rows: list[dict]) -> None:
-    with open(path(cfg), "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
-        w.writeheader()
-        for i, r in enumerate(rows, 1):
-            w.writerow({**{k: r.get(k, "") for k in FIELDS}, "n": str(i)})
+    f = io.StringIO()
+    w = csv.DictWriter(f, fieldnames=FIELDS)
+    w.writeheader()
+    for i, r in enumerate(rows, 1):
+        w.writerow({**{k: r.get(k, "") for k in FIELDS}, "n": str(i)})
+    write_atomic(path(cfg), f.getvalue(), newline="")
 
 
 def at(cfg: Config, company: str) -> list[dict]:
     return [r for r in load(cfg) if same_company(r.get("company", ""), company)]
 
 
+@locks_jobs
 def add(cfg: Config, name: str, company: str, how: str = "", role: str = "", link: str = "", email: str = "",
         notes: str = "") -> dict:
     rows = load(cfg)
@@ -47,6 +51,7 @@ def add(cfg: Config, name: str, company: str, how: str = "", role: str = "", lin
     return row
 
 
+@locks_jobs
 def set_status(cfg: Config, n: int, status: str, notes: str = "") -> dict | None:
     rows = load(cfg)
     if not 1 <= n <= len(rows):
@@ -79,6 +84,7 @@ def describe(r: dict) -> str:
     return f"{r['name']} ({', '.join(b for b in bits if b) or 'contact'}; {r.get('status') or 'new'})"
 
 
+@locks_jobs
 def import_linkedin(cfg: Config, csv_path: Path) -> tuple[int, int]:
     """Import LinkedIn's Connections.csv (Settings > Data privacy > Get a copy of your data > Connections).
     Your own data export, so nothing is scraped. Returns (added, already there)."""

@@ -15,6 +15,7 @@ import time
 from datetime import datetime
 
 from .data import Config, company_key
+from .store import locked, write_atomic
 
 LOGIN_SITES = re.compile(r"linkedin\.com|joinhandshake\.com|handshake", re.I)
 
@@ -75,12 +76,13 @@ def pull(cfg: Config, store, log=print) -> int:
     except SheetError as e:
         log(f"(Job alerts: {e}. Run updatesheet once after this update.)")
         return 0
-    have = load(cfg)
-    urls = {x["url"] for x in have}
-    new = [l for l in (to_listing(r) for r in rows) if l and l["url"] not in urls]
-    cutoff = time.time() - 30 * 86400
-    merged = [x for x in have + new if (x.get("date_posted") or 0) > cutoff]
-    path(cfg).write_text(json.dumps(merged), encoding="utf-8")
+    with locked(cfg.jobs_dir):
+        have = load(cfg)
+        urls = {x["url"] for x in have}
+        new = [l for l in (to_listing(r) for r in rows) if l and l["url"] not in urls]
+        cutoff = time.time() - 30 * 86400
+        merged = [x for x in have + new if (x.get("date_posted") or 0) > cutoff]
+        write_atomic(path(cfg), json.dumps(merged))
     try:
         sh.alerts_done([str(r.get("URL")) for r in rows if r.get("URL")], "read by PC")
     except SheetError:

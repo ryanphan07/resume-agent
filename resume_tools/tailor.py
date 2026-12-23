@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import oneshot, texedit
 from .data import ROOT, Config, load_project
+from .store import write_atomic
 
 RULES = """You tailor Ryan Phan's one-page resume (Jake's template) to one job posting, and you review tailored
 resumes as a recruiter would. The task says which. You never write LaTeX: you return a JSON edit plan in plain text
@@ -143,7 +144,7 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
         keywords = [k for k in (plan.get("keywords") or []) if isinstance(k, str)][:15] or None
         for attempt in range(3):
             new, problems = apply_plan(tex, plan)
-            job.tex.write_text(new, encoding="utf-8")
+            write_atomic(job.tex, new)
             rep = run_check(cfg, job.tex, keywords)
             if rep.ok and not problems:
                 return new, rep, keywords
@@ -169,11 +170,11 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
     log(f"   Tailoring ({model}, one call)...")
     plan, status = run("TAILOR-TASK", fast_tex, style + "\n" + why, model, effort)
     if status != "ok":
-        job.tex.write_text(fast_tex, encoding="utf-8")
+        write_atomic(job.tex, fast_tex)
         return "limit" if status == "limit" else "failed"
     tex, rep, keywords = settle(fast_tex, plan, model, effort, "tailor")
     if tex is None:
-        job.tex.write_text(fast_tex, encoding="utf-8")
+        write_atomic(job.tex, fast_tex)
         run_check(cfg, job.tex, None)
         return "limit" if keywords == "limit" else "failed"
     notes = plan.get("notes") or {}
@@ -192,14 +193,14 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
                 tex, rep = t2, rep2
                 notes.setdefault("changes", []).append("Applied recruiter-review fixes")
             else:
-                job.tex.write_text(tex, encoding="utf-8")
+                write_atomic(job.tex, tex)
                 rep = run_check(cfg, job.tex, keywords)
         if rstatus == "ok":
             verdict = {k: rplan.get(k) for k in ("verdict", "six_second", "comments")}
         elif rstatus == "limit":
             log("   Usage limit during review: keeping the tailored resume without review.")
-    job.tex.write_text(tex, encoding="utf-8")
-    (job.folder / "keywords.json").write_text(json.dumps(keywords or []), encoding="utf-8")
+    write_atomic(job.tex, tex)
+    write_atomic(job.folder / "keywords.json", json.dumps(keywords or []))
     write_notes(job, rep, keywords, notes, verdict, model, review_model if review else "")
     return "ok"
 
@@ -231,4 +232,4 @@ def write_notes(job, rep, keywords, notes: dict, verdict: dict, model: str, revi
         lines += ["", "## Recruiter review", f"- Verdict: {verdict.get('verdict')}",
                   f"- 6-second read: {verdict.get('six_second') or ''}"]
         lines += [f"- {c}" for c in (verdict.get("comments") or []) if isinstance(c, str)]
-    old.write_text("\n".join(lines) + "\n" + keep, encoding="utf-8")
+    write_atomic(old, "\n".join(lines) + "\n" + keep)

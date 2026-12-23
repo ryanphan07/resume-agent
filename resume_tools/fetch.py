@@ -24,6 +24,9 @@ UA = (
 )
 MIN_CHARS = 600  # anything shorter is almost certainly an empty JS shell
 MAX_CHARS = 20_000
+SIGN_IN_CHARS = 2_000  # a page headed "Sign in" with less other text than this is a sign-in page, not a posting
+# A title part or heading that is about signing in: "Sign in", "Log In to your account", "Please login to apply".
+SIGN_IN_RE = re.compile(r"^\s*(please )?(sign|log)[\s-]?(in|on)\b(\s+(to|with|here)\b.*)?[\s.!:]*$", re.I)
 
 # Paragraphs with these phrases are legal boilerplate that doesn't change tailoring (pay ranges are kept).
 BOILERPLATE = re.compile(
@@ -328,11 +331,29 @@ def _jsonld_posting(url: str, raw: str, source: str = "json-ld") -> Posting | No
     return None
 
 
+def asks_sign_in(raw: str) -> bool:
+    """A password field on the page itself (a login box in the header or menu doesn't count), or a title or heading
+    such as "Sign in" with little other text."""
+    soup = BeautifulSoup(raw, "html.parser")
+    for field in soup.find_all("input"):
+        if str(field.get("type", "")).lower() == "password" and not field.find_parent(["header", "nav", "footer"]):
+            return True
+    heads = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2"])]
+    if soup.title:
+        heads += re.split(r"\s+[|\u2013\u2014-]\s+|\s*\|\s*", soup.title.get_text(" ", strip=True))
+    return any(SIGN_IN_RE.match(h) for h in heads) and len(html_to_text(raw)) < SIGN_IN_CHARS
+
+
 def _generic(url: str, c: httpx.Client) -> Posting | None:
     r = c.get(url)
     r.raise_for_status()
     raw = r.text
-    return _jsonld_posting(url, raw) or _finish(url, html_to_text(raw), "html")
+    found = _jsonld_posting(url, raw)  # the posting's own data, whatever else the page holds
+    if found:
+        return found
+    if asks_sign_in(raw):
+        raise FetchError("the page asks for a sign-in, so this isn't the posting (open it in the browser, signed in)")
+    return _finish(url, html_to_text(raw), "html")
 
 
 STRATEGIES = [_greenhouse, _ashby, _lever, _workday, _oracle, _smartrecruiters, _generic]
@@ -376,6 +397,22 @@ CLOSED_RE = re.compile(
     re.I)
 
 
+SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)|\n")
+
+
+def closed_phrase(page: str) -> str:
+    """The words on a page that say this posting is closed ('' = none). The same words inside a question, or after
+    "when", "if" or "once" in their sentence (an FAQ), say nothing about this posting."""
+    # Line breaks in the HTML source aren't ends of sentences; html_to_text puts its own between blocks.
+    text = html_to_text(re.sub(r"\s+", " ", page))[:20000]
+    for m in CLOSED_RE.finditer(text):
+        before = SENTENCE_END.split(text[:m.start()])[-1]
+        end = SENTENCE_END.search(text, m.end())
+        if not (end and "?" in end.group(0)) and not re.search(r"\b(when|if|once)\b", before, re.I):
+            return m.group(0)
+    return ""
+
+
 def check_open(url: str) -> tuple[str, str]:
     """Is the posting still open? ('open' | 'closed' | 'unknown', why). Job-board APIs where possible, else the page."""
     try:
@@ -409,8 +446,8 @@ def check_open(url: str) -> tuple[str, str]:
                 return "closed", f"the page returns {r.status_code}"
             if r.status_code >= 400:
                 return "unknown", f"HTTP {r.status_code}"
-            m = CLOSED_RE.search(html_to_text(r.text)[:20000])
-            return ("closed", f'the page says "{m.group(0)}"') if m else ("open", "page")
+            said = closed_phrase(r.text)
+            return ("closed", f'the page says "{said}"') if said else ("open", "page")
     except (httpx.HTTPError, ValueError) as e:
         return "unknown", type(e).__name__
 

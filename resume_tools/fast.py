@@ -24,6 +24,7 @@ from pathlib import Path
 from .data import Config, load_project
 from .similar import terms_in, vocabulary
 from . import texedit
+from .store import write_atomic
 
 
 @dataclass
@@ -223,12 +224,12 @@ def swap_variants(cfg, job, tex: str, bank: str, terms: list[str], run_check, ke
         cand, problems = texedit.set_bullets(tex, {eid: plan})
         if problems:
             break
-        job.tex.write_text(cand, encoding="utf-8")
+        write_atomic(job.tex, cand)
         if run_check(cfg, job.tex, keywords).ok:
             tex = cand
             swaps.append(f'{eid}: "{cur[:60]}..." -> bank variant "{v[:60]}..."')
         else:
-            job.tex.write_text(tex, encoding="utf-8")
+            write_atomic(job.tex, tex)
             # don't retry the same failing variant: drop it from the bank copy for this run
             variants = {h: [x for x in vs if x[1] != v] for h, vs in variants.items()}
     return tex, swaps
@@ -254,12 +255,12 @@ def fast_tailor(cfg: Config, job, run_check, archetype: str | None = None) -> di
     adapted = reorder_coursework(adapted, posting)
     rank_terms = sorted(set(on_posting) | {t for t in arch.terms if _has(posting, t)})
     adapted = reorder_bullets(adapted, rank_terms)
-    job.tex.write_text(adapted, encoding="utf-8")
+    write_atomic(job.tex, adapted)
     rep = run_check(cfg, job.tex, on_posting[:15])
     swaps = []
     if rep.ok:
         adapted, swaps = swap_variants(cfg, job, adapted, pf.bank, rank_terms, run_check, on_posting[:15])
-        job.tex.write_text(adapted, encoding="utf-8")
+        write_atomic(job.tex, adapted)
         rep = run_check(cfg, job.tex, on_posting[:15])
     used = "adapted"
     if not rep.ok:
@@ -274,7 +275,7 @@ def fast_tailor(cfg: Config, job, run_check, archetype: str | None = None) -> di
     corpus = _norm(pf.corpus)
     gaps = [t for t in COMMON_TERMS if _has(posting, t) and (t in forbidden or not _has(corpus, t))]
     gaps += [f for f in sorted(forbidden) if f not in gaps and _has(posting, f)]
-    (job.folder / "keywords.json").write_text(json.dumps(on_posting[:15]), encoding="utf-8")
+    write_atomic(job.folder / "keywords.json", json.dumps(on_posting[:15]))
     notes = [f"# Notes: {job.company} | {job.role}", "",
              f"Tier: fast (built on this PC, no Claude). Archetype: {arch.name} ({arch.label}), {used}.",
              f"Base: {arch.family}. Archetype scores: {scores or 'chosen by hand'}", "",
@@ -288,6 +289,6 @@ def fast_tailor(cfg: Config, job, run_check, archetype: str | None = None) -> di
              f"- Skills moved to the front of their lines: {', '.join(moved) or 'none'}",
              "- Coursework and bullets reordered by posting terms",
              *[f"- Swapped in an approved bank variant: {w}" for w in swaps], ""]
-    (job.folder / "notes.md").write_text("\n".join(notes), encoding="utf-8")
+    write_atomic(job.folder / "notes.md", "\n".join(notes))
     return {"archetype": arch.name, "label": arch.label, "family": arch.family, "used": used, "shown": shown,
             "missing": missing, "gaps": gaps, "report": rep, "swaps": swaps}
