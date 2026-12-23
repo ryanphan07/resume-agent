@@ -347,6 +347,10 @@ class Store:
         n = norm_url(url) if url else None
         return any(r["id"] == jid or (n and r.get("url") and norm_url(r["url"]) == n) for r in self.applied())
 
+    def company_names(self) -> list[str]:
+        """Every company on the job list or the applied list."""
+        return sorted({r["company"] for r in self.queue() + self.applied() if r.get("company")})
+
     def add_applied(self, row: dict) -> bool:
         with self.locked():
             rows = self.applied()
