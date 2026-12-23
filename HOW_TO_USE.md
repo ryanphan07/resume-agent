@@ -445,7 +445,8 @@ How it stays in sync:
 
 - Claude Code shares usage limits with claude.ai chat. A full application (tailoring, review, and form filling with
   screenshots) is heavy: expect a handful per 5-hour window. When a limit hits, the job resumes later where it
-  stopped.
+  stopped, and the command prints Claude Code's message with its reset time. Tailoring cut off by a limit isn't
+  counted as an attempt: the next `prep`, `autopilot` or `kitpilot` run does it.
 - Nightly prep moves tailoring into hours you're asleep, so daytime usage goes to form filling.
 - Each job already gets a fresh session, so you don't need `/clear`. Avoid long back-and-forth chats inside the form
   session; anything you'd ask there is in `notes.md`.

@@ -131,7 +131,9 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
 
     def run(kind, tex, extra, mdl, eff):
         text = oneshot.call(claude, system, _task(kind, job, tex, extra), mdl, eff, env)
-        if oneshot.limited(text):
+        msg = oneshot.limit_message(text)
+        if msg:
+            log(f"   Claude Code says: {msg}")
             return None, "limit"
         plan = oneshot.json_from(text)
         return plan, ("ok" if isinstance(plan, dict) else "unparsable")

@@ -56,6 +56,7 @@ from pathlib import Path
 
 from . import checks
 from .data import company_key, same_company, BASE_FILES, ROOT, Config, load_config, load_project
+from .oneshot import UsageLimit
 from .fetch import FetchError, fetch_posting
 from .sheet import Sheet, SheetError
 from .store import STEPS, Job, Store, effective_score, job_id
@@ -1002,7 +1003,8 @@ def draft_replies(cfg, claude, env, log=out) -> list[str]:
     for row in rows[:8]:
         try:
             text = replies.draft(cfg, claude, env, row, phone)
-        except RuntimeError:
+        except RuntimeError as e:
+            out(f"(Reply drafts stopped: {e})")
             break
         mid = str(row.get("Message ID", ""))
         if "NO-REPLY-NEEDED" in text[:200]:
@@ -1079,8 +1081,8 @@ def ensure_guides(cfg, claude, env, log=out, limit: int = 3) -> list[dict]:
         log(f"   Writing the {e['stage']} prep guide for {e['company']} (Opus with web research; a few minutes)...")
         try:
             text = prep_guide(cfg, claude, job, e, env, I.past_for(cfg, e["company"]))
-        except RuntimeError:
-            log("   (Claude usage limit reached; the guide will be written in a later hourly check.)")
+        except RuntimeError as ex:
+            log(f"   ({ex}. The guide will be written in a later hourly check.)")
             break
         e["guide_tries"] = e.get("guide_tries", 0) + 1
         if len(text) < 800 or text.startswith("[timed out]"):
@@ -1611,7 +1613,8 @@ def _old_interview_briefs(cfg, claude, env, log=out) -> int:
         research = any(s.lower() in stage.lower() for s in cfg.research_stages)
         try:
             text = interview_prep(cfg, claude, job, env, stage, "opus", research)
-        except RuntimeError:
+        except RuntimeError as e:
+            log(f"   (Interview briefs stopped: {e})")
             break
         marker.write_text(text + "\n", encoding="utf-8")
         (job.folder / "interview_prep.md").write_text(text + "\n", encoding="utf-8")
@@ -2688,6 +2691,9 @@ def _prep_extras(cfg) -> None:
         out(f"(Writing style skipped: {e})")
 
 
+INTERRUPTED = "custom tailoring was interrupted by a usage limit"
+
+
 def _prep(a, cfg):
     """Night job. Pass 1 (no Claude) for every queued job: read the posting, scan it for deal-breakers, build the
     fast resume. Pass 2 (Claude): custom-tailor up to --count of the jobs that need it, best first."""
@@ -2728,7 +2734,9 @@ def _prep(a, cfg):
             continue
         j = store.find_job(r["id"])
         if j and "resume" in j.steps:
-            if "+custom" not in (j.mode or "") and (a.all or custom_reason(cfg, store, row=r)):
+            if j.retailor:
+                needs.append((r["id"], INTERRUPTED))
+            elif "+custom" not in (j.mode or "") and (a.all or custom_reason(cfg, store, row=r)):
                 needs.append((r["id"], "custom-tier job with only a fast resume"))
             else:
                 to_write.append(r["id"])
@@ -2764,7 +2772,11 @@ def _prep(a, cfg):
             out(f"{job.company}: fast tier failed ({e}); it'll be tailored at apply time.")
             res = {}
         job = Store(cfg).find_job(r["id"]) or job
-        reason = "every job (--all)" if a.all else (custom_reason(cfg, Store(cfg), row=r) or (gap_reason(cfg, store, res) if res else ""))
+        if job.retailor:
+            reason = INTERRUPTED
+        else:
+            reason = "every job (--all)" if a.all else (custom_reason(cfg, Store(cfg), row=r)
+                                                        or (gap_reason(cfg, store, res) if res else ""))
         if reason:
             needs.append((job.id, reason))
             job.steps.pop("resume", None)  # not ready until Claude tailors it (here or at apply time)
@@ -2792,7 +2804,9 @@ def _prep(a, cfg):
             j = Store(cfg).find_job(jid)
             trace(f"answers/cover letter: {j.company if j else jid}")
             if j and write_for_job(cfg, claude, j, env, model="sonnet").get("status") == "limit":
-                break
+                out("Stopping: Claude Code reports a usage limit. Custom tailoring happens at apply time or next prep.")
+                overnight(cfg, "Stopped at a Claude usage limit while writing answers; no custom resumes tailored")
+                return
 
     # ---- Pass 2: Claude, best-ranked first.
     a.count = cfg.night_custom if a.count is None else a.count
@@ -2801,36 +2815,47 @@ def _prep(a, cfg):
     if not claude:
         out("Claude Code isn't on PATH: custom tailoring will happen at apply time.")
         return
-    prepared = 0
+    prepared, stopped = 0, False
     for jid, reason in needs[: a.count]:
         job = Store(cfg).find_job(jid)
         if not job:
             continue
+        before = (dict(job.steps), job.mode)
+        why = job.retailor or ("gap" if reason.startswith("the fast resume") else "prep")
         job.status = "in_progress"
         job.save()
         use_prep_pointer(Store(cfg).set_current, job)
         out(f"[{prepared + 1}/{min(a.count, len(needs))}] {job.company} | {job.role}: {reason}")
-        status = run_custom(cfg, claude, job, env, "gap" if reason.startswith("the fast resume") else "prep",
-                            a.model, None, False, True)
+        status = run_custom(cfg, claude, job, env, why, a.model, None, False, True)
         j = Store(cfg).find_job(job.id)
         ok = status == "ok"
         if j and j.status == "in_progress":
             j.status = "parked"  # ready for autopilot, which continues at the application step
             j.save()
         (store.dir / "prep.json").unlink(missing_ok=True)
+        if status == "limit":  # not an attempt: the job goes back exactly as it was
+            if j:
+                j.steps, j.mode = before
+                j.save()
+            stopped = True
+            out("Stopping: Claude Code reports a usage limit. The rest get custom tailoring at apply time or next prep.")
+            break
         Store(cfg).log("prepped" if ok else "prep_failed", id=job.id, company=job.company)
         prepared += ok
-        if ok and cfg.auto_referral and not reason.startswith("the fast resume") and \
+        if ok and cfg.auto_referral and why != "gap" and \
                 not (job.folder / "referral.md").exists():
             try:
                 from .coach import referral
                 (job.folder / "referral.md").write_text(referral(cfg, claude, job, env, "sonnet") + "\n", encoding="utf-8")
                 out("   Referral and recruiter messages drafted (referral.md).")
-            except RuntimeError:
-                pass
-        if status == "limit":
-            out("Stopping: Claude Code reports a usage limit. The rest get custom tailoring at apply time.")
-            break
+            except RuntimeError as e:
+                stopped = True
+                out(f"Stopping: {e}")
+                break
+    if stopped:
+        out(f"Pass 2 (Claude): {prepared} custom resume(s) ready before the usage limit.")
+        overnight(cfg, f"{prepared} custom resume(s) tailored, then stopped at a Claude usage limit")
+        return
     out(f"Pass 2 (Claude): {prepared} custom resume(s) ready. "
         f"{max(0, len(needs) - a.count)} more will be custom-tailored when autopilot reaches them.")
     overnight(cfg, f"{prepared} custom resume(s) tailored"
@@ -2840,7 +2865,6 @@ def _prep(a, cfg):
 LEAN_SETTINGS = ROOT / ".claude" / "runner-settings.json"  # hides synced claude.ai skills/plugins in agent sessions
 HEADLESS_TOOLS = ("Bash(python -m resume_tools *),Bash(py -m resume_tools *),PowerShell(python -m resume_tools *),"
                   "Read,Grep,Glob,Edit,Write,WebFetch,Agent")
-LIMIT_RE = re.compile(r"usage limit|rate limit|limit reached|out of usage|hit your limit", re.I)
 
 
 def headless(claude: str, prompt: str, model: str | None = None, timeout_min: int = 40, env: dict | None = None,
@@ -3188,7 +3212,7 @@ def write_for_job(cfg, claude, job, env, questions=None, cover=None, model="sonn
             "Write the free-text answers and any cover letter yourself for this one.")
         return {"status": "policy", **res}
     if res["limit"]:
-        out("   Claude usage limit reached: write these yourself (the kit lists them).")
+        out(f"   Claude usage limit reached: write these yourself (the kit lists them).\n   {res['problems'][0]}")
         return {"status": "limit", **res}
     save_answers(job, res["answers"])
     if cover and res["cover"]:
@@ -3408,12 +3432,15 @@ def run_custom(cfg, claude, job, env, why="", model=None, effort=None, deep=Fals
     model = "opus" if deep else (model or (cfg.gap_model if why == "gap" else cfg.custom_model))
     review_model = "opus" if deep else cfg.review_model
     if cfg.reuse_custom and not deep and why != "requested" and reuse_custom(cfg, store, job):
+        job.retailor = ""
+        job.save()
         return "ok"
     reopen_for_custom(store, job, why)
     out(f"Custom tailoring: {model} plans the edits, this PC checks them" + (f", {review_model} reviews." if review else "."))
     status = tailor(cfg, claude, job, env, run_check, model, review_model, "high" if deep else effort, deep, review,
                     why, log=out)
     if status == "ok":
+        job.retailor = ""
         job.mark("resume")
         job.save()
         if cfg.also_copy_to:
@@ -3423,6 +3450,7 @@ def run_custom(cfg, claude, job, env, why="", model=None, effort=None, deep=Fals
         store.log("resume_ready", id=job.id, company=job.company, pdf=str(job.pdf), tier="custom", model=model)
         out(f"   Custom resume ready: {job.pdf}")
     else:
+        job.retailor = (why or "requested") if status == "limit" else ""
         do_fast(cfg, Store(cfg), job)
         out("   " + ("Claude usage limit reached" if status == "limit" else "Custom tailoring couldn't pass the checks")
             + ": using the fast resume for this job.")
@@ -3555,8 +3583,16 @@ def cmd_autopilot(a, cfg):
         if scr and scr.soft:
             out("Before you submit, check:\n" + "\n".join(f"   - {l} -- \"{e}\"" for l, e in scr.soft))
         # 2. Resume: fast tier always first; custom on top when this job deserves it.
-        reason = "" if force_fast or limited else ("requested" if force_custom else custom_reason(cfg, store, job))
-        why = "requested" if force_custom else ("company" if reason else "")
+        reason = "" if force_fast or limited else (
+            "requested" if force_custom else (INTERRUPTED if job.retailor else custom_reason(cfg, store, job)))
+        why = "requested" if force_custom else ((job.retailor or "company") if reason else "")
+        # A fast resume kept after a usage limit still gets its custom tailoring.
+        if job.next_step == "application" and job.retailor and claude and not force_fast and not limited:
+            out(f"Custom tier: {INTERRUPTED}.")
+            if custom_tailor(cfg, a, claude, job, env, deep, quick, kit, job.retailor) == "limit":
+                limited = True
+                out("Claude usage limit reached: continuing with fast-tier resumes only (no Claude) for this run.")
+            job = Store(cfg).current()
         if job.next_step in ("posting", "resume"):
             res = {}
             try:
@@ -3606,8 +3642,11 @@ def cmd_autopilot(a, cfg):
                 out(f"Recorded {job.company}. ({finished}{'/' + str(count) if count else ''} this run"
                     + (f"; today {today_count(Store(cfg))}/{cfg.daily_goal}" if cfg.daily_goal else "") + ")")
             continue
-        if not force_fast:
-            write_for_job(cfg, claude, job, env, model=a.writer_model)  # Claude in the browser pastes these
+        # Claude in the browser pastes these. At a limit, a form session couldn't run either.
+        if not force_fast and write_for_job(cfg, claude, job, env, model=a.writer_model).get("status") == "limit":
+            limited = True
+            out("Claude usage limit reached: continuing with fast-tier resumes only (no Claude) for this run.")
+            continue
         moved, last = run_form_session(cfg, a, claude, job, env, quick)
         if moved and last == "applied":
             finished += 1
@@ -3975,7 +4014,10 @@ def main(argv=None):
     pr.set_defaults(fn=cmd_prep)
 
     a = p.parse_args(argv)
-    a.fn(a, load_config())
+    try:
+        a.fn(a, load_config())
+    except UsageLimit as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

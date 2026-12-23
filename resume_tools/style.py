@@ -124,8 +124,11 @@ def build(cfg: Config, claude: str, env: dict | None, model: str = "sonnet") -> 
                            "to drafted answers in application forms are collected automatically too.")
     system = oneshot.write_system(cfg.jobs_dir / "style_system.md", STYLE_RULES)
     out = oneshot.call(claude, system, task, model, None, env, timeout=600)
-    if oneshot.limited(out) or "#" not in (out or ""):
-        raise RuntimeError("Claude didn't return a style profile (usage limit?). Try again later.")
+    msg = oneshot.limit_message(out)
+    if msg:
+        raise oneshot.UsageLimit(f"Claude usage limit reached: {msg}")
+    if "#" not in (out or ""):
+        raise RuntimeError("Claude didn't return a style profile. Try again later.")
     path(cfg).write_text(out.strip() + "\n", encoding="utf-8")
     _state_path(cfg).write_text(json.dumps({"edits": len(_edits(cfg)), "samples": n_samples,
                                             "built": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
