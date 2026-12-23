@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import oneshot
 from .data import Config
+from .store import write_atomic
 
 STYLE_RULES = """You study how one person writes and turn it into rules another writer can follow. Output markdown
 only: a "# Ryan's writing style" heading, then 8-15 short bullet rules, then "## Phrases he uses" (up to 10 short
@@ -129,9 +130,9 @@ def build(cfg: Config, claude: str, env: dict | None, model: str = "sonnet") -> 
         raise oneshot.UsageLimit(f"Claude usage limit reached: {msg}")
     if "#" not in (out or ""):
         raise RuntimeError("Claude didn't return a style profile. Try again later.")
-    path(cfg).write_text(out.strip() + "\n", encoding="utf-8")
-    _state_path(cfg).write_text(json.dumps({"edits": len(_edits(cfg)), "samples": n_samples,
-                                            "built": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+    write_atomic(path(cfg), out.strip() + "\n")
+    write_atomic(_state_path(cfg), json.dumps({"edits": len(_edits(cfg)), "samples": n_samples,
+                                            "built": datetime.now().isoformat(timespec="seconds")}))
     return out.strip()
 
 

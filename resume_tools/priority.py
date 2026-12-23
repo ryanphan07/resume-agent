@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 
 from .data import Config, company_key
+from .store import locked
 
 HARD = ("yrs required", "ms required", "phd required", "clearance", "company cap reached")
 
@@ -56,7 +57,7 @@ def add_priority(cfg: Config, store, rules_text: str, listings: list[dict], log=
             added.append(row)
             log(f"   PRIORITY: {c.company} | {c.role} (posted {c.posted}) moved to the front of the job list")
     if added:
-        with open(notice_path(cfg), "a", encoding="utf-8") as f:
+        with locked(cfg.jobs_dir), open(notice_path(cfg), "a", encoding="utf-8") as f:
             for r in added:
                 f.write(f"   - {r['company']} | {r['role']} (posted {r['date_posted']}): {r['url']}\n")
         store.log("priority_added", count=len(added), companies=sorted({r["company"] for r in added}))
@@ -65,7 +66,11 @@ def add_priority(cfg: Config, store, rules_text: str, listings: list[dict], log=
 
 def show(cfg: Config, out=print) -> None:
     p = notice_path(cfg)
-    if p.exists() and p.read_text(encoding="utf-8").strip():
-        out("New postings from your top-choice companies (now at the front of the job list; apply early):\n"
-            + p.read_text(encoding="utf-8").rstrip())
-        p.unlink()
+    text = ""
+    with locked(cfg.jobs_dir):  # a line added by another run is shown now or stays for next time
+        if p.exists():
+            text = p.read_text(encoding="utf-8").rstrip()
+            if text:
+                p.unlink()
+    if text:
+        out("New postings from your top-choice companies (now at the front of the job list; apply early):\n" + text)
