@@ -16,6 +16,24 @@ from .store import Store
 MIN_OVERLAP = 0.6   # Jaccard overlap of skill terms between the two postings
 MIN_TERMS = 6       # postings with fewer recognizable skill terms are too vague to compare
 
+# Skill names that are also everyday English words, mapped to the spelling the tool itself uses.
+_AMBIGUOUS = {w.lower(): w for w in ("Go", "REST", "React", "Swift", "Spring", "Spark", "Rust", "Rails")}
+# What may follow one of them where its capital letter proves nothing (the start of a sentence, line or list item).
+_TOOL_NEXT = r"(?i:experience|developer|engineers?|services|framework|native|boot)\b"
+_TOOL_FOLLOWS = re.compile(rf"[*_]*(?:[^\S\n]*(?:[,/;).]|\n|\Z)|[^\S\n]+{_TOOL_NEXT})")
+_LINE_START = re.compile(r"(?:[\s*•‣▪●◦·–—>#|_\"'“‘(\[-]|\w{1,2}[.)]\s)*")
+_SENTENCE_START = re.compile(r"(?:(?<!e\.g)(?<!i\.e)(?<!\bvs)[.!?…]|[•‣▪●◦])[\"'”’)\]\s*_]*\Z")
+# "Label: React quickly ..." reads as a new sentence too: there, a lower-case word next makes it English.
+_LABEL = re.compile(r":[\s*_]*\Z")
+_ENGLISH_NEXT = re.compile(rf"[*_]*[^\S\n]+(?!{_TOOL_NEXT})(?!(?:and|or)\s+[A-Z])[a-z]")
+
+_SEASON = r"(?i:summer|fall|autumn|winter)"
+_YEAR = r"(?:(?:19|20)\d\d|['’]\d\d)"
+_AND = r"(?:\s*(?:[/,&+|–—-]|(?i:or|and|to)\b))+\s*(?:(?i:early|late)\s+)?"
+_SEASON_BEFORE = re.compile(rf"(?:\b{_SEASON}(?:\s*{_YEAR})?{_AND}|\b{_YEAR}\s+)\Z")
+_SEASON_AFTER = re.compile(rf"[*_]*(?:\s*,?\s*(?:(?i:of)\s+)?{_YEAR}|[\s-]+(?i:semester|quarter|term|break)s?\b"
+                           rf"|(?:\s*{_YEAR})?{_AND}{_SEASON}\b)")
+
 
 def vocabulary(bank: str) -> list[str]:
     """Skill terms from the bank's Skills Inventory table (second column)."""
@@ -35,13 +53,37 @@ def vocabulary(bank: str) -> list[str]:
     return sorted(terms, key=len, reverse=True)
 
 
+def _whole(pattern: str) -> str:
+    return r"(?<![\w+#])" + pattern + r"(?![\w+#])"
+
+
+def _means_tool(text: str, m: re.Match) -> bool:
+    """Whether this capitalised everyday word is the tool. When unsure it is not: a missed skill only leaves a line's
+    order as it was, a false one puts the wrong skill first."""
+    before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+    if m.group() == "Go" and re.match(r"[*_]*[\s-]+(?i:to)\b", text[m.end():]):
+        return False
+    if m.group() == "Spring" and (_SEASON_BEFORE.search(before) or _SEASON_AFTER.match(text, m.end())):
+        return False
+    if _LINE_START.fullmatch(before) or _SENTENCE_START.search(before):
+        return bool(_TOOL_FOLLOWS.match(text, m.end()))
+    return not (_LABEL.search(before) and _ENGLISH_NEXT.match(text, m.end()))
+
+
+def names_term(text: str, term: str) -> bool:
+    """Whether text (in its original case, with its line breaks) names the skill term."""
+    key = " ".join(term.lower().split())
+    tool = _AMBIGUOUS.get(key)
+    if not tool:
+        words = r"\s+".join(map(re.escape, key.split()))
+        return re.search(_whole(words), text.lower()) is not None
+    if tool == "Go" and re.search(_whole("golang"), text, re.I):
+        return True
+    return any(tool == "REST" or _means_tool(text, m) for m in re.finditer(_whole(tool), text))
+
+
 def terms_in(text: str, vocab: list[str]) -> set[str]:
-    low = text.lower()
-    found = set()
-    for t in vocab:
-        if re.search(r"(?<![\w+#])" + re.escape(t.lower()) + r"(?![\w+#])", low):
-            found.add(t.lower())
-    return found
+    return {t.lower() for t in vocab if names_term(text, t)}
 
 
 def find_similar(cfg: Config, store: Store, job, base: str, bank: str, custom_only: bool = False,

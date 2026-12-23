@@ -562,6 +562,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.35: everyday words no longer count as skills**
+- "Go above and beyond", "react quickly", "the rest of the team" and "Spring 2027" in a posting no longer count as Go,
+  React, REST and Spring. The same goes for Swift, Spark, Rust and Rails. They count only when written the way the tool
+  is ("Go", "REST", "React") where the sentence points to the tool; "Golang" always counts.
+- When it's unsure it doesn't count the word: a missed skill only leaves a skills line in its old order, a false one
+  puts the wrong skill first.
+- Your files: `data\` doesn't change. Resumes, `notes.md` and `keywords.json` already in `resumes\` stay as they are;
+  only resumes built from now on use the new rule. Fewer jobs may be sent to a Claude tailoring.
+
 **v9.34: the Sheet's inbox check reads every email once, oldest first**
 - With more than 150 matching emails waiting, the hourly check read the newest 150 again every time and never reached
   the older ones. Now it starts with the oldest and each check goes on where the last one stopped, also after Gmail's
