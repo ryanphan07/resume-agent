@@ -72,7 +72,7 @@ class Sheet:
                              f"'Execute as: Me' and 'Who has access: Anyone'. Reply began: {snippet}")
         if not data.get("ok"):
             err = data.get("error", "unknown error")
-            raise SheetError(err, retry=err in ("bad token",) or "token" in err)
+            raise SheetError(err, retry=err == "bad token" or ("token" in err and not err.startswith("Several ")))
         return data
 
     # ------------------------------------------------------------ setup
