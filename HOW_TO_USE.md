@@ -614,6 +614,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   everything after a comma is dropped.
 - Drafts and contacts saved earlier keep their old address; check an unsent one before you send it.
 
+**v9.25: resume bullets stay under their own job**
+
+- A tailoring plan can no longer put one job's or project's bullet under another, print a bullet twice, or name an
+  entry that isn't on the resume without it being reported. The report goes back to Claude in the fix request, so
+  some tailoring runs may need one more fix request.
+- Resumes already made and your files in `data\` and `jobs\` don't change.
+
 **v9.24: Web research no longer sees your bank or resume, and a failed call is never saved**
 - Prep guides now take two Claude calls. The first (Sonnet) searches the web and is given only the company, role,
   round, and assessment platform. The second (Opus) has your bank, stories, resume, the posting, and the employer's

@@ -107,21 +107,28 @@ def outline(tex: str) -> str:
 
 def set_bullets(tex: str, plan: dict[str, list[str]]) -> tuple[str, list[str]]:
     """plan: {entry id: [item, ...]} where an item is an existing bullet id ("E1.3") or new plain text.
-    Entries not in the plan are unchanged. Returns (tex, problems)."""
-    problems = []
+    Entries not in the plan are unchanged. An id works only in its own entry, once. Returns (tex, problems)."""
     ents = entries(tex)
-    by_bullet = {bid: b for e in ents for bid, b in e.bullets}
+    known = {e.id for e in ents}
+    problems = [f"unknown entry {k}" for k in plan if k not in known]
+    owner = {bid: e.id for e in ents for bid, _ in e.bullets}
     for e in sorted(ents, key=lambda x: -x.start):  # edit from the end so offsets stay valid
         if e.id not in plan:
             continue
+        own, used = dict(e.bullets), set()
         new = []
         for item in plan[e.id] or []:
             item = str(item).strip()
             if re.fullmatch(r"[EPL]\d+\.\d+", item):
-                if item in by_bullet:
-                    new.append(by_bullet[item])
-                else:
+                if item not in owner:
                     problems.append(f"unknown bullet id {item}")
+                elif item not in own:
+                    problems.append(f"bullet {item} belongs to {owner[item]}, not {e.id}; left out")
+                elif item in used:
+                    problems.append(f"bullet {item} is used twice in {e.id}; second use left out")
+                else:
+                    used.add(item)
+                    new.append(own[item])
             elif item:
                 new.append(plain_to_tex(item))
         if not new:
