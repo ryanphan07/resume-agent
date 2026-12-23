@@ -256,9 +256,23 @@ def test_required_gpa(answers_cfg, label, expected):
     ("Do you require sponsorship?", ["None of the above", "Yes"], LEFT),
     ("Degree", ["Bachelor's Degree", "Master's Degree"], "Bachelor's Degree"),
     ("Favorite color", ["Red", "Blue"], LEFT),
+    ("Are you authorized to work in the US?", ["Yes, with sponsorship", "Yes, without sponsorship", "No"], LEFT),
+    ("Are you authorized to work in the US?", ["Yes, with sponsorship", "Yes"], "Yes"),
+    ("Are you authorized to work in the US?", ["No", "Yes, I am authorized"], "Yes, I am authorized"),
+    ("Are you authorized to work in the US?", ["I am", "I am not"], LEFT),
+    ("Do you require sponsorship?", ["Yes", "No, not now or later", "No, but I will later"], LEFT),
+    ("Do you require sponsorship?", ["Yes", "No, I do not"], "No, I do not"),
 ])
 def test_dropdown(answers_cfg, label, options, expected):
     assert fill(answers_cfg, label, "select", options) == expected
+
+
+@pytest.mark.parametrize("kind", ["select", "radio", "buttons", "checkboxes"])
+def test_two_yes_options_are_marked_for_ryan(answers_cfg, kind):
+    field = {"id": "f", "label": "Are you authorized to work in the US?", "type": kind, "options": ["Yes, with sponsorship", "Yes, without sponsorship"]}
+    for required in (True, False):
+        plan = autofill.build_plan(answers_cfg, None, [{**field, "required": required}], None, None)
+        assert (plan["fills"], plan["missing"]) == ([], ["f"])
 
 
 @pytest.mark.parametrize("authorized,sponsorship,expected", [
