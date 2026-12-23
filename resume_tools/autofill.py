@@ -175,42 +175,49 @@ ESSAY = re.compile(r"why|describe|tell us|explain|what (interests|excites|draws|
                    r"cover letter|summary|about yourself", re.I)
 NOT_ESSAY = re.compile(r"salary|compensation|pronoun|url|link|website|address|phone|email|name", re.I)
 
+# A dropdown answer, or option, that declines to answer (after _norm, so "don't" reads "don t").
+DECLINE = re.compile(r"\bdecline|\bprefer not\b|\b(do not|don ?t) (wish|want)\b|\bchoose not\b|\bnot to (say|answer|disclose)\b")
+NEGATION_DROPPED = re.compile(r"\b(not|no|never|non|cannot|without)\b|n t\b")
+
 
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", " ", (s or "").lower()).strip()
 
 
 def choose(options: list[str], want: str) -> str | None:
-    """The option that best matches the desired answer (exact, yes/no, then shared words). None when it would be a guess."""
+    """The option that means the same as the desired answer (exact, yes/no, declining, then the same or extra words).
+    None when it would be a guess, or when two options fit equally well."""
     if not options or not want:
         return None
-    w = _norm(want)
-    opts = [(o, _norm(o)) for o in options if o and _norm(o) not in ("", "select", "select one", "please select")]
+
+    def plain(s: str) -> str:
+        return " ".join(_norm(s).split())
+
+    w = plain(want)
+    opts = [(o, plain(o)) for o in options if o and plain(o) not in ("", "select", "select one", "please select")]
     for o, n in opts:
         if n == w:
             return o
+
+    def only(fits) -> str | None:
+        hits = {n: o for o, n in opts if fits(n)}
+        return next(iter(hits.values())) if len(hits) == 1 else None
+
     yn = re.match(r"^(yes|no)\b", w)
     if yn:
         # "Yes, with sponsorship" and "Yes, without sponsorship" are opposite answers: with two to pick from, Ryan picks.
-        hits = {n: o for o, n in opts if re.match(rf"{yn.group(1)}\b", n)}
-        return next(iter(hits.values())) if len(hits) == 1 else None
-    for o, n in opts:
+        return only(lambda n: re.match(rf"{yn.group(1)}\b", n))
+    if DECLINE.search(w):
+        return only(DECLINE.search)
+    for fits in (
+        lambda n: sorted(n.split()) == sorted(w.split()),
         # whole words only: "No" is not the start of "Not sure" or "None of the above"
-        if re.match(re.escape(w) + r"\b", n) or (len(n) > 3 and re.match(re.escape(n) + r"\b", w)):
-            return o
-    ww = {x for x in w.split() if x not in STOP}
-    best, score = None, 0.0
-    for o, n in opts:
-        on = {x for x in n.split() if x not in STOP}
-        if not on or not ww:
-            continue
-        sc = len(on & ww) / len(on | ww)
-        if sc > score:
-            best, score = o, sc
-    if best and score >= 0.34:
-        return best
-    if re.search(r"decline|prefer not|don.t wish", w):
-        return next((o for o, n in opts if re.search(r"decline|prefer not|don t wish|not to (say|answer|disclose)", n)), None)
+        lambda n: re.match(re.escape(w) + r"\b", n),
+        # a shorter option, unless what it drops turns the answer around
+        lambda n: len(n) > 3 and re.match(re.escape(n) + r"\b", w) and not NEGATION_DROPPED.search(w[len(n):]),
+    ):
+        if any(fits(n) for _, n in opts):
+            return only(fits)
     return None
 
 

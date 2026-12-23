@@ -26,7 +26,8 @@ as before; set `unsupported_forms = "claude"` to have Claude fill those (much mo
 
 **When you hear back (v9.2):** nothing to set up. Employer emails about an online assessment or interview land on
 `interviews` with a researched prep guide within the hour (phone ping), reminders before it, `mock` to rehearse, and
-`debrief` after. Do `practice` daily from now on.
+`debrief` after. Do `practice` daily from now on. Times and deadlines on the calendar are in Pacific time: ET, CT and
+MT in an email are converted; for UTC or a European zone, the interview time is left for you to set.
 
 **Apply fast, reply fast (v9.0), one-time setup:**
 1. `pushsetup`, then install the free **ntfy** app on your phone and subscribe to the topic it prints. You'll get a
@@ -36,10 +37,17 @@ as before; set `unsupported_forms = "claude"` to have Claude fill those (much mo
    ("connect to an external service", used only to send those short alerts) and switches the inbox check from
    daily to hourly, so a recruiter email reaches your phone within the hour even when the PC is off.
 3. Re-run `setup.ps1` (it skips finished steps): it replaces the 4-hourly priority check with an hourly check.
-4. Set `availability` in `config.toml` to when you can take calls (for example `["Mon-Fri 13:00-17:00"]`).
+4. Set `availability` in `config.toml` to when you can take calls (for example `["Mon-Fri 13:00-17:00"]`). Each
+   entry is days, then a time range. Days: `Mon` or `Monday`, ranges like `Mon-Fri` or `Sat-Mon`, comma lists like
+   `Mon,Wed`, `weekdays`, or `daily`. Times: `13:00-17:00`, `13-17`, `1pm-5pm`, `1:30pm-5pm`, `1-5pm`, `9-5pm`
+   (9am to 5pm). Put nothing else in the entry, such as a time zone.
 
 When a recruiter writes, `replies` (and kitpilot's first line) shows a drafted answer in `jobs\replies\`: interview
-requests get three time windows from your `availability`; online assessments get a "will finish by" date three days
+requests get up to three time windows from your `availability`, one per day, starting the day after tomorrow.
+Interviews booked in your calendar are left out (from 30 minutes before to 90 minutes after; the whole day for a
+final round), and so are free stretches under an hour and January 1, July 4, Thanksgiving and December 25. If nothing
+is left, the draft asks which times work for them. An `availability` entry that can't be read is named in a note
+under the draft (delete the note before you send). Online assessments get a "will finish by" date three days
 out; questions are answered only from your bank and saved answers; offers get a thank-you that asks for the written
 details and timeline (no accepting or negotiating in that email). Read it, edit it, send it from Gmail yourself,
 then `replies --done <n>`. Nothing is ever sent for you.
@@ -372,6 +380,9 @@ availability, demographics, and a **Learned answers** section.
   Questions that can be read two ways (another country's work authorization, a double negative) and consent boxes
   such as arbitration, background check, or text messages are also left for you, and so is a yes/no question where
   two options start with the same word ("Yes, with sponsorship", "Yes, without sponsorship").
+- A dropdown or button list is filled only when one option means the same as your saved answer: the same words, or
+  one that just adds or drops detail ("Bachelor's" to "Bachelor's Degree"). A look-alike ("University of California,
+  Davis" for Berkeley) is outlined for you. Save the form's exact wording to have it filled next time.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **MyGreenhouse (recommended).** A free account at my.greenhouse.io, made with your application email and signed in
@@ -548,6 +559,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.32: only California places count as California**
+- `findjobs` no longer ranks "Newark, NJ" or "Oakland, MI" as Bay Area, or "Pasadena, TX" or "Vancouver, BC, CA" as
+  California. It no longer drops Bay Area jobs written like "US-CA-Santa Clara".
+- A city with nothing after it ("Newark") still counts. A posting with several places gets the score of its best one.
+- Jobs already in `jobs\queue.csv` keep their score and are not removed. Look through your list once for
+  out-of-state rows and `/skip` them. Jobs that were dropped before, if still open and recent, can show up in your
+  next `/findjobs`.
+
 **v9.31: the job sweep loses no postings**
 - A company board, career site or VC board that doesn't answer (busy, blocked, down, or cut off by the time limit) is
   read again by the next sweep from where it was left, up to 30 days back. Before, the sweep moved on and those
@@ -559,6 +578,19 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   earlier don't come back by themselves. To look for them once, run `jobsweep --days 14` (add `--minutes 20` if it
   says it stopped at the time limit).
 
+**v9.30: interview times and deadlines are read right**
+- Times in ET, CT or MT are converted to Pacific (Arizona's "MST" is read an hour early for part of the year). A time
+  in UTC, GMT, BST, CET or IST is left unset for an interview; for an assessment, its deadline becomes 9am the day
+  before, marked as a guess.
+- Deadlines: "p.m.", "by 1/8" in next year, and sentences such as "we reply within 24 hours" no longer mislead it.
+  When an email states several deadlines, the earliest is used.
+- A later email that moves an interview or extends a deadline ("rescheduled", "new time", "extended", ...) updates the
+  calendar and restarts the reminders. Another time with no such word is shown next to the old one for you to check.
+- `jobs\interviews.json` gets two new optional fields; nothing is converted. **Times already stored wrong stay wrong:**
+  run `interviews`, compare each with its email, and fix one with `interview set <n> --when "..."` (for an assessment,
+  `--deadline "..."`). A rescheduling email still on the Replies tab may also move a time on the next hourly check,
+  including one you had set by hand, so look once more after that.
+
 **v9.28: a typo in your settings or company rules is reported**
 - A misspelled setting in `config.toml` ("autofil") or a value of the wrong type now shows one `resume-agent:` message.
   The default is used; a misspelling is never applied as a guess.
@@ -566,6 +598,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   `cap`/`limit` without a `max`, blocks that company until you fix it, instead of crashing the command.
 - Your own `cap` or `limit` now really replaces the shipped one for that company.
 - Your files are not rewritten. Run `jobstatus` once and fix any line it names.
+
+**v9.27: reply drafts only offer times you're really free**
+- Interviews already in your calendar (`jobs\interviews.json`) and January 1, July 4, Thanksgiving and December 25 are
+  no longer offered.
+- `availability` accepts `Mon-Fri 1pm-5pm`, full day names, `weekdays`, `daily` and comma lists. An entry that can't be
+  read is named under the draft instead of being dropped without a word or crashing `replies`.
+- With no free time to offer, the draft asks the recruiter which times work.
 
 **v9.26: cold emails go to the right company and a correctly spelled name**
 - `outreach` takes a domain from a posting only when it is the company's whole name (or a usual variant such as
@@ -600,6 +639,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   clients is only a warning.
 - Nothing in `data\` or `jobs\` changes. Jobs skipped earlier stay skipped; `jobs\history.jsonl` lists them with
   the reason "auto-screen".
+
+**v9.22: Dropdowns never pick a neighbouring or opposite answer**
+- Autofill no longer picks the option that shares the most words with your saved answer. That could choose "I am a
+  protected veteran" for "I am not a protected veteran", or another campus of your university.
+- A few more dropdowns will be outlined in yellow. Add the form's exact wording to `application_answers.md` and they
+  fill. Nothing in `data\` or `jobs\` changes.
 
 **v9.21: Two runs at once lose nothing**
 - The night job, autopilot and a command you type can now run at the same time. Changes to the job list, the applied
