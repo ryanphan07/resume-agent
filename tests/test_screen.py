@@ -93,7 +93,7 @@ def test_lines_that_must_not_skip_a_job(line):
     "A BS degree plus 3 years of experience, or 5+ years of professional experience",
     "4 year degree and 3+ years of professional experience",
     "4+ years of professional experience and a BA or BS degree",
-    "4+ years of professional experience with a Master's or Bachelor's degree",
+    "4+ years of professional experience and a B.S. or B.A. degree",
     "You are an engineer with 4+ years of industry experience",
     "After graduation, 3+ years of professional experience",
     "MS degree required",
