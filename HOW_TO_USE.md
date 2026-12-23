@@ -573,6 +573,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your files: the next `kitpilot` or hourly check takes the wrong jobs off `jobs\queue.csv` and lists them. Jobs you
   added yourself and the job you're on stay. Alerts in `jobs\alert_listings.json` are repaired when they are read.
 
+**v9.38: startup discovery tries again after a bad connection**
+- A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
+  while offline (or with a site busy) crossed off every company it looked at, for good.
+- When 20 companies in a row get no answer from any site, the run stops asking. When fewer than half answered, the
+  next try is in about a day instead of a week.
+- Your files: `jobs\ats_boards_learned.tsv` keeps every board it has. `jobs\discover_state.json` is converted by the
+  first run. The next weekly runs look again at companies that were crossed off before (at most 150 per run), so a few
+  new boards may appear.
+
 **v9.34: the Sheet's inbox check reads every email once, oldest first**
 - With more than 150 matching emails waiting, the hourly check read the newest 150 again every time and never reached
   the older ones. Now it starts with the oldest and each check goes on where the last one stopped, also after Gmail's
