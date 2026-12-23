@@ -562,6 +562,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.38: startup discovery tries again after a bad connection**
+- A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
+  while offline (or with a site busy) crossed off every company it looked at, for good.
+- When 20 companies in a row get no answer from any site, the run stops asking. When fewer than half answered, the
+  next try is in about a day instead of a week.
+- Your files: `jobs\ats_boards_learned.tsv` keeps every board it has. `jobs\discover_state.json` is converted by the
+  first run. The next weekly runs look again at companies that were crossed off before (at most 150 per run), so a few
+  new boards may appear.
+
 **v9.36: a data update is checked before it touches your files**
 - `importdata` now tries the `resume_update_*.zip` on a test copy of `data\` first. If a resume that passes today
   would fail with it, or a new resume in it fails, nothing is installed and you see which one and why.
