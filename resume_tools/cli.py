@@ -2169,7 +2169,7 @@ def push_script(sh) -> None:
     url = f"https://script.google.com/home/projects/{script_id}/edit"
     out("\nOne last step, once: in the Apps Script editor that just opened, pick setupInbox in the function menu at\n"
         "the top, click Run, and allow the permissions (read-only Gmail). Use the Google account that receives your\n"
-        f"application emails ({app_email(cfg)}). After that the inbox is checked every hour automatically.\n"
+        f"application emails ({app_email(sh.store.cfg)}). After that the inbox is checked every hour automatically.\n"
         "(Updating from before v9.0? Run setupInbox once more anyway: it asks for one new permission, \"connect to an\n"
         "external service\", which only sends the short phone alerts to ntfy.sh.)")
     _open(url)
