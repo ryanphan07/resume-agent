@@ -562,6 +562,21 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.36: a data update is checked before it touches your files**
+- `importdata` now tries the `resume_update_*.zip` on a test copy of `data\` first. If a resume that passes today
+  would fail with it, or a new resume in it fails, nothing is installed and you see which one and why.
+- A resume that already fails today only gets a warning. On a PC without pdflatex every resume fails both times, so
+  updates still install there, except one that adds a new resume.
+- A resume that doesn't compile now counts as a failure. Before, it could show PASS.
+- A damaged zip changes nothing. If a file is open in another program, the files already replaced are put back; close
+  it and run `importdata` again.
+- A refused zip is no longer called installed. `agentupdate` says once per run that it was refused and does not try it
+  again; `importdata` does.
+- Two installs in the same minute keep two backups.
+- Your files: nothing in `data\` or `jobs\` changes on update, and old backups under `data\archive\` stay. A zip that
+  failed under the old version is still recorded as installed; run `python -m resume_tools importdata <zip>` to try it
+  again.
+
 **v9.34: the Sheet's inbox check reads every email once, oldest first**
 - With more than 150 matching emails waiting, the hourly check read the newest 150 again every time and never reached
   the older ones. Now it starts with the oldest and each check goes on where the last one stopped, also after Gmail's
