@@ -562,6 +562,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.38: startup discovery tries again after a bad connection**
+- A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
+  while offline (or with a site busy) crossed off every company it looked at, for good.
+- When 20 companies in a row get no answer from any site, the run stops asking. When fewer than half answered, the
+  next try is in about a day instead of a week.
+- Your files: `jobs\ats_boards_learned.tsv` keeps every board it has. `jobs\discover_state.json` is converted by the
+  first run. The next weekly runs look again at companies that were crossed off before (at most 150 per run), so a few
+  new boards may appear.
+
 **v9.35: everyday words no longer count as skills**
 - "Go above and beyond", "react quickly", "the rest of the team" and "Spring 2027" in a posting no longer count as Go,
   React, REST and Spring. The same goes for Swift, Spark, Rust and Rails. They count only when written the way the tool
