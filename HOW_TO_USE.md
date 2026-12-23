@@ -311,7 +311,9 @@ Claude.
   career sites (Amazon, Nvidia, Salesforce, Intel, Microsoft, Qualcomm, Netflix, AMD, Uber, Google; you apply with
   your own account there), and VC portfolio boards (a16z, Sequoia, Lightspeed, Kleiner Perkins, GV, Bessemer) that
   publish years required and pay. Generic titles ("Software Engineer") are kept only when the description passes
-  the deal-breaker scan and has no seniority language. Results join every refill. No Claude.
+  the deal-breaker scan and has no seniority language. Results join every refill. No Claude. A board or site that
+  doesn't answer is noted in `jobs\sweep_late.json` and read again from the same time by the next sweep, up to 30
+  days back.
 - **Where jobs come from:** two public GitHub new-grad lists, merged and de-duplicated by company and role:
   SimplifyJobs New-Grad-Positions (`job_sources`) and vanshb03/New-Grad-2027 (`more_job_sources`). Both use the
   same format, so another list in that format is one line in `config.toml`. When the same role is in both lists,
@@ -545,6 +547,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.31: the job sweep loses no postings**
+- A company board, career site or VC board that doesn't answer (busy, blocked, down, or cut off by the time limit) is
+  read again by the next sweep from where it was left, up to 30 days back. Before, the sweep moved on and those
+  postings were never seen. Boards that were missed are read first. A closed board is not retried.
+- Postings whose links differ only in the job number after "?" (Netflix, many company pages) are all kept. Before,
+  only one survived.
+- Titles with "Internal" are no longer dropped as internships.
+- Your files: `jobs\sweep_late.json` appears after the next sweep; the others keep their format. Postings missed
+  earlier don't come back by themselves. To look for them once, run `jobsweep --days 14` (add `--minutes 20` if it
+  says it stopped at the time limit).
 
 **v9.28: a typo in your settings or company rules is reported**
 - A misspelled setting in `config.toml` ("autofil") or a value of the wrong type now shows one `resume-agent:` message.
