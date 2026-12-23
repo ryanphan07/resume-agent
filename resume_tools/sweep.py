@@ -12,6 +12,10 @@ Three sweeps, each reading public JSON APIs (no browser, no account, no scraping
 Postings with a generic title ("Software Engineer") are kept only if their description passes the deal-breaker
 scan and shows no seniority language. Results go to jobs/sweep_listings.json in the same format as the GitHub
 lists, so `findjobs` scores, filters, and de-duplicates them with everything else.
+
+A source that doesn't answer is noted in jobs/sweep_late.json with the time it still has to be read from, and the
+next sweep reads it from there.
+
 Portal and board code adapted from alecswang/please-hire-me (MIT): scripts/delta_sweep.py, portal_sweep.py,
 list_sweep.py.
 """
@@ -30,7 +34,7 @@ from pathlib import Path
 import httpx
 
 from .screen import scan
-from .store import locked, write_atomic
+from .store import locked, norm_url, write_atomic
 
 UTC = timezone.utc
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128 Safari/537.36",
@@ -42,8 +46,8 @@ NEWGRAD = re.compile(r"new grad|new college|university|graduate|early career|ent
 SOFT = re.compile(r"software|developer|engineer|machine learning|\bml\b|\bai\b|data|backend|full.?stack|platform|"
                   r"infrastructure|forward.?deployed", re.I)
 BAD = re.compile(r"senior|\bsr\b|\bsr\.|staff|principal|\blead\b|manager|director|head of|\bvp\b|architect|\bII\b|"
-                 r"\bIII\b|\bIV\b|intern|recruit|sales|account exec|designer|marketing|counsel|legal|finance|hardware|"
-                 r"mechanical|electrical|firmware|\brf\b|analog|asic|fpga|verification|manufactur|technician|"
+                 r"\bIII\b|\bIV\b|\bintern(?:ship)?s?\b|recruit|sales|account exec|designer|marketing|counsel|legal|finance|"
+                 r"hardware|mechanical|electrical|firmware|\brf\b|analog|asic|fpga|verification|manufactur|technician|"
                  r"solutions engineer|support engineer|customer success|ph\.?d", re.I)
 SENIOR_BODY = re.compile(r"senior[, ]+production|staff[- ]level|proven track record|track record of|at \w+ scale|"
                          r"\bexpert (in|level)|led (a )?team|mentor(ing)? (junior|other) engineers|"
@@ -94,6 +98,38 @@ def _keep(title: str, locs: str, body: str = "", need_newgrad: bool = False) -> 
     return True
 
 
+def _refused(r: httpx.Response) -> None:
+    """Response hook: a 4xx or 5xx answer is an error, not an empty result. Redirects are still followed."""
+    if r.is_error:
+        r.raise_for_status()
+
+
+class Late:
+    """What past sweeps missed, per source ("ashby:acme", "portal:Amazon", "vc:a16z"), and what this one did."""
+
+    def __init__(self, entries: dict, floor: datetime):
+        self.entries, self.floor = entries, floor
+        self.changes: dict[str, str | None] = {}  # key -> time still to read from, or None once it answered
+        self.answered = 0
+
+    def since(self, key: str, since: datetime) -> datetime:
+        """The time to read this source from: earlier if it was missed, never before the 30 days that are kept."""
+        missed = _ts(self.entries.get(key, ""))
+        return max(min(since, missed or since), self.floor)
+
+    def done(self, key: str, since: datetime, answered: bool) -> None:
+        self.changes[key] = None if answered else since.isoformat()
+        self.answered += answered
+
+
+def _read_late(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
 # ---------------------------------------------------------------------------------------------------- boards
 ATS_URL = re.compile(r"(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/(?:embed/job_app\?for=)?([A-Za-z0-9_-]+)|"
                      r"jobs\.ashbyhq\.com/([A-Za-z0-9._-]+)|jobs\.lever\.co/([A-Za-z0-9._-]+)", re.I)
@@ -138,9 +174,17 @@ def boards(jobs_dir: Path, listings: list[dict]) -> list[tuple[str, str, str]]:
 def _board(c: httpx.Client, ats: str, slug: str, name: str, since: datetime) -> list[dict]:
     out, fallback = [], name or slug.replace("-", " ").title()
     time.sleep(0.2)  # boards read as dead when hit too fast
+
+    def get(url: str, closed):
+        r = c.get(url)
+        if r.status_code in (404, 410):  # the board is gone: that is an answer, don't retry it forever
+            return closed
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        return r.json()
+
     if ats == "ashby":
-        r = c.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true")
-        d = r.json() if r.status_code == 200 else {}
+        d = get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true", {})
         company = (d.get("organization") or {}).get("name") if isinstance(d, dict) else None
         for j in (d.get("jobs") or []) if isinstance(d, dict) else []:
             t = _ts(j.get("publishedAt") or "")
@@ -154,8 +198,7 @@ def _board(c: httpx.Client, ats: str, slug: str, name: str, since: datetime) -> 
                 out.append(listing(company or fallback, j.get("title", ""), locs,
                                    j.get("jobUrl", ""), t, "company boards", pay=comp))
     elif ats == "greenhouse":
-        r = c.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")
-        d = r.json() if r.status_code == 200 else {}
+        d = get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true", {})
         for j in (d.get("jobs") or []) if isinstance(d, dict) else []:
             t = _ts(j.get("first_published") or j.get("updated_at") or "")
             if not t or t < since:
@@ -165,8 +208,7 @@ def _board(c: httpx.Client, ats: str, slug: str, name: str, since: datetime) -> 
                 out.append(listing(name or j.get("company_name") or fallback, j.get("title", ""), [loc],
                                    j.get("absolute_url", ""), t, "company boards"))
     elif ats == "lever":
-        r = c.get(f"https://api.lever.co/v0/postings/{slug}?mode=json")
-        d = r.json() if r.status_code == 200 else []
+        d = get(f"https://api.lever.co/v0/postings/{slug}?mode=json", [])
         for j in d if isinstance(d, list) else []:
             t = datetime.fromtimestamp((j.get("createdAt") or 0) / 1000, UTC)
             if t < since:
@@ -180,24 +222,37 @@ def _board(c: httpx.Client, ats: str, slug: str, name: str, since: datetime) -> 
     return out
 
 
-def sweep_boards(jobs_dir: Path, listings: list[dict], since: datetime, deadline: float, log=print) -> list[dict]:
+def sweep_boards(jobs_dir: Path, listings: list[dict], since: datetime, deadline: float, late: Late,
+                 log=print) -> list[dict]:
     pairs = boards(jobs_dir, listings)
+    pairs.sort(key=lambda p: f"{p[0]}:{p[1]}" not in late.entries)  # boards missed last time go first
     log(f"   Company boards: reading {len(pairs)} Greenhouse / Ashby / Lever boards...")
-    out, errors = [], 0
+    out, missed = [], 0
     c = httpx.Client(timeout=20, headers=UA, follow_redirects=True)
     ex = ThreadPoolExecutor(8)
+    futs = {}
     try:
-        futs = [ex.submit(_board, c, a, s, n, since) for a, s, n in pairs]
-        for f in as_completed(futs, timeout=max(5, deadline - time.time())):
+        for a, s, n in pairs:
+            key = f"{a}:{s}"
+            frm = late.since(key, since)
+            futs[ex.submit(_board, c, a, s, n, frm)] = key, frm
+        for f in as_completed(list(futs), timeout=max(5, deadline - time.time())):
+            key, frm = futs.pop(f)
             try:
                 out += f.result()
+                late.done(key, frm, True)
             except Exception:  # noqa: BLE001 - a dead or throttled board is normal
-                errors += 1
+                late.done(key, frm, False)
+                missed += 1
     except FutTimeout:
-        log("   (stopped at the time limit; the next sweep picks up the rest)")
+        log("   (stopped at the time limit)")
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
-    log(f"   Company boards: {len(out)} matching posting(s)" + (f"; {errors} board(s) didn't answer" if errors else ""))
+    for key, frm in futs.values():  # no result in time
+        late.done(key, frm, False)
+        missed += 1
+    log(f"   Company boards: {len(out)} matching posting(s)"
+        + (f"; {missed} board(s) didn't answer, the next sweep reads them again" if missed else ""))
     return out
 
 
@@ -208,19 +263,23 @@ WD_QUERIES = ["new college grad software", "new college graduate software engine
 REL = re.compile(r"Posted (Today|Yesterday|(\d+)\+? Days? Ago)", re.I)
 
 
-def sweep_portals(since: datetime, log=print) -> list[dict]:
+def sweep_portals(since: datetime, late: Late, log=print) -> list[dict]:
     rows, now = [], datetime.now(UTC)
 
-    def guard(name, fn):
+    def guard(name, fn, *args):
+        key = f"portal:{name}"
+        frm, n0 = late.since(key, since), len(rows)
         try:
-            n0 = len(rows)
-            fn()
+            fn(frm, *args)
+            late.done(key, frm, True)
             log(f"   {name}: {len(rows) - n0}")
         except Exception as e:  # noqa: BLE001 - one site changing its API shouldn't stop the rest
-            log(f"   {name}: skipped ({type(e).__name__})")
+            late.done(key, frm, False)
+            log(f"   {name}: skipped ({type(e).__name__}), the next sweep reads it again")
 
-    with httpx.Client(timeout=25, headers=UA, follow_redirects=True) as c:
-        def amazon():
+    with httpx.Client(timeout=25, headers=UA, follow_redirects=True,
+                      event_hooks={"response": [_refused]}) as c:
+        def amazon(since):
             for q in ["software development engineer", "software engineer university", "sde new grad"]:
                 d = c.get("https://www.amazon.jobs/en/search.json", params={
                     "base_query": q, "country[]": "USA", "result_limit": 100, "sort": "recent",
@@ -235,44 +294,43 @@ def sweep_portals(since: datetime, log=print) -> list[dict]:
                                             "https://www.amazon.jobs" + j.get("job_path", ""), posted, "company sites"))
                 time.sleep(1)
 
-        def workday():
-            for label, tenant, wd, site in WORKDAY:
-                seen = set()
-                for q in WD_QUERIES:
-                    d = c.post(f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs",
-                               json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q}).json()
-                    for j in d.get("jobPostings") or []:
-                        m = REL.search(j.get("postedOn") or "")
-                        if not m:
-                            continue
-                        days = 0 if m.group(1).lower() == "today" else 1 if m.group(1).lower() == "yesterday" else int(m.group(2))
-                        posted, path = now - timedelta(days=days), j.get("externalPath", "")
-                        loc = j.get("locationsText", "") or ""
-                        if path in seen or posted < since:
-                            continue
-                        seen.add(path)
-                        if "Locations" in loc and path.startswith("/job/US"):
-                            loc = "United States"
-                        if _keep(j.get("title", ""), loc, need_newgrad=True):
-                            rows.append(listing(label, j["title"], [loc],
-                                                f"https://{tenant}.{wd}.myworkdayjobs.com/en-US/{site}{path}", posted,
-                                                "company sites"))
-                    time.sleep(1)
+        def workday(since, label, tenant, wd, site):
+            seen = set()
+            for q in WD_QUERIES:
+                d = c.post(f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs",
+                           json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q}).json()
+                for j in d.get("jobPostings") or []:
+                    m = REL.search(j.get("postedOn") or "")
+                    if not m:
+                        continue
+                    days = 0 if m.group(1).lower() == "today" else 1 if m.group(1).lower() == "yesterday" else int(m.group(2))
+                    posted, path = now - timedelta(days=days), j.get("externalPath", "")
+                    loc = j.get("locationsText", "") or ""
+                    if path in seen or posted < since:
+                        continue
+                    seen.add(path)
+                    if "Locations" in loc and path.startswith("/job/US"):
+                        loc = "United States"
+                    if _keep(j.get("title", ""), loc, need_newgrad=True):
+                        rows.append(listing(label, j["title"], [loc],
+                                            f"https://{tenant}.{wd}.myworkdayjobs.com/en-US/{site}{path}", posted,
+                                            "company sites"))
+                time.sleep(1)
 
-        def eightfold():
-            for label, host, domain in [("Microsoft", "apply.careers.microsoft.com", "microsoft.com"),
-                                        ("Qualcomm", "careers.qualcomm.com", "qualcomm.com")]:
-                for q in ["university", "college graduate", "new grad"]:
-                    d = c.get(f"https://{host}/api/pcsx/search",
-                              params={"domain": domain, "query": q, "location": "United States", "start": 0}).json()
-                    for p in ((d or {}).get("data") or {}).get("positions") or []:
-                        posted = datetime.fromtimestamp(int(p.get("postedTs") or 0), UTC)
-                        loc = "; ".join(p.get("locations") or [])
-                        if posted >= since and _keep(p.get("name", ""), loc, need_newgrad=True):
-                            rows.append(listing(label, p["name"].lstrip("#"), p.get("locations") or [],
-                                                f"https://{host}{p.get('positionUrl') or '/careers/job/' + str(p['id'])}",
-                                                posted, "company sites"))
-                    time.sleep(3)
+        def eightfold(since, label, host, domain):
+            for q in ["university", "college graduate", "new grad"]:
+                d = c.get(f"https://{host}/api/pcsx/search",
+                          params={"domain": domain, "query": q, "location": "United States", "start": 0}).json()
+                for p in ((d or {}).get("data") or {}).get("positions") or []:
+                    posted = datetime.fromtimestamp(int(p.get("postedTs") or 0), UTC)
+                    loc = "; ".join(p.get("locations") or [])
+                    if posted >= since and _keep(p.get("name", ""), loc, need_newgrad=True):
+                        rows.append(listing(label, p["name"].lstrip("#"), p.get("locations") or [],
+                                            f"https://{host}{p.get('positionUrl') or '/careers/job/' + str(p['id'])}",
+                                            posted, "company sites"))
+                time.sleep(3)
+
+        def netflix(since):
             d = c.get("https://explore.jobs.netflix.net/api/apply/v2/jobs", params={
                 "domain": "netflix.com", "query": "software engineer", "location": "United States", "num": 100,
                 "sort_by": "timestamp"}).json()
@@ -283,7 +341,7 @@ def sweep_portals(since: datetime, log=print) -> list[dict]:
                                         f"https://explore.jobs.netflix.net/careers/apply?pid={p['id']}&domain=netflix.com",
                                         posted, "company sites"))
 
-        def amd():
+        def amd(since):
             for q in ["software engineer new college grad", "software engineer university"]:
                 d = c.get("https://careers.amd.com/api/jobs", params={"keywords": q, "location": "United States",
                                                                     "limit": 50, "sortBy": "posted_date",
@@ -296,7 +354,7 @@ def sweep_portals(since: datetime, log=print) -> list[dict]:
                                             f"https://careers.amd.com/careers-home/jobs/{j['req_id']}", posted, "company sites"))
                 time.sleep(1)
 
-        def uber():
+        def uber(since):
             for q in ["software engineer", "new grad"]:
                 u = ("https://iaziqy.fa.ocs.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
                      "?onlyData=true&expand=requisitionList&finder=findReqs;siteNumber=UberCareers,"
@@ -309,7 +367,7 @@ def sweep_portals(since: datetime, log=print) -> list[dict]:
                                             f"https://jobs.uber.com/en/jobs/{x['Id']}/", posted, "company sites"))
                 time.sleep(1)
 
-        def google():
+        def google(since):
             for q in ['"software engineer" "university graduate"', '"software engineer" "early career"']:
                 page = c.get("https://www.google.com/about/careers/applications/jobs/results/",
                              params={"q": q, "location": "California, USA", "sort_by": "date"},
@@ -323,9 +381,13 @@ def sweep_portals(since: datetime, log=print) -> list[dict]:
                                             now, "company sites"))
                 time.sleep(1)
 
-        for name, fn in [("Amazon", amazon), ("Workday (Nvidia, Salesforce, Intel)", workday),
-                         ("Eightfold (Microsoft, Qualcomm, Netflix)", eightfold), ("AMD", amd), ("Uber", uber),
-                         ("Google", google)]:
+        guard("Amazon", amazon)
+        for label, tenant, wd, site in WORKDAY:
+            guard(label, workday, label, tenant, wd, site)
+        for label, host, domain in [("Microsoft", "apply.careers.microsoft.com", "microsoft.com"),
+                                    ("Qualcomm", "careers.qualcomm.com", "qualcomm.com")]:
+            guard(label, eightfold, label, host, domain)
+        for name, fn in [("Netflix", netflix), ("AMD", amd), ("Uber", uber), ("Google", google)]:
             guard(name, fn)
     return rows
 
@@ -336,14 +398,18 @@ CONSIDER = [("a16z", "portfoliojobs.a16z.com", "andreessen-horowitz"), ("Sequoia
             ("GV", "jobs.gv.com", "gv"), ("Bessemer", "jobs.bvp.com", "bessemer-ventures")]
 
 
-def sweep_vc(since: datetime, log=print) -> list[dict]:
+def sweep_vc(since: datetime, late: Late, log=print) -> list[dict]:
     rows = []
     for label, host, board in CONSIDER:
+        key = f"vc:{label}"
+        frm = late.since(key, since)
         try:
-            with httpx.Client(timeout=25, headers={**UA, "Accept": "text/html"}, follow_redirects=True) as c:
+            with httpx.Client(timeout=25, headers={**UA, "Accept": "text/html"}, follow_redirects=True,
+                              event_hooks={"response": [_refused]}) as c:
                 tok = re.search(r'"csrfToken":"([^"]+)"', c.get(f"https://{host}/jobs").text)
                 if not tok:
-                    log(f"   {label}: skipped (no token)")
+                    late.done(key, frm, False)
+                    log(f"   {label}: skipped (no token), the next sweep reads it again")
                     continue
                 seq, n0 = None, len(rows)
                 for _ in range(10):
@@ -355,7 +421,7 @@ def sweep_vc(since: datetime, log=print) -> list[dict]:
                     old = 0
                     for j in jobs:
                         posted = _ts(j.get("timeStamp", ""))
-                        if not posted or posted < since:
+                        if not posted or posted < frm:
                             old += 1
                             continue
                         yrs = j.get("minYearsExp")
@@ -376,9 +442,11 @@ def sweep_vc(since: datetime, log=print) -> list[dict]:
                     if not jobs or old == len(jobs) or not seq:
                         break
                     time.sleep(1)
+                late.done(key, frm, True)
                 log(f"   {label} portfolio: {len(rows) - n0}")
         except Exception as e:  # noqa: BLE001
-            log(f"   {label} portfolio: skipped ({type(e).__name__})")
+            late.done(key, frm, False)
+            log(f"   {label} portfolio: skipped ({type(e).__name__}), the next sweep reads it again")
     return rows
 
 
@@ -396,16 +464,19 @@ def run(jobs_dir: Path, listings: list[dict], only: list[str] | None = None, day
     except (OSError, json.JSONDecodeError):
         kept = []
     start, deadline = datetime.now(UTC), time.time() + minutes * 60
+    late_p = jobs_dir / "sweep_late.json"
+    late = Late(_read_late(late_p), start - timedelta(days=30))
     counts = {}
-    for name, fn in [("boards", lambda s: sweep_boards(jobs_dir, listings, s, deadline, log)),
-                     ("portals", lambda s: sweep_portals(s, log)), ("vc", lambda s: sweep_vc(s, log))]:
+    for name, fn in [("boards", lambda s: sweep_boards(jobs_dir, listings, s, deadline, late, log)),
+                     ("portals", lambda s: sweep_portals(s, late, log)), ("vc", lambda s: sweep_vc(s, late, log))]:
         if only and name not in only:
             continue
         since = start - timedelta(days=days) if days else (_ts(state.get(name, "")) or start - timedelta(days=10))
+        answered = late.answered
         rows = fn(since - timedelta(hours=1))
         counts[name] = len(rows)
         kept += rows
-        if time.time() < deadline:
+        if late.answered > answered:  # what didn't answer is remembered in sweep_late.json
             state[name] = start.isoformat()
     cutoff = time.time() - 30 * 86400
     seen, merged = set(), []
@@ -415,11 +486,18 @@ def run(jobs_dir: Path, listings: list[dict], only: list[str] | None = None, day
         except (OSError, json.JSONDecodeError):
             pass
         for r in sorted(kept, key=lambda r: -(r.get("date_posted") or 0)):
-            k = (r.get("url") or "").split("?")[0].rstrip("/").lower()
+            k = norm_url(r.get("url") or "").lower()
             if k and k not in seen and (r.get("date_posted") or 0) > cutoff:
                 seen.add(k)
                 merged.append(r)
         write_atomic(out_p, json.dumps(merged))
+        entries = _read_late(late_p)  # re-read: another run may have changed other sources
+        for key, frm in late.changes.items():
+            if frm:
+                entries[key] = frm
+            else:
+                entries.pop(key, None)
+        write_atomic(late_p, json.dumps(entries, indent=1))
         write_atomic(state_p, json.dumps(state))
     return {"new": counts, "total": len(merged)}
 
