@@ -362,7 +362,13 @@ function scanInboxDaily() {
   if (PropertiesService.getScriptProperties().getProperty('SCHEDULE') !== 'hourly') {
     try { scheduleHourly_(); } catch (e) { Logger.log('schedule: ' + e); }
   }
-  scanInbox_(ss);
+  // The web app holds this lock during a request, so the hourly check and `checkinbox` never read the inbox at once.
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(30000)) {
+    try { scanInbox_(ss); } finally { lock.releaseLock(); }
+  } else {
+    Logger.log('inbox: another check or a request from the PC is running; the next hour reads the inbox');
+  }
   try { scanAlerts_(ss); } catch (e) { Logger.log('alerts: ' + e); }
 }
 
@@ -418,16 +424,46 @@ function decode_(data) {
   }
 }
 
+// INBOX_LAST after a check that began reading at windowStart and has handled everything up to reached (all in
+// seconds). The minute of overlap catches emails that arrive out of order. It never moves back, and a check that
+// began after the old value leaves it alone: the emails in between are still unread.
+function nextCursor_(old, windowStart, reached) {
+  return old && windowStart > old ? old : Math.max(old, reached - 60);
+}
+
+// The message ids in INBOX_DONE, oldest first. A missing or damaged value counts as empty.
+function doneIds_(raw) {
+  try {
+    const ids = JSON.parse(raw || '[]');
+    return Array.isArray(ids) ? ids.map(String) : [];
+  } catch (e) { return []; }
+}
+
+// Reads the emails since the last check, oldest first, so statuses change in the order things happened. A check that
+// stops (150 emails, or Gmail's quota) goes on from there next time. With days it reads that whole window again.
+// The caller holds the script lock.
 function scanInbox_(ss, days) {
   ensureSetup_();
   const props = PropertiesService.getScriptProperties();
+  const start = Math.floor(Date.now() / 1000);
   const last = Number(props.getProperty('INBOX_LAST') || 0);
-  const after = days ? Math.floor(Date.now() / 1000) - days * 86400 : (last || Math.floor(Date.now() / 1000) - 14 * 86400);
+  const after = days ? start - days * 86400 : (last || start - 14 * 86400);
   const apps = listApps_(ss).filter(a => a['Company']);
   const keys = apps.map(a => ({k: key_(a['Company']), a: a})).filter(x => x.k.length >= 2)
     .sort((x, y) => y.k.length - x.k.length);
-  const seen = new Set(reviewRows_(ss, true).map(r => r['Message ID']));
+  const done = new Set(doneIds_(props.getProperty('INBOX_DONE')));
+  const seen = new Set(reviewRows_(ss, true).map(r => String(r['Message ID'])));
+  if (!days) done.forEach(id => seen.add(id));
   let pageToken, n = 0, updated = [], review = 0, stopped = '';
+  let tried = 0, reached = 0, unsaved = 0;
+  const handled = id => { seen.add(id); done.delete(id); done.add(id); unsaved++; };
+  const save = () => {
+    // 400 ids stay under the 9 KB limit of one property. They go first: a cut-off between the two loses nothing.
+    props.setProperty('INBOX_DONE', JSON.stringify([...done].slice(-400)));
+    const next = nextCursor_(last, after, reached);
+    if (next > last) props.setProperty('INBOX_LAST', String(next));
+    unsaved = 0;
+  };
   // Only emails that look like recruiting mail (the same words as the forwarding filter), so the check reads a
   // handful of emails a day instead of the whole inbox and stays far below Gmail's per-minute quota.
   const q = `after:${after} -from:me -category:promotions -category:social ` +
@@ -441,69 +477,88 @@ function scanInbox_(ss, days) {
       }
     }
   };
+  // Gmail lists newest first, so every id is listed before the first email is read. A list that breaks off is
+  // missing the oldest emails: nothing is read then, and the next check starts over from the same place.
+  let messages = [];
   do {
     let res;
-    try { res = withRetry(() => Gmail.Users.Messages.list('me', {q: q, maxResults: 50, pageToken: pageToken})); }
-    catch (e) { stopped = String(e).slice(0, 200); break; }
+    try { res = withRetry(() => Gmail.Users.Messages.list('me', {q: q, maxResults: 500, pageToken: pageToken})); }
+    catch (e) { stopped = String(e).slice(0, 200); messages = []; break; }
+    messages.push(...(res.messages || []));
     pageToken = res.nextPageToken;
-    for (const m of (res.messages || [])) {
-      if (seen.has(m.id)) continue;
-      if (n >= 150) { stopped = 'read 150 emails; the rest are read on the next check'; break; }
-      let msg;
-      try { msg = withRetry(() => Gmail.Users.Messages.get('me', m.id, {format: 'full'})); }
-      catch (e) { if (/quota|rate limit|429/i.test(String(e))) { stopped = String(e).slice(0, 200); break; } continue; }
-      Utilities.sleep(150);
-      n++;
-      const h = {};
-      (msg.payload.headers || []).forEach(x => { h[x.name.toLowerCase()] = x.value; });
-      const subj = h['subject'] || '', from = h['from'] || '';
-      let body = '';
-      try { body = bodyText_(msg.payload); } catch (e) { body = msg.snippet || ''; }
-      const text = (subj + ' ' + (body || msg.snippet || '')).toLowerCase();
-      const head = key_(from + ' ' + subj);
-      const strong = keys.filter(x => head.indexOf(x.k) >= 0);   // company in the sender or subject
-      const words = ' ' + text.slice(0, 3000).replace(/[^a-z0-9]+/g, ' ') + ' ';
-      const weak = keys.filter(x => {
-        const name = ' ' + String(x.a['Company']).toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
-        return name.trim().length >= 3 && words.indexOf(name) >= 0;
-      });
-      const hits = strong.length ? strong : weak;
-      if (!hits.length) continue;  // not about an application
-      const companies = [...new Set(hits.map(x => x.a['Company']))];
-      const found = classify_(text), status = found.status;
-      const date = new Date(Number(msg.internalDate));
-      const dstr = Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'MM/dd');
-      if (found.action === 'ignore') continue;  // plain "we got your application"
-      if (!status && !strong.length) continue;  // a passing mention of a company name
-      const target = companies.length === 1 ? apps.filter(a => a['Company'] === companies[0]) : [];
-      if (found.action === 'apply' && target.length === 1 && strong.length > 0) {
-        const a = target[0], cur = a['Status'] || 'Applied', next = status;
-        let refused = false;
-        if (next === 'Rejected' || (RANK[next] || 0) > (RANK[cur] || 0)) {
-          refused = update_(ss, {id: a['Job ID'], company: a['Company'], status: next,
-                                 note: `${dstr} email: ${subj.slice(0, 80)}`}).ok === false;
-          if (!refused) updated.push(`${a['Company']}: ${cur} -> ${next}`);
-        }
-        if (!refused) {  // a refused update is left for review below
-          if (NEEDS_REPLY.test(next) && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
-            needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), a['Company'],
-                        next, from, subj, body || msg.snippet);
-          }
-          continue;
-        }
-      }
-      if (status && NEEDS_REPLY.test(status) && strong.length && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
-        needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'),
-                    companies.join(' / '), status, from, subj, body || msg.snippet);
-      }
-      addReview_(ss, [m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), from, subj,
-        text.slice(0, 400), companies.join(' / '), status, '']);
-      review++;
-    }
-    if (stopped) break;
   } while (pageToken);
-  // Remember where this check got to only when it finished, so a stopped check picks up the rest next time.
-  if (!stopped) props.setProperty('INBOX_LAST', String(Math.floor(Date.now() / 1000)));
+  for (const m of messages.reverse()) {
+    if (seen.has(m.id)) continue;
+    if (tried >= 150) { stopped = 'read 150 emails; the rest are read on the next check'; break; }
+    if (unsaved >= 25) save();   // Google cuts a long check off without warning
+    let msg;
+    try { msg = withRetry(() => Gmail.Users.Messages.get('me', m.id, {format: 'full'})); }
+    catch (e) {
+      if (/quota|rate limit|429/i.test(String(e))) { stopped = String(e).slice(0, 200); break; }
+      tried++;
+      handled(m.id);
+      if (!/\b404\b|not found/i.test(String(e))) {   // a deleted email needs no look
+        addReview_(ss, [m.id, '', '', '(this email could not be read)', '', '', '', '']);
+        review++;
+      }
+      continue;
+    }
+    Utilities.sleep(150);
+    tried++;
+    n++;
+    handled(m.id);
+    reached = Math.floor(Number(msg.internalDate) / 1000);
+    const h = {};
+    (msg.payload.headers || []).forEach(x => { h[x.name.toLowerCase()] = x.value; });
+    const subj = h['subject'] || '', from = h['from'] || '';
+    let body = '';
+    try { body = bodyText_(msg.payload); } catch (e) { body = msg.snippet || ''; }
+    const text = (subj + ' ' + (body || msg.snippet || '')).toLowerCase();
+    const head = key_(from + ' ' + subj);
+    const strong = keys.filter(x => head.indexOf(x.k) >= 0);   // company in the sender or subject
+    const words = ' ' + text.slice(0, 3000).replace(/[^a-z0-9]+/g, ' ') + ' ';
+    const weak = keys.filter(x => {
+      const name = ' ' + String(x.a['Company']).toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+      return name.trim().length >= 3 && words.indexOf(name) >= 0;
+    });
+    const hits = strong.length ? strong : weak;
+    if (!hits.length) continue;  // not about an application
+    const companies = [...new Set(hits.map(x => x.a['Company']))];
+    const found = classify_(text), status = found.status;
+    const date = new Date(Number(msg.internalDate));
+    const dstr = Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'MM/dd');
+    if (found.action === 'ignore') continue;  // plain "we got your application"
+    if (!status && !strong.length) continue;  // a passing mention of a company name
+    const target = companies.length === 1 ? apps.filter(a => a['Company'] === companies[0]) : [];
+    if (found.action === 'apply' && target.length === 1 && strong.length > 0) {
+      const a = target[0], cur = a['Status'] || 'Applied', next = status;
+      let refused = false;
+      if (next !== cur && (next === 'Rejected' || (RANK[next] || 0) > (RANK[cur] || 0))) {
+        refused = update_(ss, {id: a['Job ID'], company: a['Company'], status: next,
+                               note: `${dstr} email: ${subj.slice(0, 80)}`}).ok === false;
+        if (!refused) {
+          a['Status'] = next;   // the next email in this check compares with it
+          updated.push(`${a['Company']}: ${cur} -> ${next}`);
+        }
+      }
+      if (!refused) {  // a refused update is left for review below
+        if (NEEDS_REPLY.test(next) && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
+          needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), a['Company'],
+                      next, from, subj, body || msg.snippet);
+        }
+        continue;
+      }
+    }
+    if (status && NEEDS_REPLY.test(status) && strong.length && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
+      needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'),
+                  companies.join(' / '), status, from, subj, body || msg.snippet);
+    }
+    addReview_(ss, [m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), from, subj,
+      text.slice(0, 400), companies.join(' / '), status, '']);
+    review++;
+  }
+  if (!stopped) reached = start;   // not the end: an email that arrived meanwhile is for the next check
+  save();
   return {account: Session.getEffectiveUser().getEmail(), scanned: n, updated: updated, review: review,
           stopped: stopped};
 }
