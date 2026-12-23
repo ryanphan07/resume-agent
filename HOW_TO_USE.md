@@ -364,7 +364,8 @@ availability, demographics, and a **Learned answers** section.
 - Autofill and the userscript reuse a saved answer only for the same question: the words that matter must all match,
   so a differently worded question stays yellow for you. Save it with the form's wording to have it filled next time.
   Questions that can be read two ways (another country's work authorization, a double negative) and consent boxes
-  such as arbitration, background check, or text messages are also left for you.
+  such as arbitration, background check, or text messages are also left for you, and so is a yes/no question where
+  two options start with the same word ("Yes, with sponsorship", "Yes, without sponsorship").
 - Note: the application email is the one in `data\application_answers.md`.
 
 **MyGreenhouse (recommended).** A free account at my.greenhouse.io, made with your application email and signed in

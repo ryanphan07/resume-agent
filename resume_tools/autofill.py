@@ -181,7 +181,7 @@ def _norm(s: str) -> str:
 
 
 def choose(options: list[str], want: str) -> str | None:
-    """The option that best matches the desired answer (exact, yes/no, then shared words)."""
+    """The option that best matches the desired answer (exact, yes/no, then shared words). None when it would be a guess."""
     if not options or not want:
         return None
     w = _norm(want)
@@ -191,9 +191,9 @@ def choose(options: list[str], want: str) -> str | None:
             return o
     yn = re.match(r"^(yes|no)\b", w)
     if yn:
-        hits = [o for o, n in opts if re.match(rf"^{yn.group(1)}\b", n)]
-        if hits:
-            return min(hits, key=len)
+        # "Yes, with sponsorship" and "Yes, without sponsorship" are opposite answers: with two to pick from, Ryan picks.
+        hits = {n: o for o, n in opts if re.match(rf"{yn.group(1)}\b", n)}
+        return next(iter(hits.values())) if len(hits) == 1 else None
     for o, n in opts:
         # whole words only: "No" is not the start of "Not sure" or "None of the above"
         if re.match(re.escape(w) + r"\b", n) or (len(n) > 3 and re.match(re.escape(n) + r"\b", w)):
