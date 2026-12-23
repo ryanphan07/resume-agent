@@ -562,6 +562,16 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.40: a malformed tailoring reply no longer stops the night run**
+- When Claude's reply has the wrong shape, or a step crashes halfway, the job keeps its checked fast resume and the
+  run goes on to the next job. Before, one such reply ended the night run (or autopilot): the other jobs weren't
+  tailored, no interview guides were written, and the first job was left without a finished resume.
+- A reply whose resume edits can't be read is not used, so that job gets the fast resume, not a custom one. No extra
+  Claude call is made. Wrong shapes that only affect your notes are repaired.
+- Ctrl+C still stops the run, and the unchecked draft is taken out of the job's `.tex` first.
+- Your files in `data\` and `jobs\`: nothing to convert. A job that an earlier crash left without its resume step is
+  rebuilt by the normal night run once it is parked, or when you open it.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.
