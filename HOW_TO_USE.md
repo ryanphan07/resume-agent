@@ -372,6 +372,9 @@ availability, demographics, and a **Learned answers** section.
   Questions that can be read two ways (another country's work authorization, a double negative) and consent boxes
   such as arbitration, background check, or text messages are also left for you, and so is a yes/no question where
   two options start with the same word ("Yes, with sponsorship", "Yes, without sponsorship").
+- A dropdown or button list is filled only when one option means the same as your saved answer: the same words, or
+  one that just adds or drops detail ("Bachelor's" to "Bachelor's Degree"). A look-alike ("University of California,
+  Davis" for Berkeley) is outlined for you. Save the form's exact wording to have it filled next time.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **MyGreenhouse (recommended).** A free account at my.greenhouse.io, made with your application email and signed in
@@ -589,6 +592,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - One new generated file, `jobs\research_system.md`, with nothing personal in it. Guides you already have stay. Worth
   a quick look once: search your old `referral.md` files and `data\story_bank.md` for "API Error" or "[timed out]",
   and run `referral` or `stories` again where you find it.
+
+**v9.22: Dropdowns never pick a neighbouring or opposite answer**
+- Autofill no longer picks the option that shares the most words with your saved answer. That could choose "I am a
+  protected veteran" for "I am not a protected veteran", or another campus of your university.
+- A few more dropdowns will be outlined in yellow. Add the form's exact wording to `application_answers.md` and they
+  fill. Nothing in `data\` or `jobs\` changes.
 
 **v9.21: Two runs at once lose nothing**
 - The night job, autopilot and a command you type can now run at the same time. Changes to the job list, the applied
