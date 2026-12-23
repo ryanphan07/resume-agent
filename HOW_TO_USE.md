@@ -438,7 +438,8 @@ Tabs:
   after applying with no response).
 - **Job Queue:** read-only mirror of your job list.
 - **Dashboard:** totals, response rate, overdue follow-ups.
-- **Inbox Review:** emails about your applications that the morning check couldn't classify for sure.
+- **Inbox Review:** emails about your applications that the hourly check couldn't classify for sure, and emails it
+  could not read.
 
 How it stays in sync:
 - The agent only adds rows and fills its own columns; your edits are never overwritten.
@@ -446,8 +447,10 @@ How it stays in sync:
   Rejected, Withdrawn, No Response.
 - Statuses update themselves (inbox tracking, below), or use `track <company> <what happened>`, or edit the Sheet.
 
-**Inbox tracking (no Claude).** The Sheet's own script reads Gmail every morning at about 7 AM, in Google's cloud
+**Inbox tracking (no Claude).** The Sheet's own script reads Gmail every hour, in Google's cloud
 (your PC can be off). Its permission is read-only, so it can't send, label, archive, or delete anything.
+- It reads each email once, oldest first, at most 150 per check, and the next check goes on from there. After a long
+  break the newest email waits about one hour per 150 emails of backlog.
 - Clear cases update Status by themselves: the company is in the sender or subject, there's one application to
   that company (by its whole name), and the email clearly says rejected, assessment (HackerRank, CodeSignal...), recruiter call,
   technical interview, final round, or offer. Statuses only move forward (a rejection can come at any stage).
@@ -558,6 +561,22 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.34: the Sheet's inbox check reads every email once, oldest first**
+- With more than 150 matching emails waiting, the hourly check read the newest 150 again every time and never reached
+  the older ones. Now it starts with the oldest and each check goes on where the last one stopped, also after Gmail's
+  quota or Google's time limit ends it. The cost: after a long break the newest email waits about one hour per 150
+  emails of backlog.
+- An older assessment email no longer sets a rejected application back to "Online Assessment", and a rejection that is
+  read again adds no second note.
+- An email Gmail can't hand over gets a row in Inbox Review, "(this email could not be read)"; look for it in Gmail
+  yourself. Before, it was skipped without a word.
+- Two checks no longer run at once. While the hourly check runs, a status change from the PC may have to wait; it is
+  kept and sent later.
+- `checkinbox --days N` reads that whole window again, oldest first and also at most 150 emails.
+- Your files: nothing in `data\` or `jobs\` changes. Rows and notes already in the Sheet stay, repeated notes too. A
+  Sheet that is stuck today works through its backlog in the hours after the update.
+- Once, after `agentupdate`: run `updatesheet`, then **setupInbox** in the editor that opens.
 
 **v9.33: the autofill server only answers its own userscript**
 - The local server that fills forms now refuses requests addressed to any name but `127.0.0.1` or `localhost`, and
