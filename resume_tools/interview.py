@@ -33,100 +33,169 @@ PLATFORMS = [
 ]
 
 MONTHS = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+MONTH = (r"(?:january|february|march|april|may|june|july|august|september|october|november|december|"
+         r"jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b")
 WORDNUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ten": 10, "fourteen": 14}
+
+# hours to add to reach Pacific time; None: a zone that isn't converted
+ZONES = {**dict.fromkeys(["et", "est", "edt", "eastern"], -3), **dict.fromkeys(["ct", "cst", "cdt", "central"], -2),
+         **dict.fromkeys(["mt", "mst", "mdt", "mountain"], -1), **dict.fromkeys(["pt", "pst", "pdt", "pacific"], 0),
+         **dict.fromkeys(["utc", "gmt", "bst", "cet", "cest", "ist", "z"])}
+# the zone directly after a clock time, past an end time ("2pm - 3pm EST") and an opening bracket
+ZONE_AFTER = re.compile(r"(?:\s*(?:-|\u2013|\u2014|to\b|until\b)\s*\d{1,2}(?::\d{2})?\s*(?:am\b|pm\b)?)?"
+                        r"\s*[(\[]?\s*(" + "|".join(ZONES) + r")\b")
+
+CHANGE = re.compile(r"\b(?:reschedul\w*|moved|now\s+scheduled|new\s+time|new\s+deadline|extend\w*|extension|changed|updated)\b")
+# a sentence about what the employer will do; "we ask that you reply by ..." is about Ryan, so "you" ends the match
+THEIRS = re.compile(r"\b(?:we|our team|recruiter|you'll)\b(?:(?!\byou\b|\bplease\b).){0,40}?"
+                    r"\b(?:repl(?:y|ies)|respond|get back|be in touch|reach out|follow up|contact you|review|hear (?:back|from))", re.S)
+CUE = re.compile(r"\b(?:by|before|deadline|due(?:\s+(?:by|on))?|expires?(?:\s+on)?|no later than)\b:?")
+WITHIN = re.compile(r"\bwithin\s+(\d+|" + "|".join(WORDNUM) + r")\s+(business\s+)?(days?|hours?)\b")
 
 
 # ---------------------------------------------------------------- dates
-def parse_when(text: str, ref: datetime | None = None) -> datetime | None:
-    """'Dec 3 2pm', 'Wed, December 3, 2026 at 2:00 PM', '12/3 14:00', '2026-12-03 14:00', 'tomorrow 3pm', 'Dec 3'."""
-    ref = ref or datetime.now()
-    t = (text or "").strip().lower()
+def _ampm(text: str) -> str:
+    """'p.m.' -> 'pm', keeping the period when it also ends the sentence."""
+    def sub(m):
+        ends = m.group(2) and re.match(
+            r"\s+(?!(?:[ECMP][SD]?T|Eastern|Central|Mountain|Pacific|UTC|GMT|BST|CET|CEST|IST|Z|(?i:" + MONTH[3:-3]
+            + r")|(?i:mon|tue|wed|thu|fri|sat|sun)\w*)\b)[A-Z]", m.string[m.end():])
+        return m.group(1) + "m" + ("." if ends else "")
+    return re.sub(r"\b([apAP])\.\s?[mM]\b(\.?)", sub, text)
+
+
+def _parse(text: str, ref: datetime) -> tuple[datetime | None, bool, bool]:
+    """(time in Pacific, whether a clock time was stated, whether its zone could be converted)."""
+    none = (None, False, True)
+    t = _ampm(text or "").strip().lower()
     if not t:
-        return None
-    m = re.search(r"(\d{4})-(\d{2})-(\d{2})(?:[ t](\d{1,2}):(\d{2}))?", t)
+        return none
+    day = clock = None
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})(?:[ t](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?", t)
     if m:
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        return datetime(y, mo, d, int(m.group(4) or 12), int(m.group(5) or 0))
-    day = None
-    if re.search(r"\btomorrow\b", t):
+        try:
+            day = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return none
+        if m.group(4):
+            clock = (int(m.group(4)), int(m.group(5)), m.end())
+    elif re.search(r"\btomorrow\b", t):
         day = (ref + timedelta(days=1)).date()
     elif re.search(r"\btoday\b", t):
         day = ref.date()
     if day is None:
-        m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", t)
+        m = re.search(r"\b(" + MONTH + r")\.?\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", t)
+        year = m and m.group(3)
+        md = m and (MONTHS[m.group(1)[:3]], int(m.group(2)))
+        if not m:
+            m = re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b", t)
+            if not m:
+                return none
+            year, md = m.group(3), (int(m.group(1)), int(m.group(2)))
+        y = int(year) if year else ref.year
+        try:
+            day = date(y + 2000 if y < 100 else y, *md)
+            if not year and day < ref.date() - timedelta(days=30):
+                day = date(y + 1, *md)
+        except ValueError:
+            return none
+    if clock is None:
+        m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t)
         if m:
-            mo, d = MONTHS[m.group(1)], int(m.group(2))
-            y = int(m.group(3)) if m.group(3) else ref.year
-            try:
-                day = date(y, mo, d)
-            except ValueError:
-                return None
-            if not m.group(3) and day < ref.date() - timedelta(days=30):
-                day = date(y + 1, mo, d)
-    if day is None:
-        m = re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b", t)
-        if m:
-            y = int(m.group(3)) if m.group(3) else ref.year
-            y = y + 2000 if y < 100 else y
-            try:
-                day = date(y, int(m.group(1)), int(m.group(2)))
-            except ValueError:
-                return None
-    if day is None:
-        return None
-    hh, mm = 12, 0
-    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)", t)
-    if m:
-        hh, mm = int(m.group(1)) % 12, int(m.group(2) or 0)
-        hh += 12 if m.group(3).startswith("p") else 0
-    else:
-        m = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", t)
-        if m:
-            hh, mm = int(m.group(1)), int(m.group(2))
-    return datetime(day.year, day.month, day.day, hh, mm)
+            clock = (int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0), int(m.group(2) or 0), m.end())
+        else:
+            m = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)(?!\d)", t)
+            if m:
+                clock = (int(m.group(1)), int(m.group(2)), m.end())
+    try:
+        d = datetime(day.year, day.month, day.day, *(clock[:2] if clock else (12, 0)))
+    except ValueError:
+        return none
+    if not clock:
+        return d, False, True
+    z = ZONE_AFTER.match(t, clock[2])
+    shift = ZONES[z.group(1)] if z else 0
+    if shift is None:
+        return d, True, False
+    return d + timedelta(hours=shift), True, True
+
+
+def parse_when(text: str, ref: datetime | None = None) -> datetime | None:
+    """'Dec 3 2pm', 'Wed, December 3, 2026 at 2:00 PM', '12/3 14:00', '2026-12-03 14:00', 'tomorrow 3pm', 'Dec 3'.
+
+    Returns Pacific time: ET, CT and MT are shifted by a fixed 3, 2 and 1 hours, because those zones change their
+    clocks on the same days as California (and zoneinfo would need another package on Windows). Arizona is the known
+    exception: "MST" from there is read an hour early for part of the year. UTC, GMT, BST, CET, CEST, IST and Z give
+    None, as does an impossible date."""
+    d, _, converted = _parse(text, ref or datetime.now())
+    return d if converted else None
+
+
+def _deadlines(text: str, received: datetime) -> list[tuple[datetime, bool]]:
+    """Every deadline the email states, as (time, is a guess), from sentences about what Ryan has to do."""
+    text = re.sub(r"(?i)\b(jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)\.(?=\s*\w*\s*\d)",
+                  r"\1", text.replace("\u2019", "'"))
+    found = []
+    # a single line break is usually just wrapping, so only split there before a bullet or a "Label:" line
+    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n|\n(?=\s*(?:[-*\u2022]|[A-Z][A-Za-z ]{0,20}:))", text):
+        s = sentence.lower()
+        if THEIRS.search(s):
+            continue
+        for m in WITHIN.finditer(s):
+            n = int(m.group(1)) if m.group(1).isdigit() else WORDNUM[m.group(1)]
+            if n > 366:
+                continue
+            if m.group(3).startswith("hour"):
+                dl = received + timedelta(hours=n)
+            else:
+                dl, left = received, n
+                while left:
+                    dl += timedelta(days=1)
+                    if not m.group(2) or dl.weekday() < 5:
+                        left -= 1
+            found.append((dl, False))
+        cues = list(CUE.finditer(s))
+        for i, m in enumerate(cues):
+            # stop at the next cue that brings its own date; one that only adds a time ("by 5pm") stays
+            stop = next((c.start() for c in cues[i + 1:] if _parse(s[c.end():c.end() + 60], received)[0]), len(s))
+            dl, timed, converted = _parse(s[m.end():min(stop, m.end() + 60)], received)
+            if not dl or dl.date() < received.date():
+                continue
+            if not converted:
+                found.append(((dl - timedelta(days=1)).replace(hour=9, minute=0), True))
+            else:
+                found.append((dl if timed else dl.replace(hour=23, minute=59), False))
+    return found
 
 
 def read_email(body: str, subject: str = "", received: datetime | None = None) -> dict:
     """Platform, deadline (OAs) and time (interviews) from an employer email, when it states them."""
-    text = f"{subject}\n{body or ''}"
-    low = text.lower()
+    subject, body = _ampm(subject or ""), _ampm(body or "")
+    low = f"{subject}\n{body}".lower()
     received = received or datetime.now()
-    out = {"platform": "", "deadline": "", "deadline_guess": False, "when": ""}
+    out = {"platform": "", "deadline": "", "deadline_guess": False, "deadline_stated": False, "when": ""}
     for pat, name in PLATFORMS:
         if re.search(pat, low):
             out["platform"] = name
             break
-    m = re.search(r"within\s+(\d+|" + "|".join(WORDNUM) + r")\s+(business\s+)?(days?|hours?)", low)
-    if m:
-        n = int(m.group(1)) if m.group(1).isdigit() else WORDNUM[m.group(1)]
-        if m.group(3).startswith("hour"):
-            dl = received + timedelta(hours=n)
-        else:
-            dl, left = received, n
-            while left:
-                dl += timedelta(days=1)
-                if not m.group(2) or dl.weekday() < 5:
-                    left -= 1
-        out["deadline"] = dl.isoformat(timespec="minutes")
-    else:
-        m = re.search(r"(?:by|before|deadline:?|due(?: by| on)?|expires?(?: on)?|complete (?:it |this )?by|no later than)\s+"
-                      r"([^.\n]{3,60})", low)
-        dl = parse_when(m.group(1), received) if m else None
-        if dl:
-            if dl.hour == 12 and dl.minute == 0 and not re.search(r"\d\s*(am|pm)|\d:\d\d", m.group(1)):
-                dl = dl.replace(hour=23, minute=59)
-            out["deadline"] = dl.isoformat(timespec="minutes")
-    if not out["deadline"] and re.search(r"assessment|hackerrank|codesignal|codility|challenge|take[- ]home", low):
+    found = _deadlines(f"{subject}\n\n{body}", received)
+    if found:
+        dl, out["deadline_guess"] = min(found)  # the earliest: a reminder too early costs less than one too late
+        out["deadline"], out["deadline_stated"] = dl.isoformat(timespec="minutes"), True
+    elif re.search(r"assessment|hackerrank|codesignal|codility|challenge|take[- ]home", low):
         out["deadline"] = (received + timedelta(days=7)).replace(hour=23, minute=59).isoformat(timespec="minutes")
         out["deadline_guess"] = True
-    # an interview time: calendar invites ("Invitation: ... @ Wed Dec 3, 2026 2pm") or "scheduled for <date> at <time>"
-    m = re.search(r"(?:@|scheduled for|confirmed for|see you on|on)\s+((?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?"
-                  r"((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{4})?"
-                  r"(?:,?\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)))", low)
-    if m:
-        w = parse_when(m.group(2), received)
-        if w and w > received:
-            out["when"] = w.isoformat(timespec="minutes")
+    # an interview time: calendar invites ("Invitation: ... @ Wed Dec 3, 2026 2pm") or "scheduled for <date> at <time>";
+    # a new time is looked for first, since a rescheduling email often repeats the old one before it
+    for cue in (r"now scheduled for|rescheduled (?:to|for)|moved to|new time:?", r"@|scheduled for|confirmed for|see you on|on"):
+        m = re.search(r"(?:" + cue + r")\s+((?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?"
+                      r"(" + MONTH + r"\.?\s+\d{1,2}(?:,?\s+\d{4})?(?:,?\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b))", low)
+        if m:
+            zone = ZONE_AFTER.match(low, m.end())
+            w = parse_when(low[m.start(2):(zone or m).end()], received)
+            if w and w > received:
+                out["when"] = w.isoformat(timespec="minutes")
+            break
     return out
 
 
@@ -169,11 +238,27 @@ def add(cfg: Config, company: str, stage: str, role: str = "", job=None, email: 
         if e["status"] == "upcoming" and same_company(e["company"], company) and e["stage"].lower() == stage.lower():
             info = read_email(email.get("Body", ""), email.get("Subject", ""), received) if email else {}
             changed = False
+            key = "when" if e["kind"] == "interview" else "deadline"
+            had = e.get(key)
             for k in ("when", "platform"):
                 if info.get(k) and not e.get(k):
                     e[k], changed = info[k], True
             if info.get("deadline") and (not e.get("deadline") or e.get("deadline_guess")) and not info.get("deadline_guess"):
                 e["deadline"], e["deadline_guess"], changed = info["deadline"], False, True
+            # only an email not read before may move a time: the same one comes back every hour, and must not undo
+            # a time set by hand
+            seen = e.get("msg_ids") or ([e["msg_id"]] if e.get("msg_id") else [])
+            if msg_id and msg_id not in seen:
+                e["msg_ids"], changed = seen + [msg_id], True
+                new = info.get(key) if key == "when" or info.get("deadline_stated") else ""
+                if new and had and new != had and e[key] == had:  # e[key] != had: a guess was just replaced
+                    if CHANGE.search(f"{email.get('Subject', '')}\n{email.get('Body', '')}".lower()):
+                        e[key], e["reminded"] = new, []
+                        if key == "deadline":
+                            e["deadline_guess"] = info["deadline_guess"]
+                        e["other"] = {"time": had, "used": new, "moved": True}
+                    else:
+                        e["other"] = {"time": new, "used": had, "moved": False}
             if changed:
                 save(cfg, rows)
             return e, False
@@ -184,7 +269,7 @@ def add(cfg: Config, company: str, stage: str, role: str = "", job=None, email: 
          "deadline": info.get("deadline", "") if kind_of(stage) == "oa" else "",
          "deadline_guess": info.get("deadline_guess", False), "when": info.get("when", ""),
          "created": datetime.now().isoformat(timespec="minutes"), "msg_id": msg_id, "guide": "", "guide_tries": 0,
-         "patterns": [], "reminded": [], "debrief": "", "status": "upcoming", "note": note,
+         "msg_ids": [msg_id] if msg_id else [], "patterns": [], "reminded": [], "debrief": "", "status": "upcoming", "note": note,
          "email": ((email or {}).get("Subject", "") + "\n" + (email or {}).get("Body", ""))[:3000] if email else ""}
     rows.append(e)
     save(cfg, rows)
@@ -232,6 +317,10 @@ def label(e: dict, now: datetime | None = None) -> str:
             + (" (guessed: check the email)" if e.get("deadline_guess") else "")
     else:
         when = fmt(d) if d else f"time not set (interview set {e['n']} --when \"Dec 3 2pm\")"
+    other = e.get("other")
+    if other and other["used"] == e.get("when" if e["kind"] == "interview" else "deadline"):
+        t = fmt(datetime.fromisoformat(other["time"]))
+        when += f" (moved from {t})" if other["moved"] else f" (another email says {t}: check)"
     left = ""
     if d and d > now:
         h = (d - now).total_seconds() / 3600

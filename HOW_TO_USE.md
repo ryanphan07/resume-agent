@@ -26,7 +26,8 @@ as before; set `unsupported_forms = "claude"` to have Claude fill those (much mo
 
 **When you hear back (v9.2):** nothing to set up. Employer emails about an online assessment or interview land on
 `interviews` with a researched prep guide within the hour (phone ping), reminders before it, `mock` to rehearse, and
-`debrief` after. Do `practice` daily from now on.
+`debrief` after. Do `practice` daily from now on. Times and deadlines on the calendar are in Pacific time: ET, CT and
+MT in an email are converted; for UTC or a European zone, the interview time is left for you to set.
 
 **Apply fast, reply fast (v9.0), one-time setup:**
 1. `pushsetup`, then install the free **ntfy** app on your phone and subscribe to the topic it prints. You'll get a
@@ -543,6 +544,19 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.30: interview times and deadlines are read right**
+- Times in ET, CT or MT are converted to Pacific (Arizona's "MST" is read an hour early for part of the year). A time
+  in UTC, GMT, BST, CET or IST is left unset for an interview; for an assessment, its deadline becomes 9am the day
+  before, marked as a guess.
+- Deadlines: "p.m.", "by 1/8" in next year, and sentences such as "we reply within 24 hours" no longer mislead it.
+  When an email states several deadlines, the earliest is used.
+- A later email that moves an interview or extends a deadline ("rescheduled", "new time", "extended", ...) updates the
+  calendar and restarts the reminders. Another time with no such word is shown next to the old one for you to check.
+- `jobs\interviews.json` gets two new optional fields; nothing is converted. **Times already stored wrong stay wrong:**
+  run `interviews`, compare each with its email, and fix one with `interview set <n> --when "..."` (for an assessment,
+  `--deadline "..."`). A rescheduling email still on the Replies tab may also move a time on the next hourly check,
+  including one you had set by hand, so look once more after that.
 
 **v9.28: a typo in your settings or company rules is reported**
 - A misspelled setting in `config.toml` ("autofil") or a value of the wrong type now shows one `resume-agent:` message.
