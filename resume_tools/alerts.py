@@ -9,6 +9,7 @@ board or a GitHub list, that direct link wins; otherwise the posting is pasted a
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import time
@@ -26,9 +27,32 @@ def path(cfg: Config):
 
 def load(cfg: Config) -> list[dict]:
     try:
-        return json.loads(path(cfg).read_text(encoding="utf-8"))
+        saved = json.loads(path(cfg).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return []
+    rows = []
+    for x in saved:  # rows saved by an older version can still hold a piece of the email's HTML as the company
+        title, company, loc = _tidy(x.get("title", ""), x.get("company_name", ""), (x.get("locations") or [""])[0])
+        if title and company:
+            rows.append({**x, "title": title, "company_name": company, "locations": [loc] if loc else ["California"]})
+    return rows
+
+
+def _tidy(title: str, company: str, loc: str) -> tuple[str, str, str]:
+    """Title, company and place of an alert row. LinkedIn writes "Acme &middot; Oakland, CA" under the title, or a
+    sentence: "Hi Ryan, | Acme is hiring for a Data Engineer role. This is based on your alert". No company = no job."""
+    title, company, loc = (html.unescape(str(x)).strip() for x in (title, company, loc))
+    if "<" in company:  # a piece of the email's HTML instead of the name
+        company, dot, place = loc.partition(" · ")
+        if not dot:
+            return "", "", loc
+        loc = place
+    m = re.match(r"for an? (.+?) role\.", title)
+    if m:
+        title, company = m.group(1), company.rpartition("|")[2].strip()
+    if re.match(r"your job alert\b", title, re.I):
+        return "", "", loc
+    return title, company, loc
 
 
 def _company_from_title(title: str) -> tuple[str, str]:
@@ -50,9 +74,9 @@ def to_listing(row: dict) -> dict | None:
     t2, c2 = _company_from_title(title)
     if not company and c2:
         title, company = t2, c2
+    title, company, loc = _tidy(title, company, row.get("Location", ""))
     if not company:
         return None
-    loc = str(row.get("Location", "")).strip()
     try:
         posted = datetime.strptime(str(row.get("Date", ""))[:10], "%Y-%m-%d").timestamp()
     except ValueError:

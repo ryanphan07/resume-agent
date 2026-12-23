@@ -1280,6 +1280,18 @@ def cmd_stories(a, cfg):
         "Interview briefs, thank-you notes, and reply drafts use it from now on.)")
 
 
+def drop_misfits(cfg) -> None:
+    """Say which jobs an older version had let onto the list and that are gone now (findjobs.drop_misfits)."""
+    from .findjobs import drop_misfits as drop
+    store = Store(cfg)
+    job = store.current()
+    gone = drop(store, keep=job.id if job else "")
+    if gone:
+        store.log("misfits_dropped", count=len(gone))
+        out(f"Took {len(gone)} job(s) off your list that aren't software jobs or have no company name:")
+        out("\n".join(f"   {line}" for line in gone))
+
+
 def cmd_fresh(a, cfg):
     """Hourly (no Claude except reply drafts): sweep when due, move fresh strong matches to the front and ping your
     phone, build their fast resumes, find startup boards weekly, and draft replies to recruiter emails."""
@@ -1287,6 +1299,7 @@ def cmd_fresh(a, cfg):
     from .findjobs import candidates, fetch_listings, gate, why_line
     from .localllm import apply_fit
     store, pf = ctx(cfg)
+    drop_misfits(cfg)
     if (store.dir / "prep.json").exists() and time.time() - (store.dir / "prep.json").stat().st_mtime < 3 * 3600:
         out("The night job is running; skipping this hour.")
         return
@@ -1326,7 +1339,7 @@ def cmd_fresh(a, cfg):
         if per_co.get(k, 0) >= 2:
             continue
         per_co[k] = per_co.get(k, 0) + 1
-        why = why_line(c, now)
+        why = why_line(c)
         row = {"id": c["id"], "score": str(c["score"]), "company": c["company"], "role": c["role"],
                "location": c["location"], "url": resolve_url(c["url"]), "base_hint": c["base_hint"],
                "source": c["source"], "date_posted": c["posted"], "flags": "; ".join(["fresh"] + c["flags"]),
@@ -3665,6 +3678,7 @@ def cmd_autopilot(a, cfg):
             out(f"(Autofill couldn't start: port {cfg.autofill_port} is busy. Forms won't fill themselves this run.)")
     pull_sheet(Store(cfg))  # statuses changed in the Sheet (interviews, rejections) inform the checks below
     migrate(cfg)
+    drop_misfits(cfg)
     show_overnight(cfg)
     from .priority import show as show_priority
     show_priority(cfg, out)

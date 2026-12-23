@@ -562,6 +562,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.39: only software jobs, with the real company name**
+- A title with only "Engineer" in it no longer counts as software. "Aerodynamics Engineer", "Quality Engineer I" or
+  "Propulsion Engineer" stay off your list. Titles such as "Systems Engineer" or "Platform Engineer" stay on it unless
+  they also name hardware. A few odd software titles can be missed; `/apply <link>` always works.
+- LinkedIn job alerts show the real company. Most of them had a piece of the email's HTML in its place, so doubles
+  weren't noticed and company limits didn't work.
+- "Why this one" gives the date a job was posted. "Posted in the last few hours" was still shown weeks later.
+- The local model's description of you no longer says that you lack AWS, Spark and Kafka.
+- Your files: the next `kitpilot` or hourly check takes the wrong jobs off `jobs\queue.csv` and lists them. Jobs you
+  added yourself and the job you're on stay. Alerts in `jobs\alert_listings.json` are repaired when they are read.
+
 **v9.34: the Sheet's inbox check reads every email once, oldest first**
 - With more than 150 matching emails waiting, the hourly check read the newest 150 again every time and never reached
   the older ones. Now it starts with the oldest and each check goes on where the last one stopped, also after Gmail's
