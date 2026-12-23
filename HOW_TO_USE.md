@@ -541,6 +541,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.26: cold emails go to the right company and a correctly spelled name**
+- `outreach` takes a domain from a posting only when it is the company's whole name (or a usual variant such as
+  `withpersona.com`). Before, Meta could get `metabase.com` and Box `dropbox.com`; now those are marked as a guess.
+- Accents, titles, degrees, hyphenated names and particles are handled: "Dr. José Álvarez, PhD" gives `jose.alvarez`.
+  A name that can't be written in a-z gives no address, so use the LinkedIn note. Write names as "First Last":
+  everything after a comma is dropped.
+- Drafts and contacts saved earlier keep their old address; check an unsent one before you send it.
+
 **v9.13: Qwen4 as the local model, and fail-safes around it**
 - The local model is now Qwen4-35B-A3B (UD-IQ4_XS) on llama.cpp b13042, with Qwen3.5-9B as the fallback. The old
   setting pointed at Gemma 4 12B, which was deleted, so screening and inbox sorting had silently stopped. `agentupdate`
