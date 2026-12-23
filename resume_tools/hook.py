@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from resume_tools.cli import run_check  # noqa: E402
 from resume_tools.data import load_config  # noqa: E402
-from resume_tools.store import Store  # noqa: E402
+from resume_tools.store import Store, write_atomic  # noqa: E402
 
 MAX_BLOCKS = 3
 MAX_WAIT_BLOCKS = 12  # with 9-minute waits: about 1.5 hours before autopilot gives up on one job
@@ -46,7 +46,7 @@ def autopilot_wait_block(store: Store, job, data: dict) -> str | None:
     if state["blocks"] >= MAX_WAIT_BLOCKS:
         return None
     state["blocks"] += 1
-    state_p.write_text(json.dumps(state), encoding="utf-8")
+    write_atomic(state_p, json.dumps(state))
     return ("Autopilot isn't finished: the form is filled and Ryan hasn't submitted yet. Don't repeat the handoff. "
             "Run `python -m resume_tools wait --until-done --seconds 540` with the shell tool's timeout set to "
             "600000 ms. If it prints SUBMITTED, start the next job. If it prints STILL WAITING, check the application "
@@ -92,7 +92,7 @@ def main() -> int:
         reason = ("The current resume still fails its checks. Fix every ERROR, re-run `python -m resume_tools check`, "
                   "then `python -m resume_tools flow publish`.\n\n" + rep.render())
     state["blocks"] += 1
-    state_p.write_text(json.dumps(state), encoding="utf-8")
+    write_atomic(state_p, json.dumps(state))
     print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 

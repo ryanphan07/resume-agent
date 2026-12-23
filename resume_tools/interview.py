@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .data import Config, same_company
+from .store import locks_jobs, write_atomic
 
 KINDS = {"online assessment": "oa", "recruiter screen": "interview", "technical interview": "interview",
          "final round": "interview"}
@@ -142,7 +143,7 @@ def load(cfg: Config) -> list[dict]:
 
 
 def save(cfg: Config, rows: list[dict]) -> None:
-    _path(cfg).write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    write_atomic(_path(cfg), json.dumps(rows, indent=1))
 
 
 def kind_of(stage: str) -> str:
@@ -158,6 +159,7 @@ def folder(cfg: Config, e: dict) -> Path:
     return d
 
 
+@locks_jobs
 def add(cfg: Config, company: str, stage: str, role: str = "", job=None, email: dict | None = None,
         received: datetime | None = None, msg_id: str = "", note: str = "") -> tuple[dict, bool]:
     """The upcoming entry for this company and stage (created if new). Returns (entry, created)."""
@@ -189,6 +191,7 @@ def add(cfg: Config, company: str, stage: str, role: str = "", job=None, email: 
     return e, True
 
 
+@locks_jobs
 def update(cfg: Config, e: dict) -> None:
     rows = load(cfg)
     for i, r in enumerate(rows):
@@ -243,6 +246,7 @@ def upcoming(cfg: Config) -> list[dict]:
 
 
 # ---------------------------------------------------------------- reminders
+@locks_jobs
 def reminders(cfg: Config, now: datetime | None = None) -> list[tuple[str, str, str]]:
     """(key, title, message) for reminders due now; marks them sent. OA: 48h and 24h before the deadline.
     Interview: 24h and 1h before. After: a debrief prompt (2h after an interview, right after an OA deadline)."""

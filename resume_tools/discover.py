@@ -17,6 +17,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .store import write_atomic
+
 YC_HIRING = "https://yc-oss.github.io/api/companies/hiring.json"
 CA = re.compile(r"san francisco|bay area|palo alto|mountain view|menlo park|redwood city|san mateo|oakland|berkeley|"
                 r"san jose|sunnyvale|santa clara|cupertino|los angeles|santa monica|san diego|irvine|california|, ca\b",
@@ -98,7 +100,7 @@ def run(jobs_dir: Path, known: set[tuple[str, str]], limit: int = 250, log=print
     if found:
         with open(jobs_dir / "ats_boards_learned.tsv", "a", encoding="utf-8") as f:
             f.write("".join(f"{a}\t{s}\t{n}\n" for a, s, n in found))
-    state_path(jobs_dir).write_text(json.dumps({"time": time.time(),
-                                                "tried": tried + [c.get("slug") for c in keep]}), encoding="utf-8")
+    write_atomic(state_path(jobs_dir), json.dumps({"time": time.time(),
+                                                "tried": tried + [c.get("slug") for c in keep]}))
     log(f"Startup discovery: checked {len(keep)} hiring YC companies in California; added {len(found)} job board(s).")
     return found

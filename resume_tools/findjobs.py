@@ -18,7 +18,7 @@ import httpx
 
 from .data import Config, company_key, parse_rules, same_company
 from .fetch import SHORTENER
-from .store import Store, job_id, norm_url
+from .store import Store, job_id, locked, norm_url, write_atomic
 
 BAY_AREA = [
     "SF", "San Francisco", "South SF", "South San Francisco", "Oakland", "Berkeley", "Emeryville", "Alameda",
@@ -225,6 +225,8 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
     applied_keys = {(a.get("company", "").lower(), a.get("role", "").lower()) for a in applied}
     queue = store.queue()
     queued = {r["id"] for r in queue}
+    # The same links compared as links too: an id stored by an older version can differ from today's job_id(url).
+    seen_urls = {norm_url(r["url"]) for r in queue if r.get("url")} | store.skipped_urls()
     role_key = lambda c, t: (company_key(c), norm_title(t))
     queued_roles = {role_key(r["company"], r["role"]) for r in queue}
     applied_roles = {role_key(a.get("company", ""), a.get("role", "")) for a in applied}
@@ -256,7 +258,8 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
         if loc_score == 0:
             continue
         jid = job_id(url)
-        if (jid in queued or jid in skipped or norm_url(url) in applied_urls or (company.lower(), title.lower()) in applied_keys
+        if (jid in queued or jid in skipped or norm_url(url) in seen_urls or norm_url(url) in applied_urls
+                or (company.lower(), title.lower()) in applied_keys
                 or role_key(company, title) in queued_roles or role_key(company, title) in applied_roles):
             continue
         dedup = (company_key(company), norm_title(title), tuple(sorted(x.get("locations") or [])))
@@ -305,7 +308,8 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
             kept.append(c)
     out = kept
     stats["fit"] = len(out)
-    _mark_reposts(store, out, now)
+    with locked(store.dir):
+        _mark_reposts(store, out, now)
     return out, stats
 
 
@@ -326,7 +330,7 @@ def _mark_reposts(store: Store, cands: list, now: float) -> None:
             c.flags.append(f"listed for {int(age)}+ days (repost or evergreen?)")
     if len(seen) > 20000:
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-15000:])
-    p.write_text(json.dumps(seen), encoding="utf-8")
+    write_atomic(p, json.dumps(seen))
 
 
 BAY = re.compile(r"san francisco|bay area|oakland|berkeley|emeryville|palo alto|mountain view|menlo park|"
