@@ -317,3 +317,63 @@ def test_short_posting_with_a_long_legal_footer_still_fetches():
     footer = "We are an equal opportunity employer without regard to race or sex. " * 10
     p = fetch._finish("u", body + "\n\n" + footer, "test")
     assert "equal opportunity" not in p.text and p.text.startswith("Build services")
+
+
+# ------------------------------------------------------------------ sign-in pages and closed wording (v9.21)
+PAGES = FIXTURES / "pages"
+JOB_URL = "https://careers.example.com/job/1"
+
+
+def page(name: str) -> str:
+    return (PAGES / name).read_text(encoding="utf-8")
+
+
+def test_a_sign_in_page_is_never_taken_for_the_posting(no_network):
+    assert len(fetch.html_to_text(page("sign_in.html"))) >= fetch.MIN_CHARS  # the length check alone would pass it
+    no_network({"https://careers.example.com/": page("sign_in.html")})
+    with pytest.raises(fetch.FetchError, match="sign-in"):
+        fetch.fetch_posting(JOB_URL)
+
+
+@pytest.mark.parametrize("html", [
+    "<h1>Log in to your account</h1><p>Continue with your work email.</p>",
+    "<title>Examplecorp - Please sign in to apply</title><p>Single sign-on only.</p>",
+    "<h2>Welcome back</h2><form><input type='PASSWORD'></form>",
+])
+def test_asks_sign_in(html):
+    assert fetch.asks_sign_in(html)
+
+
+def test_a_posting_with_a_login_box_in_its_header_is_still_read(no_network):
+    html = page("faq_closed.html").replace(
+        "<body>", "<body><header><a>Sign in</a><form><input type='password'></form></header>")
+    assert not fetch.asks_sign_in(html)
+    no_network({"https://careers.example.com/": html})
+    assert "Design and build APIs" in fetch.fetch_posting(JOB_URL).text
+
+
+def test_a_long_posting_with_a_sign_in_heading_is_still_read():
+    assert not fetch.asks_sign_in("<h2>Sign in</h2><p>" + "Build and run our services. " * 100 + "</p>")
+
+
+def test_closed_wording_in_an_faq_does_not_close_the_posting(no_network):
+    no_network({"https://careers.example.com/": page("faq_closed.html")})
+    assert fetch.check_open(JOB_URL) == ("open", "page")
+
+
+def test_a_page_that_says_the_posting_is_closed(no_network):
+    no_network({"https://careers.example.com/": page("closed.html")})
+    state, why = fetch.check_open(JOB_URL)
+    assert state == "closed" and "Applications are closed" in why
+
+
+@pytest.mark.parametrize("html, closed", [
+    ("<p>If the position has been filled, we will tell you.</p>", False),
+    ("<p>Once applications are closed we review them.</p>", False),
+    ("<p>Is this job no longer open?</p>", False),
+    ("<p>Applications\nare closed</p>", True),
+    ("<p>When can you start?</p><p>This job has been closed.</p>", True),
+    ("<p>Once a year we hire.</p><p>This position has been filled.</p>", True),
+])
+def test_closed_phrase_counts_only_statements_about_this_posting(html, closed):
+    assert bool(fetch.closed_phrase(html)) is closed

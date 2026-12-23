@@ -549,6 +549,20 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   everything after a comma is dropped.
 - Drafts and contacts saved earlier keep their old address; check an unsent one before you send it.
 
+**v9.21: Two runs at once lose nothing**
+- The night job, autopilot and a command you type can now run at the same time. Changes to the job list, the applied
+  list and the other files in `jobs\` take turns through one lock file, `jobs\.lock`, held only for the save itself. If
+  it can't be had within 20 seconds, the command stops, changes nothing and names the file.
+- Files are written to a temporary file and then swapped in, so a crash or a closed window can't leave half a file. A
+  damaged `job.json` is now named in a warning and left alone instead of crashing the command.
+- Google Sheet: changes made while a sync is sending are no longer lost, only one run sends at a time, and a sync that
+  dies halfway is picked up by the next one.
+- The night job checks again, before it tailors or parks a job, that you haven't opened it.
+- Links that name the job in `pid=`, `job=`, `req=`, `jobid=`, `reqid=` or `requisitionid=` are no longer treated as
+  one job. Jobs already stored keep their ids.
+- A sign-in page is no longer read as a job posting, and "when applications are closed" in an FAQ no longer marks a
+  posting as closed.
+
 **v9.13: Qwen4 as the local model, and fail-safes around it**
 - The local model is now Qwen4-35B-A3B (UD-IQ4_XS) on llama.cpp b13042, with Qwen3.5-9B as the fallback. The old
   setting pointed at Gemma 4 12B, which was deleted, so screening and inbox sorting had silently stopped. `agentupdate`

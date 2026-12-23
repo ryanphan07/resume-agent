@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .data import ROOT
+from .store import write_atomic
 
 LEAN_SETTINGS = ROOT / ".claude" / "runner-settings.json"
 # Claude Code's limit messages (https://code.claude.com/docs/en/errors) and the older wordings.
@@ -71,7 +72,7 @@ def limit_message(text: str, failed: bool | None = None) -> str:
 def write_system(path: Path, text: str) -> Path:
     """Rewrite the system prompt file only when its text changed (keeps the cache warm)."""
     if not path.exists() or path.read_text(encoding="utf-8") != text:
-        path.write_text(text, encoding="utf-8")
+        write_atomic(path, text)
     return path
 
 

@@ -30,6 +30,7 @@ from pathlib import Path
 import httpx
 
 from .screen import scan
+from .store import locked, write_atomic
 
 UTC = timezone.utc
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128 Safari/537.36",
@@ -408,13 +409,18 @@ def run(jobs_dir: Path, listings: list[dict], only: list[str] | None = None, day
             state[name] = start.isoformat()
     cutoff = time.time() - 30 * 86400
     seen, merged = set(), []
-    for r in sorted(kept, key=lambda r: -(r.get("date_posted") or 0)):
-        k = (r.get("url") or "").split("?")[0].rstrip("/").lower()
-        if k and k not in seen and (r.get("date_posted") or 0) > cutoff:
-            seen.add(k)
-            merged.append(r)
-    out_p.write_text(json.dumps(merged), encoding="utf-8")
-    state_p.write_text(json.dumps(state), encoding="utf-8")
+    with locked(jobs_dir):
+        try:  # the sweeps took minutes: another run may have added rows since
+            kept += json.loads(out_p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+        for r in sorted(kept, key=lambda r: -(r.get("date_posted") or 0)):
+            k = (r.get("url") or "").split("?")[0].rstrip("/").lower()
+            if k and k not in seen and (r.get("date_posted") or 0) > cutoff:
+                seen.add(k)
+                merged.append(r)
+        write_atomic(out_p, json.dumps(merged))
+        write_atomic(state_p, json.dumps(state))
     return {"new": counts, "total": len(merged)}
 
 

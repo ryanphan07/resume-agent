@@ -11,6 +11,7 @@ import re
 from datetime import date, timedelta
 
 from .data import Config
+from .store import locks_jobs, write_atomic
 
 # Pattern -> [(slug, title, difficulty)]. Public LeetCode problems, grouped the way most new-grad prep lists are.
 BANK: dict[str, list[tuple[str, str, str]]] = {
@@ -161,7 +162,7 @@ def _state(cfg: Config) -> dict:
 
 
 def _save(cfg: Config, st: dict) -> None:
-    (cfg.jobs_dir / "practice.json").write_text(json.dumps(st, indent=1), encoding="utf-8")
+    write_atomic(cfg.jobs_dir / "practice.json", json.dumps(st, indent=1))
 
 
 def _all() -> dict[str, tuple[str, str, str]]:
@@ -195,6 +196,7 @@ def due_reviews(st: dict, on: date) -> list[str]:
                   key=lambda s: st["log"][s]["next"])
 
 
+@locks_jobs
 def today(cfg: Config, focus: list[str] | None = None, n: int = 2, on: date | None = None) -> list[str]:
     """Today's problems: reviews that are due, then new ones from the focus patterns (an upcoming interview's), then
     the pattern you've covered least, easy first. Stable for the day once picked."""
@@ -226,6 +228,7 @@ def cfg_wants_sql(cfg: Config) -> bool:
     return (cfg.data_dir / "ryan_resume_data.tex").exists()
 
 
+@locks_jobs
 def log(cfg: Config, slug: str, result: str, mins: int | None, on: date | None = None) -> dict:
     """result: solved | hint | failed. Sets the next review: failed 2 days, hint 4, slow 7, fast 21, then 60."""
     on = on or date.today()

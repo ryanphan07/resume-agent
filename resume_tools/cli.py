@@ -59,7 +59,7 @@ from .data import company_key, same_company, BASE_FILES, ROOT, Config, load_conf
 from .oneshot import UsageLimit
 from .fetch import FetchError, fetch_posting
 from .sheet import Sheet, SheetError
-from .store import STEPS, Job, Store, effective_score, job_id
+from .store import STEPS, Job, Store, effective_score, job_id, locked, replace_file, write_atomic
 
 STEP_HELP = {
     "posting": ("1/4 posting", "The posting couldn't be fetched automatically. Open the link in Chrome, read the full "
@@ -156,19 +156,20 @@ def pull_sheet(store: Store) -> int:
         rows = sh.list_applications()
     except SheetError:
         return 0
-    local = {r["id"]: r for r in store.applied()}
-    added = 0
-    for r in rows:
-        jid = str(r.get("Job ID") or job_id(company=r.get("Company", ""), role=r.get("Role", "")))
-        if jid in local:
-            local[jid]["status"] = r.get("Status", local[jid].get("status", ""))
-            continue
-        local[jid] = {"id": jid, "date_applied": r.get("Date Applied", ""), "company": r.get("Company", ""),
-                      "role": r.get("Role", ""), "location": r.get("Location", ""), "url": r.get("Job Link", ""),
-                      "base": r.get("Resume Base", ""), "cover_letter": r.get("Cover Letter", ""), "folder": "",
-                      "source": "added in Google Sheet", "status": r.get("Status", "")}
-        added += 1
-    store.replace_applied(list(local.values()))
+    with store.locked():
+        local = {r["id"]: r for r in store.applied()}
+        added = 0
+        for r in rows:
+            jid = str(r.get("Job ID") or job_id(company=r.get("Company", ""), role=r.get("Role", "")))
+            if jid in local:
+                local[jid]["status"] = r.get("Status", local[jid].get("status", ""))
+                continue
+            local[jid] = {"id": jid, "date_applied": r.get("Date Applied", ""), "company": r.get("Company", ""),
+                          "role": r.get("Role", ""), "location": r.get("Location", ""), "url": r.get("Job Link", ""),
+                          "base": r.get("Resume Base", ""), "cover_letter": r.get("Cover Letter", ""), "folder": "",
+                          "source": "added in Google Sheet", "status": r.get("Status", "")}
+            added += 1
+        store.replace_applied(list(local.values()))
     return added
 
 
@@ -203,7 +204,7 @@ def save_questions(job: Job, questions: str) -> None:
     """The form's questions, when the ATS publishes them: lets the tailoring session pre-write the cover letter and
     custom answers, so the form session only has to paste."""
     if questions:
-        (job.folder / "form_questions.md").write_text(questions + "\n", encoding="utf-8")
+        write_atomic(job.folder / "form_questions.md", questions + "\n")
 
 
 def fetch_into(job: Job) -> bool:
@@ -216,7 +217,7 @@ def fetch_into(job: Job) -> bool:
     from .handshake import posting_for
     hs = posting_for(load_config(), job.url)
     if hs:
-        p.write_text(hs, encoding="utf-8")
+        write_atomic(p, hs)
         job.mark("posting")
         return True
     try:
@@ -224,7 +225,7 @@ def fetch_into(job: Job) -> bool:
     except FetchError as e:
         out(f"FETCH FAILED ({str(e)[:200]})")
         return False
-    p.write_text(f"Source: {job.url}\n\n{post.text}", encoding="utf-8")
+    write_atomic(p, f"Source: {job.url}\n\n{post.text}")
     save_questions(job, post.questions)
     job.mark("posting")
     if not job.location and post.location:
@@ -234,15 +235,16 @@ def fetch_into(job: Job) -> bool:
 
 def open_job(store: Store, row: dict) -> Job:
     """Reuse the folder of a job started before (parked or interrupted), or create one."""
-    job = store.find_job(row["id"])
-    if job and job.status in ("in_progress", "parked"):
-        job.status = "in_progress"
-    else:
-        job = Job(id=row["id"], company=row["company"], role=row["role"], url=row.get("url", ""),
-                  location=row.get("location", ""), source=row.get("source", ""), base=row.get("base_hint", ""),
-                  folder=store.job_folder(row["company"], row["role"], row["id"]))
-    job.save()
-    store.set_current(job)
+    with store.locked():
+        job = store.find_job(row["id"])
+        if job and job.status in ("in_progress", "parked"):
+            job.status = "in_progress"
+        else:
+            job = Job(id=row["id"], company=row["company"], role=row["role"], url=row.get("url", ""),
+                      location=row.get("location", ""), source=row.get("source", ""), base=row.get("base_hint", ""),
+                      folder=store.job_folder(row["company"], row["role"], row["id"]))
+        job.save()
+        store.set_current(job)
     return job
 
 
@@ -284,23 +286,24 @@ def cmd_flow(a, cfg):
             describe(store, pf, job)
             return
         pull_sheet(store)
-        while True:
-            q = store.queue()
-            if not q:
-                out("QUEUE EMPTY: run /findjobs to find more matching jobs.")
-                sys.exit(3)
-            busy = store.busy_elsewhere()
-            row = next((r for r in q if r["id"] != busy), None)
-            if row is None:
-                out("The only queued job is being prepared by the overnight run. Try again in a few minutes, or /findjobs.")
-                sys.exit(3)
-            if store.is_applied(row["id"], row.get("url", "")):
-                store.remove_from_queue(row["id"])
-                store.log("dropped", id=row["id"], company=row["company"], reason="already applied")
-                out(f"(Removed {row['company']} | {row['role']} from the queue: already applied.)")
-                continue
-            break
-        job = open_job(store, row)
+        with store.locked():  # the night job picks under the same lock: a job is never taken twice
+            while True:
+                q = store.queue()
+                if not q:
+                    out("QUEUE EMPTY: run /findjobs to find more matching jobs.")
+                    sys.exit(3)
+                busy = store.busy_elsewhere()
+                row = next((r for r in q if r["id"] != busy), None)
+                if row is None:
+                    out("The only queued job is being prepared by the overnight run. Try again in a few minutes, or /findjobs.")
+                    sys.exit(3)
+                if store.is_applied(row["id"], row.get("url", "")):
+                    store.remove_from_queue(row["id"])
+                    store.log("dropped", id=row["id"], company=row["company"], reason="already applied")
+                    out(f"(Removed {row['company']} | {row['role']} from the queue: already applied.)")
+                    continue
+                break
+            job = open_job(store, row)
         store.log("started", id=job.id, company=job.company, role=job.role, url=job.url)
         if row.get("flags"):
             out(f"FLAGS: {row['flags']}")
@@ -338,7 +341,7 @@ def cmd_flow(a, cfg):
                         "job with --company and --role and Write the text to posting.md in its folder.")
                 if text:
                     store.postings_dir.mkdir(parents=True, exist_ok=True)
-                    cache.write_text(text, encoding="utf-8")
+                    write_atomic(cache, text)
         company, role = a.company or "", a.role or ""
         if not (company and role):
             if text:
@@ -346,14 +349,14 @@ def cmd_flow(a, cfg):
             out(f"NEED: the company and role. ATS guess: company={company or '?'} title={title or '?'}. Re-run:\n"
                 f"python -m resume_tools flow start \"{src}\" --company \"<Company>\" --role \"<exact role title>\"")
             sys.exit(5)
-        jid = job_id(url, company, role)
+        jid = store.stored_id(url) or job_id(url, company, role)
         if store.is_applied(jid, url) and not a.force:
             out(f"ALREADY APPLIED to {company} | {role}. Ask Ryan; if he still wants to, re-run with --force.")
             sys.exit(6)
         job = open_job(store, {"id": jid, "company": company, "role": role, "url": url, "location": a.location or "",
                                "source": "added by Ryan", "base_hint": ""})
         if text and not (job.folder / "posting.md").exists():
-            (job.folder / "posting.md").write_text((f"Source: {url}\n\n" if url else "") + text, encoding="utf-8")
+            write_atomic(job.folder / "posting.md", (f"Source: {url}\n\n" if url else "") + text)
             save_questions(job, questions if url else "")
         fetch_into(job)
         job.save()
@@ -450,7 +453,7 @@ def publish_cover(cfg, job, body: str):
     if rep.ok:
         shutil.copy2(rep.pdf_path, job.cover_pdf)
         shutil.copy2(job.folder / "build" / f"{job.cover_pdf.stem}.tex", job.cover_pdf.with_suffix(".tex"))
-        job.folder.joinpath("cover_letter.txt").write_text(body.strip() + "\n", encoding="utf-8")
+        write_atomic(job.folder.joinpath("cover_letter.txt"), body.strip() + "\n")
         job.cover_letter = "ready"
         job.save()
     return rep
@@ -649,7 +652,7 @@ def cmd_referral(a, cfg):
     out(f"Writing referral and recruiter messages for {job.company} | {job.role} ({a.model}, one call)...")
     text = referral(cfg, claude, job, env, a.model)
     p = job.folder / "referral.md"
-    p.write_text(text + "\n", encoding="utf-8")
+    write_atomic(p, text + "\n")
     out(text + f"\n\n(Saved to {p}. Send them yourself; log a referral with: track {job.company} referral from <name>)")
 
 
@@ -696,7 +699,7 @@ def cmd_strategy(a, cfg):
     out(f"Reading {len(rows)} applications and their outcomes ({a.model}, one call)...")
     text = strategy(cfg, claude, rows, buf.getvalue(), env, a.model)
     p = store.dir / f"strategy_{date.today().isoformat()}.md"
-    p.write_text(text + "\n", encoding="utf-8")
+    write_atomic(p, text + "\n")
     out(text + f"\n\n(Saved to {p}.)")
 
 
@@ -755,7 +758,7 @@ def cmd_linkedin(a, cfg):
     out(f"Writing your LinkedIn profile text from the bank ({a.model}, one call)...")
     text = linkedin(cfg, claude, env, a.model)
     p = Store(cfg).dir / "linkedin_profile.md"
-    p.write_text(text + "\n", encoding="utf-8")
+    write_atomic(p, text + "\n")
     out(text + f"\n\n(Saved to {p}. Paste each part into LinkedIn yourself.)")
     _open(p)
 
@@ -793,7 +796,7 @@ def migrate_config(quiet: bool = False) -> bool:
             "\n  " + ", ".join(f'"{t}"' for t in added) + ",\n"
     if new == body:
         return False
-    p.write_text(t[:m.start(1)] + new + t[m.end(1):], encoding="utf-8")
+    write_atomic(p, t[:m.start(1)] + new + t[m.end(1):])
     if not quiet:
         out("config.toml: forbidden terms updated to match your bank (" + ", ".join(NOW_TRUE_TERMS) + " allowed; "
             + ", ".join(NOW_FALSE_TERMS) + " blocked).")
@@ -834,7 +837,7 @@ def migrate(cfg, quiet: bool = False) -> int:
                                                                "Data & Analytics Intern, Data Platform")
                             for l in new.split("\n"))
         if new != t:
-            f.write_text(new, encoding="utf-8")
+            write_atomic(f, new)
             changed += 1
     if changed and not quiet:
         out(f"Updated {changed} data file(s): GoFundMe title is now \"Data & Analytics Intern, Data Platform\" "
@@ -880,7 +883,7 @@ def cmd_outreach(a, cfg):
         addr = (f"\n\n## Address to try\n{guesses[0]}" + (f"  (domain from the {how})" if how != "guess" else
                 "  (domain guessed from the company name: check it on the company website)")
                 + ("\nIf it bounces, try in order: " + ", ".join(guesses[1:4]) if len(guesses) > 1 else ""))
-    p.write_text(text + addr + "\n", encoding="utf-8")
+    write_atomic(p, text + addr + "\n")
     out(text + addr + f"\n\n(Saved to {p}. Send it yourself, then: contact set <n> asked. "
         "followups reminds you after 5 days.)")
 
@@ -944,7 +947,7 @@ def cmd_githubreview(a, cfg):
         lines += ["", "## README drafts (paste the parts you like at the top of each README)", "",
                   write_suggestions(cfg, claude, env, res)]
     p = Store(cfg).dir / "github_review.md"
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_atomic(p, "\n".join(lines) + "\n")
     out("\n".join(lines) + f"\n\n(Saved to {p}.)")
 
 
@@ -1011,8 +1014,8 @@ def draft_replies(cfg, claude, env, log=out) -> list[str]:
             done.append(mid)
             continue
         p = replies.folder(cfg) / f"{_reply_slug(row)}.md"
-        p.write_text(f"# Reply to {row.get('From', '')} ({row.get('Company', '')}, {row.get('Stage', '')})\n"
-                     f"Their email: \"{row.get('Subject', '')}\"\n\n{text}\n", encoding="utf-8")
+        write_atomic(p, f"# Reply to {row.get('From', '')} ({row.get('Company', '')}, {row.get('Stage', '')})\n"
+                     f"Their email: \"{row.get('Subject', '')}\"\n\n{text}\n")
         done.append(mid)
         made.append(f"{row.get('Company', '')} ({row.get('Stage', '')})")
         log(f"   Reply draft ready: {row.get('Company', '')} ({row.get('Stage', '')}): {p}")
@@ -1092,7 +1095,7 @@ def ensure_guides(cfg, claude, env, log=out, limit: int = 3) -> list[dict]:
         m = re.search(r"^PATTERNS:\s*(.+)$", text, re.M)
         e["patterns"] = to_patterns(m.group(1)) if m else []
         path = I.folder(cfg, e) / f"prep_guide_{stage_slug(e['stage'])}.md"
-        path.write_text(text.strip() + "\n", encoding="utf-8")
+        write_atomic(path, text.strip() + "\n")
         e["guide"] = str(path)
         I.update(cfg, e)
         made.append(e)
@@ -1136,7 +1139,7 @@ def daily_practice_push(cfg) -> None:
     picks = today(cfg, practice_focus(cfg))
     if picks and notify.push(cfg, "Today's practice", "\n".join(describe(s) for s in picks)
                              + "\nLog each: practice done <n> --mins 25", tags="brain"):
-        flag.write_text(date.today().isoformat())
+        write_atomic(flag, date.today().isoformat())
 
 
 def show_interviews(cfg, days: int = 14) -> None:
@@ -1188,10 +1191,14 @@ def show_fresh_and_replies(cfg) -> None:
     """kitpilot start: fresh strong matches waiting, and reply drafts not sent yet."""
     from . import replies
     p = cfg.jobs_dir / "fresh_new.md"
-    if p.exists() and p.read_text(encoding="utf-8").strip():
-        out("Fresh strong matches (posted in the last day; first in line, apply these first):\n"
-            + p.read_text(encoding="utf-8").rstrip())
-        p.unlink()
+    text = ""
+    with locked(cfg.jobs_dir):
+        if p.exists():
+            text = p.read_text(encoding="utf-8").rstrip()
+            if text:
+                p.unlink()
+    if text:
+        out("Fresh strong matches (posted in the last day; first in line, apply these first):\n" + text)
     files = replies.pending_files(cfg)
     if files:
         out(f"REPLY FIRST: {len(files)} recruiter email(s) have a reply draft waiting: "
@@ -1226,7 +1233,7 @@ def cmd_stories(a, cfg):
         text = stories(cfg, claude, env, a.model)
     except RuntimeError as e:
         sys.exit(str(e))
-    p.write_text(text + "\n", encoding="utf-8")
+    write_atomic(p, text + "\n")
     out(text + f"\n\n(Saved to {p}. Fill any [ask Ryan: ...] gaps in the experience bank, then run stories again.\n"
         "Interview briefs, thank-you notes, and reply drafts use it from now on.)")
 
@@ -1285,11 +1292,16 @@ def cmd_fresh(a, cfg):
         if store.add_to_queue(row, top=True):
             added.append(({**c, "url": row["url"]}, why))
         seen.add(c["id"])
-    seen_p.write_text(json.dumps(sorted(seen)[-5000:]), encoding="utf-8")
+    with locked(cfg.jobs_dir):
+        try:  # another run may have marked more while this one worked
+            seen |= set(json.loads(seen_p.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            pass
+        write_atomic(seen_p, json.dumps(sorted(seen)[-5000:]))
     if added:
         push_queue(Store(cfg))
         sync_sheet(Store(cfg), quiet=True)
-        with open(cfg.jobs_dir / "fresh_new.md", "a", encoding="utf-8") as f:
+        with locked(cfg.jobs_dir), open(cfg.jobs_dir / "fresh_new.md", "a", encoding="utf-8") as f:
             f.write("".join(f"- {c['company']} | {c['role']} ({why})\n" for c, why in added))
         for c, why in added[:3]:
             notify.push(cfg, f"Fresh match: {c['company']}", f"{c['role']}\n{why}\nResume is being built; "
@@ -1454,8 +1466,7 @@ def cmd_debrief(a, cfg):
     d = I.folder(cfg, e)
     path = d / f"debrief_{stage_slug(e['stage'])}_{date.today().isoformat()}.md"
     if not path.exists():
-        path.write_text(I.DEBRIEF_TEMPLATE.format(company=e["company"], stage=e["stage"], day=date.today().isoformat()),
-                        encoding="utf-8")
+        write_atomic(path, I.DEBRIEF_TEMPLATE.format(company=e["company"], stage=e["stage"], day=date.today().isoformat()))
     _open(path)
     out(f"Fill in the debrief that just opened ({path.name}), save it, then press Enter here.")
     input()
@@ -1476,7 +1487,7 @@ def cmd_debrief(a, cfg):
             try:
                 t = thank_you(cfg, claude, job, env, e["stage"], text[-2500:], "sonnet")
                 tp = job.folder / f"thank_you_{stage_slug(e['stage'])}.md"
-                tp.write_text(t + "\n", encoding="utf-8")
+                write_atomic(tp, t + "\n")
                 out(t + f"\n\n(Saved to {tp}. Send within a day, from {app_email(cfg)} or as a LinkedIn message.)")
             except RuntimeError as ex:
                 out(f"(Thank-you skipped: {ex})")
@@ -1546,12 +1557,12 @@ def cmd_mock(a, cfg):
     recent = ", ".join(list(_state(cfg).get("log", {}))[-25:])
     fb_name = f"mock_feedback_{kind}.md"
     if kind == "oa":
-        (work / "README.txt").write_text("Problems: problem_N.md. Write answers in solution_N.py. Type \"submit N\" or "
-                                         "\"done\" in the Claude window.\n", encoding="utf-8")
+        write_atomic(work / "README.txt", "Problems: problem_N.md. Write answers in solution_N.py. Type \"submit N\" or "
+                                         "\"done\" in the Claude window.\n")
     from .coach import mock_system
     from .oneshot import LEAN_SETTINGS
     sysp = work / "mock_system.md"
-    sysp.write_text(mock_system(cfg, job, e, kind, minutes, guide, history, recent, fb_name), encoding="utf-8")
+    write_atomic(sysp, mock_system(cfg, job, e, kind, minutes, guide, history, recent, fb_name))
     company = e["company"] if e else (job.company if job else "a company")
     if kind == "oa":
         out(f"Starting a timed {minutes}-minute online assessment simulation for {company} ({a.model}). Problems appear as\n"
@@ -1616,8 +1627,8 @@ def _old_interview_briefs(cfg, claude, env, log=out) -> int:
         except RuntimeError as e:
             log(f"   (Interview briefs stopped: {e})")
             break
-        marker.write_text(text + "\n", encoding="utf-8")
-        (job.folder / "interview_prep.md").write_text(text + "\n", encoding="utf-8")
+        write_atomic(marker, text + "\n")
+        write_atomic(job.folder / "interview_prep.md", text + "\n")
         log(f"   Interview brief ready: {job.company} ({stage}{', with company research' if research else ''}): {marker}")
         done += 1
     return done
@@ -1662,7 +1673,7 @@ def cmd_thankyou(a, cfg):
     out(f"Writing thank-you notes for {job.company} ({a.model}, one call)...")
     text = thank_you(cfg, claude, job, env, stage, notes, a.model)
     p = job.folder / "thank_you.md"
-    p.write_text(text + "\n", encoding="utf-8")
+    write_atomic(p, text + "\n")
     out(text + f"\n\n(Saved to {p}. Send within a day of the interview.)")
 
 
@@ -1679,7 +1690,7 @@ def cmd_negotiate(a, cfg):
     out(f"Planning the negotiation for {job.company} ({a.model}, one call)...")
     text = negotiate(cfg, claude, job, env, " ".join(a.offer), pay, a.model)
     p = job.folder / "negotiation.md"
-    p.write_text(text + "\n", encoding="utf-8")
+    write_atomic(p, text + "\n")
     out(text + f"\n\n(Saved to {p}.)")
     _open(p)
 
@@ -1796,7 +1807,7 @@ def cmd_check(a, cfg):
     if job:
         kf = _keywords_file(job)
         if kws:
-            kf.write_text(json.dumps(kws), encoding="utf-8")
+            write_atomic(kf, json.dumps(kws))
         elif kf.exists():
             kws = json.loads(kf.read_text(encoding="utf-8"))
     rep = run_check(cfg, tex, kws)
@@ -1880,7 +1891,7 @@ def cmd_skip(a, cfg):
     job = store.current()
     if not job:
         if a.url:
-            jid = job_id(a.url)
+            jid = store.stored_id(a.url) or job_id(a.url)
             store.remove_from_queue(jid)
             store.log("skipped", id=jid, url=a.url, reason=a.reason)
             out(f"Skipped {a.url}: {a.reason}")
@@ -1890,15 +1901,16 @@ def cmd_skip(a, cfg):
     if a.later:
         job.status = "parked"
         job.save()
-        q = store.queue()
-        low = str(round(min([effective_score(x) for x in q] + [0]) - 1, 2))
-        if not any(r["id"] == job.id for r in q):
-            q.append({"id": job.id, "company": job.company, "role": job.role, "location": job.location, "url": job.url,
-                      "base_hint": job.base, "source": job.source, "reason": f"deferred: {a.reason}"})
-        for r in q:
-            if r["id"] == job.id:
-                r["score"] = low
-        store.save_queue(q)
+        with store.locked():
+            q = store.queue()
+            low = str(round(min([effective_score(x) for x in q] + [0]) - 1, 2))
+            if not any(r["id"] == job.id for r in q):
+                q.append({"id": job.id, "company": job.company, "role": job.role, "location": job.location, "url": job.url,
+                          "base_hint": job.base, "source": job.source, "reason": f"deferred: {a.reason}"})
+            for r in q:
+                if r["id"] == job.id:
+                    r["score"] = low
+            store.save_queue(q)
         store.log("deferred", id=job.id, company=job.company, reason=a.reason)
         out(f"Moved to the end of the queue: {job.company} | {job.role}")
     else:
@@ -1917,19 +1929,20 @@ def cmd_park(a, cfg):
     job.status = "parked"
     job.save()
     store.set_current(None)
-    q = store.queue()
-    if not any(r["id"] == job.id for r in q):
-        store.add_to_queue({"id": job.id, "company": job.company, "role": job.role, "location": job.location,
-                            "url": job.url, "base_hint": job.base, "source": job.source, "reason": "parked"}, top=True)
-    else:
-        # Only the parked job moves: one point above the best effective score, plus its own age penalty so it
-        # stays on top as it ages. (Before v9.7 this bumped every row, reversing the queue, or crashed.)
-        from .store import age_penalty
-        top = max(effective_score(x) for x in q)
-        for r in q:
-            if r["id"] == job.id:
-                r["score"] = str(round(top + 1 + age_penalty(r), 2))
-        store.save_queue(q)
+    with store.locked():
+        q = store.queue()
+        if not any(r["id"] == job.id for r in q):
+            store.add_to_queue({"id": job.id, "company": job.company, "role": job.role, "location": job.location,
+                                "url": job.url, "base_hint": job.base, "source": job.source, "reason": "parked"}, top=True)
+        else:
+            # Only the parked job moves: one point above the best effective score, plus its own age penalty so it
+            # stays on top as it ages. (Before v9.7 this bumped every row, reversing the queue, or crashed.)
+            from .store import age_penalty
+            top = max(effective_score(x) for x in q)
+            for r in q:
+                if r["id"] == job.id:
+                    r["score"] = str(round(top + 1 + age_penalty(r), 2))
+            store.save_queue(q)
     store.log("parked", id=job.id, company=job.company)
     out(f"Parked {job.company} | {job.role} at the top of the queue; its progress is kept ({job.folder}).")
 
@@ -1957,51 +1970,54 @@ def cmd_status(a, cfg):
 
 def cmd_queue(a, cfg):
     store = Store(cfg)
-    q = store.queue()
     if a.action in (None, "list"):
+        q = store.queue()
         if not q:
             out("Queue is empty: run /findjobs.")
         for i, r in enumerate(q, 1):
             out(f"{i:>3}. [{effective_score(r):.1f}] {r['company']} | {r['role']} | {r.get('location', '')} | base {r.get('base_hint', '')}"
                 + (f" | {r['flags']}" if r.get("flags") else "") + f"\n     {r.get('url', '')}")
         return
-    if a.action == "add":
-        if not a.arg:
-            sys.exit("Usage: queue add <url> [--company C --role R --base B --top]")
-        row = {"id": job_id(a.arg, a.company or "", a.role or ""), "company": a.company or "?", "role": a.role or "?",
-               "url": a.arg, "base_hint": a.base or "", "source": "added by Ryan", "score": "50",
-               "reason": "added by Ryan"}
-        ok = store.add_to_queue(row, top=a.top)
-        out("Added." if ok else "Already in the queue or already applied.")
-    elif a.action == "custom":
-        try:
-            r = q[int(a.arg) - 1]
-        except (TypeError, ValueError, IndexError):
-            sys.exit("Give the job's number from `queue list`.")
-        flags = [f for f in (r.get("flags") or "").split("; ") if f]
-        if "custom" in flags:
-            flags.remove("custom")
-            msg = "fast tier (no Claude)"
-        else:
-            flags.append("custom")
-            msg = "custom tier (Claude tailors it)"
-        r["flags"] = "; ".join(flags)
-        store.save_queue(q)
-        out(f"{r['company']} | {r['role']}: {msg}")
-    elif a.action in ("remove", "top"):
-        try:
-            r = q[int(a.arg) - 1]
-        except (TypeError, ValueError, IndexError):
-            sys.exit("Give the job's number from `queue list`.")
-        if a.action == "remove":
-            store.remove_from_queue(r["id"])
-            store.log("skipped", id=r["id"], company=r["company"], reason="removed from queue")
-            out(f"Removed {r['company']} | {r['role']}")
-        else:
-            from .store import age_penalty
-            r["score"] = str(round(max(effective_score(x) for x in q) + 1 + age_penalty(r), 2))
+    with store.locked():  # read again inside, so a job added by another run stays
+        q = store.queue()
+        if a.action == "add":
+            if not a.arg:
+                sys.exit("Usage: queue add <url> [--company C --role R --base B --top]")
+            row = {"id": store.stored_id(a.arg) or job_id(a.arg, a.company or "", a.role or ""),
+                   "company": a.company or "?", "role": a.role or "?",
+                   "url": a.arg, "base_hint": a.base or "", "source": "added by Ryan", "score": "50",
+                   "reason": "added by Ryan"}
+            ok = store.add_to_queue(row, top=a.top)
+            out("Added." if ok else "Already in the queue or already applied.")
+        elif a.action == "custom":
+            try:
+                r = q[int(a.arg) - 1]
+            except (TypeError, ValueError, IndexError):
+                sys.exit("Give the job's number from `queue list`.")
+            flags = [f for f in (r.get("flags") or "").split("; ") if f]
+            if "custom" in flags:
+                flags.remove("custom")
+                msg = "fast tier (no Claude)"
+            else:
+                flags.append("custom")
+                msg = "custom tier (Claude tailors it)"
+            r["flags"] = "; ".join(flags)
             store.save_queue(q)
-            out(f"Moved to the top: {r['company']} | {r['role']}")
+            out(f"{r['company']} | {r['role']}: {msg}")
+        elif a.action in ("remove", "top"):
+            try:
+                r = q[int(a.arg) - 1]
+            except (TypeError, ValueError, IndexError):
+                sys.exit("Give the job's number from `queue list`.")
+            if a.action == "remove":
+                store.remove_from_queue(r["id"])
+                store.log("skipped", id=r["id"], company=r["company"], reason="removed from queue")
+                out(f"Removed {r['company']} | {r['role']}")
+            else:
+                from .store import age_penalty
+                r["score"] = str(round(max(effective_score(x) for x in q) + 1 + age_penalty(r), 2))
+                store.save_queue(q)
+                out(f"Moved to the top: {r['company']} | {r['role']}")
     push_queue(store)
     sync_sheet(store, quiet=True)
 
@@ -2061,7 +2077,7 @@ def cmd_findjobs(a, cfg):
     if fit_p.exists():
         apply_fit(cands, json.loads(fit_p.read_text(encoding="utf-8")))
         cands.sort(key=lambda c: -c["score"])
-    cand_p.write_text(json.dumps(cands, indent=1), encoding="utf-8")
+    write_atomic(cand_p, json.dumps(cands, indent=1))
     out(f"{stats['active']} active new-grad listings -> {len(cands)} match (CA, SWE/Data/AI, Bachelor's, last "
         f"{cfg.max_age_days} days, not applied/queued/skipped). Queue has {len(store.queue())}; target {cfg.queue_target}.\n")
     for i, c in enumerate(cands[: a.show], 1):
@@ -2444,7 +2460,7 @@ def screen_job(cfg, job):
     res = scan(p.read_text(encoding="utf-8", errors="replace"), job.role)
     f = job.folder / "screen.md"
     if res.hard or res.soft:
-        f.write_text("\n".join(f"- {l}" for l in res.lines()) + "\n", encoding="utf-8")
+        write_atomic(f, "\n".join(f"- {l}" for l in res.lines()) + "\n")
     else:
         f.unlink(missing_ok=True)
     return res
@@ -2517,11 +2533,12 @@ def cmd_wait(a, cfg):
 
 def cmd_answers(a, cfg):
     p = cfg.data_dir / "application_answers.md"
-    text = p.read_text(encoding="utf-8")
-    line = f"- {a.question.strip()}: {a.answer.strip()} (saved {date.today().isoformat()})"
-    key = a.question.strip().lower()
-    lines = [l for l in text.splitlines() if not l.lower().startswith(f"- {key}:")]
-    p.write_text("\n".join(lines).rstrip() + "\n" + line + "\n", encoding="utf-8")
+    with locked(cfg.jobs_dir):
+        text = p.read_text(encoding="utf-8")
+        line = f"- {a.question.strip()}: {a.answer.strip()} (saved {date.today().isoformat()})"
+        key = a.question.strip().lower()
+        lines = [l for l in text.splitlines() if not l.lower().startswith(f"- {key}:")]
+        write_atomic(p, "\n".join(lines).rstrip() + "\n" + line + "\n")
     out(f"Saved: {line}")
 
 
@@ -2626,16 +2643,24 @@ def cmd_localllm(a, cfg):
 def overnight(cfg, line: str, reset: bool = False) -> None:
     """Append to jobs/overnight.md, which kitpilot shows once when you start."""
     p = cfg.jobs_dir / "overnight.md"
-    head = f"Night job, {datetime.now():%a %b %d %I:%M %p}:\n" if reset or not p.exists() else ""
-    with open(p, "w" if reset else "a", encoding="utf-8") as f:
-        f.write(head + f"   - {line}\n")
+    with locked(cfg.jobs_dir):
+        head = f"Night job, {datetime.now():%a %b %d %I:%M %p}:\n" if reset or not p.exists() else ""
+        text = head + f"   - {line}\n"
+        if reset:
+            write_atomic(p, text)
+        else:
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(text)
 
 
 def show_overnight(cfg) -> None:
     p = cfg.jobs_dir / "overnight.md"
-    if p.exists():
-        out(p.read_text(encoding="utf-8").rstrip())
-        p.rename(p.with_name("overnight_shown.md"))
+    with locked(cfg.jobs_dir):
+        if not p.exists():
+            return
+        text = p.read_text(encoding="utf-8").rstrip()
+        replace_file(p, p.with_name("overnight_shown.md"))  # rename() fails on Windows once that file exists
+    out(text)
 
 
 def today_count(store) -> int:
@@ -2737,11 +2762,25 @@ def _prep(a, cfg):
     trace("step: migrations and Google Sheet pull")
     migrate(cfg, quiet=True)
     pull_sheet(store)
-    interactive = store.current()
+
+    def ryans(jid: str) -> bool:
+        """Is Ryan (or autopilot) on this job now? Asked again before every step that writes to it."""
+        cur = Store(cfg).current()
+        return bool(cur and cur.id == jid)
+
+    def let_go() -> None:
+        (Store(cfg).dir / "prep.json").unlink(missing_ok=True)
+
+    def park(job) -> None:
+        with locked(cfg.jobs_dir):
+            if not ryans(job.id):
+                job.status = "parked"
+                job.save()
+
     ready, unreadable, skipped, needs, to_write = 0, 0, 0, [], []
     for r in Store(cfg).queue():
         store = Store(cfg)
-        if (interactive and r["id"] == interactive.id) or store.is_applied(r["id"], r.get("url", "")):
+        if ryans(r["id"]) or store.is_applied(r["id"], r.get("url", "")):
             continue
         j = store.find_job(r["id"])
         if j and "resume" in j.steps:
@@ -2752,10 +2791,16 @@ def _prep(a, cfg):
             else:
                 to_write.append(r["id"])
             continue
-        (Store(cfg).dir / "prep.json").unlink(missing_ok=True)
+        let_go()
         trace(f"pass 1: {r.get('company')} | {r.get('role')} ({r.get('url', '')[:120]})")
-        job = use_prep_pointer(open_job, Store(cfg), r)
+        with locked(cfg.jobs_dir):  # `flow next` picks under the same lock
+            if ryans(r["id"]) or not any(x["id"] == r["id"] for x in Store(cfg).queue()):
+                continue  # he opened, skipped or removed it since the list was read
+            job = use_prep_pointer(open_job, Store(cfg), r)
         why = pre_apply_skip(cfg, Store(cfg), job)
+        if ryans(job.id):
+            let_go()
+            continue
         if why:
             out(f"Skipped {job.company} | {job.role}: {why}")
             _cli("skip", "--reason", f"auto: {why}", env=env)
@@ -2763,9 +2808,11 @@ def _prep(a, cfg):
             continue
         if not (job.folder / "posting.md").exists():
             fetch_into(job)
+        if ryans(job.id):
+            let_go()
+            continue
         if not (job.folder / "posting.md").exists():
-            job.status = "parked"
-            job.save()
+            park(job)
             unreadable += 1
             continue  # you'll paste it at apply time
         if "posting" not in job.steps:
@@ -2776,6 +2823,9 @@ def _prep(a, cfg):
             out(f"Skipped {job.company} | {job.role}: {scr.hard[0][0]} (\"{scr.hard[0][1][:100]}\")")
             _cli("skip", "--reason", f"auto-screen: {scr.hard[0][0]}", env=env)
             skipped += 1
+            continue
+        if ryans(job.id):
+            let_go()
             continue
         try:
             res = use_prep_pointer(do_fast, cfg, Store(cfg), job)
@@ -2788,15 +2838,19 @@ def _prep(a, cfg):
         else:
             reason = "every job (--all)" if a.all else (custom_reason(cfg, Store(cfg), row=r)
                                                         or (gap_reason(cfg, store, res) if res else ""))
-        if reason:
-            needs.append((job.id, reason))
-            job.steps.pop("resume", None)  # not ready until Claude tailors it (here or at apply time)
-        job.status = "parked"
-        job.save()
+        with locked(cfg.jobs_dir):
+            job = Store(cfg).find_job(r["id"]) or job
+            if ryans(job.id) or job.status != "in_progress":  # he has it, or has already dealt with it
+                let_go()
+                continue
+            if reason:
+                needs.append((job.id, reason))
+                job.steps.pop("resume", None)  # not ready until Claude tailors it (here or at apply time)
+            park(job)
         ready += 0 if reason else 1
         if not reason:
             to_write.append(job.id)
-    (Store(cfg).dir / "prep.json").unlink(missing_ok=True)
+    let_go()
     overnight(cfg, f"{ready} fast resume(s) built, {skipped} job(s) skipped (deal-breakers, closed, limits), "
               f"{unreadable} posting(s) to paste", reset=True)
     if swept:
@@ -2812,6 +2866,8 @@ def _prep(a, cfg):
     # ---- Written answers + cover letters for ready jobs (one short Claude call each, only when the form needs them).
     if claude and not a.no_write:
         for jid in to_write:
+            if ryans(jid):
+                continue
             j = Store(cfg).find_job(jid)
             trace(f"answers/cover letter: {j.company if j else jid}")
             if j and write_for_job(cfg, claude, j, env, model="sonnet").get("status") == "limit":
@@ -2828,26 +2884,28 @@ def _prep(a, cfg):
         return
     prepared, stopped = 0, False
     for jid, reason in needs[: a.count]:
-        job = Store(cfg).find_job(jid)
-        if not job:
-            continue
-        before = (dict(job.steps), job.mode)
-        why = job.retailor or ("gap" if reason.startswith("the fast resume") else "prep")
-        job.status = "in_progress"
-        job.save()
-        use_prep_pointer(Store(cfg).set_current, job)
+        with locked(cfg.jobs_dir):
+            job = Store(cfg).find_job(jid)
+            if not job or ryans(jid) or job.status in ("applied", "skipped"):
+                continue
+            before = (dict(job.steps), job.mode)
+            why = job.retailor or ("gap" if reason.startswith("the fast resume") else "prep")
+            job.status = "in_progress"
+            job.save()
+            use_prep_pointer(Store(cfg).set_current, job)
         out(f"[{prepared + 1}/{min(a.count, len(needs))}] {job.company} | {job.role}: {reason}")
         status = run_custom(cfg, claude, job, env, why, a.model, None, False, True)
-        j = Store(cfg).find_job(job.id)
         ok = status == "ok"
-        if j and j.status == "in_progress":
-            j.status = "parked"  # ready for autopilot, which continues at the application step
-            j.save()
-        (store.dir / "prep.json").unlink(missing_ok=True)
-        if status == "limit":  # not an attempt: the job goes back exactly as it was
-            if j:
-                j.steps, j.mode = before
-                j.save()
+        with locked(cfg.jobs_dir):
+            j = Store(cfg).find_job(job.id)
+            if j and not ryans(job.id):
+                if status == "limit":  # not an attempt: the job goes back exactly as it was
+                    j.steps, j.mode = before
+                    j.save()
+                if j.status == "in_progress":
+                    park(j)  # ready for autopilot, which continues at the application step
+            let_go()
+        if status == "limit":
             stopped = True
             out("Stopping: Claude Code reports a usage limit. The rest get custom tailoring at apply time or next prep.")
             break
@@ -2857,7 +2915,7 @@ def _prep(a, cfg):
                 not (job.folder / "referral.md").exists():
             try:
                 from .coach import referral
-                (job.folder / "referral.md").write_text(referral(cfg, claude, job, env, "sonnet") + "\n", encoding="utf-8")
+                write_atomic(job.folder / "referral.md", referral(cfg, claude, job, env, "sonnet") + "\n")
                 out("   Referral and recruiter messages drafted (referral.md).")
             except RuntimeError as e:
                 stopped = True
@@ -3139,7 +3197,7 @@ def paste_posting(cfg, job, env=None) -> bool | None:
             time.sleep(1)
             text = posting_for(cfg, job.url)
             if text:
-                (job.folder / "posting.md").write_text(text, encoding="utf-8")
+                write_atomic(job.folder / "posting.md", text)
                 _cli("flow", "posting", env=env)
                 out(f"   Saved the posting from Handshake ({len(text):,} characters).")
                 return True
@@ -3156,7 +3214,7 @@ def paste_posting(cfg, job, env=None) -> bool | None:
             return False
         text = _clipboard_get().strip()
         if len(text) >= 300:
-            (job.folder / "posting.md").write_text(f"Source: {job.url}\n\n{text}\n", encoding="utf-8")
+            write_atomic(job.folder / "posting.md", f"Source: {job.url}\n\n{text}\n")
             _cli("flow", "posting", env=env)
             out(f"   Saved the posting ({len(text):,} characters).")
             return True
@@ -3245,7 +3303,7 @@ def write_for_job(cfg, claude, job, env, questions=None, cover=None, model="sonn
         if rep and rep.ok:
             out(f"   Cover letter ready: {job.cover_pdf}")
         else:
-            (job.folder / "cover_letter_draft.txt").write_text(res["cover"] + "\n", encoding="utf-8")
+            write_atomic(job.folder / "cover_letter_draft.txt", res["cover"] + "\n")
             res["cover_failed"] = "; ".join(bad or rep.errors)
             out(f"   Cover letter didn't pass its checks; draft saved to cover_letter_draft.txt:\n   "
                 + res["cover_failed"][:300])
@@ -3323,7 +3381,7 @@ def write_kit(cfg, job, copied: bool = True) -> Path:
               "", "New question you answered? Save it so the agent knows it next time:",
               '  python -m resume_tools answers add "<question>" "<answer>"']
     kit = job.folder / "APPLY_KIT.md"
-    kit.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_atomic(kit, "\n".join(lines) + "\n")
     return kit
 
 
@@ -3507,11 +3565,11 @@ def reuse_custom(cfg, store, job) -> bool:
         keywords = None
     fast_tex = job.tex.read_text(encoding="utf-8") if job.tex.exists() else ""
     fast_rep = run_check(cfg, job.tex, keywords) if fast_tex else None
-    job.tex.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_atomic(job.tex, src.read_text(encoding="utf-8"))
     rep = run_check(cfg, job.tex, keywords)
     if not rep.ok or (fast_rep and fast_rep.coverage and rep.coverage and rep.coverage[0] < fast_rep.coverage[0]):
         if fast_tex:
-            job.tex.write_text(fast_tex, encoding="utf-8")
+            write_atomic(job.tex, fast_tex)
             run_check(cfg, job.tex, keywords)
         return False
     job.mode = (job.mode or "") + "+custom+reused"
