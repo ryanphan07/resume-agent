@@ -75,11 +75,11 @@ call; **yes** = more usage.
 | Command | What it does | Claude |
 |---|---|---|
 | `jobsheet` | Opens the Google Sheet | none |
-| `track Stripe final round 2026-12-03` | Updates one application from plain words: company first, then what happened (offer, rejected, OA, screen, technical, final, round 2, a date) | none |
+| `track Stripe final round 2026-12-03` | Updates one application from plain words: company first, then what happened (offer, rejected, OA, screen, technical, final, round 2, a date). If several applications match, it lists their ids and changes nothing | none |
 | `python -m resume_tools inbox --list` | Unclear emails waiting for you (no new Gmail check) | none |
 | `python -m resume_tools inbox --resolve <n> "<Status>" ["<Company>"]` | Set a status from unclear email n | none |
 | `python -m resume_tools inbox --dismiss <n>` | Mark unclear email n as nothing to do | none |
-| `done` | Records the current job as applied (kitpilot does this when you press Enter). If `applied.csv` is open in Excel, nothing is recorded: close it and run `done` again | none |
+| `done` | Records the current job as applied (kitpilot does this when you press Enter). `done --company X` for another company while a job is open records nothing and tells you what to run. If `applied.csv` is open in Excel, nothing is recorded: close it and run `done` again | none |
 | `python -m resume_tools sheet sync` | Sends updates that couldn't reach the Sheet earlier | none |
 | `python -m resume_tools sheet pull` | Picks up rows you added in the Sheet by hand | none |
 

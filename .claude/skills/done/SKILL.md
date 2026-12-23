@@ -13,4 +13,7 @@ syncs later), any company rule now in effect, and how many jobs are left. If the
 If it says there's no job in progress but Ryan says he applied somewhere, record it with
 `python -m resume_tools done --company "<Company>" --role "<Role>" [--url "<link>"]`.
 
+If it says the job in progress is for another company, tell Ryan and ask which one he submitted; don't park or
+record anything until he answers.
+
 End with: "Type /clear and then /nextjob for the next one." (/clear keeps the next job's context small.)
