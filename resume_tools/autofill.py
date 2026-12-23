@@ -27,6 +27,7 @@ from pathlib import Path
 from .data import Config, load_project
 
 PORT = 8765
+MAX_BODY = 16 * 1024 * 1024  # a Handshake batch holds at most 400 jobs, far below this
 EVENTS: "queue.Queue[dict]" = queue.Queue()
 
 STOP = set("a an the and or of to in for on at by with your you are is do does did will be this that what which please "
@@ -432,20 +433,45 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _host_ok(self) -> bool:
+        # A web page pointed at this server by DNS rebinding still sends its own name in Host.
+        port = self.server.server_address[1]
+        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    # No Origin check: what Tampermonkey sends there has not been verified, and a wrong guess would stop autofill.
     def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, {"ok": False})
         if self.path.startswith("/resume-agent.user.js"):
+            # The script holds the token: opening or updating it is fine, loading it into a page (<script>) is not.
+            if self.headers.get("Sec-Fetch-Dest") not in (None, "document", "empty"):
+                return self._send(403, {"ok": False})
             return self._send(200, userscript(), "text/javascript; charset=utf-8")
         if self.path.startswith("/status"):
-            j = STATE.current
-            return self._send(200, {"ok": True, "job": f"{j.company} | {j.role}" if j else None})
+            return self._send(200, {"ok": True})
         self._send(404, {"ok": False})
 
     def do_POST(self):
         try:
-            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        except json.JSONDecodeError:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = -1
+        if length < 0:
             return self._send(400, {"ok": False})
-        if req.get("token") != STATE.token:
+        if length > MAX_BODY:
+            return self._send(413, {"ok": False})
+        body = self.rfile.read(length)
+        if not self._host_ok():
+            return self._send(403, {"ok": False})
+        try:
+            req = json.loads(body.decode("utf-8") or "{}")
+        except (ValueError, RecursionError):  # bad UTF-8, bad JSON, or nested too deeply to parse
+            req = None
+        if not isinstance(req, dict):
+            return self._send(400, {"ok": False})
+        sent = req.get("token")
+        if not (STATE.token and isinstance(sent, str)
+                and secrets.compare_digest(sent.encode("utf-8", "surrogatepass"), STATE.token.encode("utf-8"))):
             return self._send(403, {"ok": False, "error": "bad token: reinstall the userscript (autofill install)"})
         if self.path.startswith("/plan"):
             job = job_for(req.get("url", ""))

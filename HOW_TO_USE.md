@@ -559,6 +559,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.33: the autofill server only answers its own userscript**
+- The local server that fills forms now refuses requests addressed to any name but `127.0.0.1` or `localhost`, and
+  won't hand the userscript (it holds your secret token) to a page that tries to load it as a script, frame or worker.
+- Its status address no longer names the job you're on.
+- A malformed or oversized (over 16 MB) request gets an error answer instead of a dropped connection.
+- Your files: nothing changes. The token stays the same, so the installed userscript keeps working without a reinstall.
+
 **v9.31: the job sweep loses no postings**
 - A company board, career site or VC board that doesn't answer (busy, blocked, down, or cut off by the time limit) is
   read again by the next sweep from where it was left, up to 30 days back. Before, the sweep moved on and those
