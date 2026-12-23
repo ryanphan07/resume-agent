@@ -262,9 +262,48 @@ def test_required_gpa(answers_cfg, label, expected):
     ("Are you authorized to work in the US?", ["I am", "I am not"], LEFT),
     ("Do you require sponsorship?", ["Yes", "No, not now or later", "No, but I will later"], LEFT),
     ("Do you require sponsorship?", ["Yes", "No, I do not"], "No, I do not"),
+    # never the neighbouring or opposite answer
+    ("Veteran Status", ["I am a protected veteran", "I am not a veteran"], LEFT),
+    ("Veteran Status", ["I am a veteran", "I am not a veteran", "Decline to self-identify"], LEFT),
 ])
 def test_dropdown(answers_cfg, label, options, expected):
     assert fill(answers_cfg, label, "select", options) == expected
+
+
+@pytest.mark.parametrize("want,options,expected", [
+    ("I am not a protected veteran", ["I am a protected veteran", "I am not a veteran"], LEFT),
+    ("University of California, Berkeley",
+     ["University of California, Davis", "University of California, Los Angeles", "Other"], LEFT),
+    ("San Francisco, CA", ["San Jose, CA", "Oakland, CA"], LEFT),
+    ("I do not wish to answer", ["I do", "I do not"], LEFT),
+    ("Computer Science", ["Computer Science and Engineering", "Computer Science (Theory)"], LEFT),
+    ("I am not a protected veteran", ["I am a veteran", "I am not a veteran", "Decline to self-identify"], LEFT),
+    ("Prefer not to say", ["Male", "Decline to self-identify"], "Decline to self-identify"),
+    ("Prefer not to say", ["I don't wish to answer", "Decline to self-identify"], LEFT),
+    ("I do not wish to answer", ["Yes", "I don't wish to answer"], "I don't wish to answer"),
+    ("Berkeley, University of California", ["University of California, Berkeley", "Other"],
+     "University of California, Berkeley"),
+    ("University of California, Berkeley",
+     ["University of California - Davis", "University of California - Berkeley"],
+     "University of California - Berkeley"),
+    ("Bachelor's", ["Bachelor's Degree", "Master's Degree"], "Bachelor's Degree"),
+    ("Asian", ["Asian (Not Hispanic or Latino)", "White"], "Asian (Not Hispanic or Latino)"),
+    ("May 2027", ["May 2027 - August 2027", "December 2027"], "May 2027 - August 2027"),
+    ("Job board", ["Job Board (Indeed, etc)", "Referral"], "Job Board (Indeed, etc)"),
+    ("Job board", ["Job board (online)", "Job Board (online)"], "Job Board (online)"),
+    ("San Francisco, CA", ["San Francisco", "San Jose"], "San Francisco"),
+    ("Veteran, not protected", ["Veteran", "Other"], LEFT),
+    ("Veteran who isn't protected", ["Veteran", "Other"], LEFT),
+])
+def test_choose(want, options, expected):
+    assert autofill.choose(options, want) == expected
+
+
+def test_an_unmatched_known_answer_is_left_for_ryan(answers_cfg):
+    options = ["I am a protected veteran", "I am not a veteran"]
+    assert fill(answers_cfg, "Veteran Status", "select", options) == LEFT
+    field = {"id": "f", "label": "Veteran Status", "type": "select", "options": options, "required": False}
+    assert autofill.build_plan(answers_cfg, None, [field], None, None)["missing"] == ["f"]
 
 
 @pytest.mark.parametrize("kind", ["select", "radio", "buttons", "checkboxes"])
