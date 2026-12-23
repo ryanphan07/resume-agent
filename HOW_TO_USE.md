@@ -361,6 +361,10 @@ availability, demographics, and a **Learned answers** section.
   blank". Future forms reuse it.
 - Change an answer: edit the file, or run `python -m resume_tools answers add "Question" "New answer"` (this
   replaces the saved answer for that question).
+- Autofill and the userscript reuse a saved answer only for the same question: the words that matter must all match,
+  so a differently worded question stays yellow for you. Save it with the form's wording to have it filled next time.
+  Questions that can be read two ways (another country's work authorization, a double negative) and consent boxes
+  such as arbitration, background check, or text messages are also left for you.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **MyGreenhouse (recommended).** A free account at my.greenhouse.io, made with your application email and signed in
