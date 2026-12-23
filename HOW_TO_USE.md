@@ -541,6 +541,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.25: resume bullets stay under their own job**
+
+- A tailoring plan can no longer put one job's or project's bullet under another, print a bullet twice, or name an
+  entry that isn't on the resume without it being reported. The report goes back to Claude in the fix request, so
+  some tailoring runs may need one more fix request.
+- Resumes already made and your files in `data\` and `jobs\` don't change.
+
 **v9.13: Qwen4 as the local model, and fail-safes around it**
 - The local model is now Qwen4-35B-A3B (UD-IQ4_XS) on llama.cpp b13042, with Qwen3.5-9B as the fallback. The old
   setting pointed at Gemma 4 12B, which was deleted, so screening and inbox sorting had silently stopped. `agentupdate`
