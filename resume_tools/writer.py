@@ -15,6 +15,7 @@ from pathlib import Path
 from . import checks
 from .data import Config, load_project
 from .oneshot import limit_message
+from .store import Store
 
 MARK = "WRITE-TASK"  # first words of every request, so `jobusage` can count this stage
 ESSAY = re.compile(r"^why\b|\b(describe|tell us|tell me|explain|why (do|are|would|this|our|us|the|you)|what (interests|excites|draws|"
@@ -44,6 +45,8 @@ Hard rules:
   for short "why" questions.
 - Company-specific lines must come from the posting text in the task. Don't claim facts about the company that the
   posting doesn't state.
+- Name a tool or a number that only the posting has in a sentence about the company, with no I, my, me, we, our or
+  us in that sentence.
 - Never mention GPA. Graduation: B.A. Computer Science, UC Berkeley, May 2027; available to start June 2027.
 
 Cover letter (only when asked): under 200 words, three short paragraphs, body text only (no header, date, address,
@@ -171,13 +174,46 @@ def ai_policy(job) -> tuple[bool, list[str]]:
     return canary or no_ai, words
 
 
-def check_answer(text: str, corpus: str, forbidden: list[str], canaries: list[str] | None = None) -> list[str]:
-    """corpus = bank + base resumes (+ the posting, so the company's own numbers are allowed)."""
-    problems = []
-    nums = set(re.findall(r"\d+(?:\.\d+)?", corpus.replace(",", "")))
-    new = sorted(n for n in set(re.findall(r"\d+(?:\.\d+)?", text.replace(",", ""))) - nums if not re.fullmatch(r"20\d\d", n))
-    if new:
-        problems.append(f"numbers not in the bank: {new}")
+FIRST_PERSON = re.compile(r"\bI\b(?![/-])|\b(?:[Mm]y|[Mm]e|[Mm]ine|[Mm]yself|[Ww]e|[Oo]urs?|[Uu]s)\b")
+# A sentence ends at . ! ? before a capital or a digit, or at a blank line. Not splitting is the safe mistake.
+SENTENCE_END = re.compile(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!vs\.)[\"')\]\u201d\u2019]*\s+(?=[\"'(\u201c]?[A-Z0-9])|\n\s*\n")
+
+
+def _numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+(?:\.\d+)?", text.replace(",", "")))
+
+
+def claim_problems(text: str, corpus: str, posting: str) -> list[str]:
+    """Numbers, years and tools in a draft that Ryan's bank can't back. The posting's own numbers and tools are fine
+    in a sentence about the company, never in one about Ryan's work (first person)."""
+    have, post = checks.skill_text(corpus), checks.norm(posting)
+    mine, theirs = _numbers(corpus), _numbers(posting)
+    found: dict[str, set[str]] = {}
+    for sentence in SENTENCE_END.split(text):
+        own_work = bool(FIRST_PERSON.search(sentence))
+        # Digits inside a name (C3, S3, Web3) aren't a quantity Ryan could be claiming.
+        quantities = _numbers(re.sub(r"\b[A-Za-z]+\d\w*", " ", sentence))
+        for n in _numbers(sentence) - mine:
+            if re.fullmatch(r"20\d\d", n):
+                if n not in theirs:
+                    found.setdefault("years not in the bank, a base resume or the posting", set()).add(n)
+            elif n not in theirs:
+                found.setdefault("numbers not in the bank", set()).add(n)
+            elif own_work and n in quantities:
+                found.setdefault("numbers only the posting has, in a sentence about your own work", set()).add(n)
+        not_posted = checks.unknown_tools(sentence, post)
+        for t in checks.unknown_tools(sentence, have):
+            if t in not_posted:
+                found.setdefault("tools not in the bank or the posting", set()).add(t)
+            elif own_work:
+                found.setdefault("tools not in the bank, in a sentence about your own work", set()).add(t)
+    return [f"{what}: {sorted(x)}" for what, x in found.items()]
+
+
+def check_answer(text: str, corpus: str, forbidden: list[str], canaries: list[str] | None = None,
+                 posting: str = "") -> list[str]:
+    """corpus = bank + base resumes (what is true for Ryan); posting = the job posting's text."""
+    problems = claim_problems(text, corpus, posting)
     for term in forbidden:
         if re.search(rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])", text, re.I if term.islower() else 0):
             problems.append(f'forbidden term "{term}"')
@@ -209,7 +245,8 @@ def write(cfg: Config, claude: str, job, questions: list[str], cover: bool, env:
                              "AI-written ones): write these yourself."]}
     pf = load_project(cfg)
     post = job.folder / "posting.md"
-    corpus = pf.corpus + "\n" + (post.read_text(encoding="utf-8", errors="replace") if post.exists() else "")
+    posting = post.read_text(encoding="utf-8", errors="replace") if post.exists() else ""
+    others = Store(cfg).company_names() if cover else []
     system = _system_file(cfg)
     fix, answers, letter, problems = "", [], "", []
     for attempt in range(2):
@@ -220,11 +257,11 @@ def write(cfg: Config, claude: str, job, questions: list[str], cover: bool, env:
         answers, letter = parse(text, len(questions))
         problems = []
         for i, a in enumerate(answers):
-            problems += [f"answer {i + 1}: {p}" for p in check_answer(a, corpus, cfg.forbidden_terms, canaries)]
+            problems += [f"answer {i + 1}: {p}" for p in check_answer(a, pf.corpus, cfg.forbidden_terms, canaries, posting)]
         if cover:
-            cp = check_answer(letter, corpus, cfg.forbidden_terms, canaries)
-            if letter and job.company.split()[0].lower() not in letter.lower():
-                cp.append(f"never names {job.company}")
+            cp = check_answer(letter, pf.corpus, cfg.forbidden_terms, canaries, posting)
+            if letter:
+                cp += checks.company_problems(letter, job.company, posting, others, pf.corpus)
             words = len(re.findall(r"[A-Za-z0-9'’-]+", letter))
             if words > 200:
                 cp.append(f"{words} words; keep it under 200")
