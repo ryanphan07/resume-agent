@@ -560,6 +560,21 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   everything after a comma is dropped.
 - Drafts and contacts saved earlier keep their old address; check an unsent one before you send it.
 
+**v9.24: Web research no longer sees your bank or resume, and a failed call is never saved**
+- Prep guides now take two Claude calls. The first (Sonnet) searches the web and is given only the company, role,
+  round, and assessment platform. The second (Opus) has your bank, stories, resume, the posting, and the employer's
+  email, and no web access. Before, one call had both, so text hidden in a page or an email could have asked it to
+  send your data somewhere. One thing is left: Claude Code itself tells every call your Claude account's email
+  address, and has no documented setting to turn that off. The sections and sources of the guide are the same; the
+  cost is one extra Sonnet call.
+- When Claude returns an error or nothing, coaching commands (`referral`, `thankyou`, `outreach`, `negotiate`, reply
+  drafts, and so on) try once more, then stop and say so. A timeout stops at once. Before, the error text was saved
+  as if it were the result.
+- If `stories` fails, your previous story bank is put back.
+- One new generated file, `jobs\research_system.md`, with nothing personal in it. Guides you already have stay. Worth
+  a quick look once: search your old `referral.md` files and `data\story_bank.md` for "API Error" or "[timed out]",
+  and run `referral` or `stories` again where you find it.
+
 **v9.21: Two runs at once lose nothing**
 - The night job, autopilot and a command you type can now run at the same time. Changes to the job list, the applied
   list and the other files in `jobs\` take turns through one lock file, `jobs\.lock`, held only for the save itself. If
@@ -655,9 +670,10 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 **v9.2: interviews and online assessments** (and: the agent moves to a private GitHub repo; `agentupdate`)
 - Automatic: when the hourly inbox check files an email as Online Assessment, Recruiter Screen, Technical, or Final
   (or you set that status in the Sheet), it goes on a calendar (`interviews`) with the OA platform, deadline, or
-  interview time read from the email. Within the hour, Claude (Opus, with web research) writes a prep guide into
-  the job's folder and your phone gets a ping. The guide covers: how the company hires new grads, this round's
-  format (for OAs: platform, question count, time, scoring, proctoring), what people report being asked (Glassdoor,
+  interview time read from the email. Within the hour, one Claude call (Sonnet) researches the company on the web,
+  knowing only the company, role, round, and platform; a second (Opus, no web access) writes a prep guide from those
+  notes and your bank into the job's folder, and your phone gets a ping. The guide covers: how the company hires new
+  grads, this round's format (for OAs: platform, question count, time, scoring, proctoring), what people report being asked (Glassdoor,
   LeetCode Discuss, Reddit, Blind, company pages; each fact with its source and how often it comes up), advice from
   people who did it, your intro / "why us" / answers from your story bank, weak spots, a day-by-day practice plan
   to the date, a day-of checklist, and questions to ask. It uses formats and patterns, never leaked test content.
