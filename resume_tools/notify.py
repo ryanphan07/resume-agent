@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 from .data import Config
+from .store import locks_jobs, write_atomic
 
 SERVER = "https://ntfy.sh"
 
@@ -29,12 +30,13 @@ def conf(cfg: Config) -> dict:
         return {}
 
 
+@locks_jobs
 def setup(cfg: Config) -> dict:
     c = conf(cfg)
     if not c.get("topic"):
         c = {"topic": "ra-" + secrets.token_urlsafe(18).replace("_", "x").replace("-", "y").lower(),
              "server": SERVER}
-        path(cfg).write_text(json.dumps(c), encoding="utf-8")
+        write_atomic(path(cfg), json.dumps(c))
     return c
 
 

@@ -36,6 +36,7 @@ def main() -> int:
         return 0
     try:
         from resume_tools.data import load_config
+        from resume_tools.store import write_atomic
         cfg = load_config()
         budget = int(getattr(cfg, "shot_budget", 0) or 12)
         state_p = cfg.jobs_dir / ".shot_state.json"
@@ -55,7 +56,7 @@ def main() -> int:
                 "truly can't be handled without seeing it, ask Ryan to fill that one field.")}}))
         return 0
     state["used"] += n
-    state_p.write_text(json.dumps(state), encoding="utf-8")
+    write_atomic(state_p, json.dumps(state))
     return 0
 
 

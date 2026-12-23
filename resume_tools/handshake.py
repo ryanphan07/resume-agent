@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from .data import Config, company_key
+from .store import locks_jobs, write_atomic
 
 BASE = "https://app.joinhandshake.com"
 JOB_URL = re.compile(r"joinhandshake\.com/(?:stu/)?(?:jobs|job-search)/(\d+)", re.I)
@@ -84,6 +85,7 @@ def _location(item: dict) -> list[str]:
     return [loc] if loc else []
 
 
+@locks_jobs
 def ingest(cfg: Config, items: list[dict]) -> dict:
     """Save cards and job pages sent by the userscript. Returns counts."""
     lp, pdir, ap = _paths(cfg)
@@ -103,7 +105,7 @@ def ingest(cfg: Config, items: list[dict]) -> dict:
             for k in ("location", "pay", "type", "posted", "deadline", "workauth", "industry"):
                 if it.get(k):
                     head.append(f"{k.title()}: {it[k]}")
-            (pdir / f"{jid}.md").write_text("\n".join(head) + "\n\n" + desc[:20000] + "\n", encoding="utf-8")
+            write_atomic(pdir / f"{jid}.md", "\n".join(head) + "\n\n" + desc[:20000] + "\n")
             described += 1
         has_desc = (pdir / f"{jid}.md").exists()
         ts = old.get("date_posted") or posted_ts(str(it.get("posted") or it.get("age") or ""), now)
@@ -124,8 +126,8 @@ def ingest(cfg: Config, items: list[dict]) -> dict:
             alumni[key] = {"company": company, "people": merged[:30], "job": canonical(jid), "seen": now}
     cutoff = now - KEEP_DAYS * 86400
     keep = [x for x in listings.values() if (x.get("date_posted") or 0) > cutoff or (x.get("_seen") or 0) > now - 7 * 86400]
-    lp.write_text(json.dumps(keep), encoding="utf-8")
-    ap.write_text(json.dumps(alumni, indent=1), encoding="utf-8")
+    write_atomic(lp, json.dumps(keep))
+    write_atomic(ap, json.dumps(alumni, indent=1))
     return {"new": new, "described": described, "total": len(keep)}
 
 
