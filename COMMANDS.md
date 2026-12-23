@@ -37,7 +37,7 @@ call; **yes** = more usage.
 | `practice` | Today's two coding problems; `practice done 1 --mins 25 [--hint\|--failed]`; `practice stats` | none |
 | `questions [Company]` | Every question you've been asked, from your debriefs | none |
 | `jobweek` | This week at a glance: applications, what moved, follow-ups due | none |
-| `interviewprep <Company> [--stage "Online Assessment"]` | A researched prep guide now (normally automatic when the email arrives): the company's process, what people report being asked, the OA format, your answers, a day-by-day plan, a day-of checklist, with sources | moderate (Opus with web research) |
+| `interviewprep <Company> [--stage "Online Assessment"]` | A researched prep guide now (normally automatic when the email arrives): the company's process, what people report being asked, the OA format, your answers, a day-by-day plan, a day-of checklist, with sources | moderate (Sonnet for web research, then Opus) |
 
 ### Keys at the kitpilot prompt
 
