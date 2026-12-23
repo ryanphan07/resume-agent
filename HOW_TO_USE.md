@@ -36,10 +36,17 @@ as before; set `unsupported_forms = "claude"` to have Claude fill those (much mo
    ("connect to an external service", used only to send those short alerts) and switches the inbox check from
    daily to hourly, so a recruiter email reaches your phone within the hour even when the PC is off.
 3. Re-run `setup.ps1` (it skips finished steps): it replaces the 4-hourly priority check with an hourly check.
-4. Set `availability` in `config.toml` to when you can take calls (for example `["Mon-Fri 13:00-17:00"]`).
+4. Set `availability` in `config.toml` to when you can take calls (for example `["Mon-Fri 13:00-17:00"]`). Each
+   entry is days, then a time range. Days: `Mon` or `Monday`, ranges like `Mon-Fri` or `Sat-Mon`, comma lists like
+   `Mon,Wed`, `weekdays`, or `daily`. Times: `13:00-17:00`, `13-17`, `1pm-5pm`, `1:30pm-5pm`, `1-5pm`, `9-5pm`
+   (9am to 5pm). Put nothing else in the entry, such as a time zone.
 
 When a recruiter writes, `replies` (and kitpilot's first line) shows a drafted answer in `jobs\replies\`: interview
-requests get three time windows from your `availability`; online assessments get a "will finish by" date three days
+requests get up to three time windows from your `availability`, one per day, starting the day after tomorrow.
+Interviews booked in your calendar are left out (from 30 minutes before to 90 minutes after; the whole day for a
+final round), and so are free stretches under an hour and January 1, July 4, Thanksgiving and December 25. If nothing
+is left, the draft asks which times work for them. An `availability` entry that can't be read is named in a note
+under the draft (delete the note before you send). Online assessments get a "will finish by" date three days
 out; questions are answered only from your bank and saved answers; offers get a thank-you that asks for the written
 details and timeline (no accepting or negotiating in that email). Read it, edit it, send it from Gmail yourself,
 then `replies --done <n>`. Nothing is ever sent for you.
@@ -540,6 +547,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.27: reply drafts only offer times you're really free**
+- Interviews already in your calendar (`jobs\interviews.json`) and January 1, July 4, Thanksgiving and December 25 are
+  no longer offered.
+- `availability` accepts `Mon-Fri 1pm-5pm`, full day names, `weekdays`, `daily` and comma lists. An entry that can't be
+  read is named under the draft instead of being dropped without a word or crashing `replies`.
+- With no free time to offer, the draft asks the recruiter which times work.
 
 **v9.13: Qwen4 as the local model, and fail-safes around it**
 - The local model is now Qwen4-35B-A3B (UD-IQ4_XS) on llama.cpp b13042, with Qwen3.5-9B as the fallback. The old
