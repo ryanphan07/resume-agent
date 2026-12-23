@@ -234,8 +234,10 @@ def write(cfg: Config, claude: str, job, questions: list[str], cover: bool, env:
         fix = "\n".join(f"- {p}" for p in problems)
         if attempt == 0:
             log(f"   Fixing: {'; '.join(problems)[:200]}")
+    failed = {q: "; ".join(p.split(": ", 1)[1] for p in problems if p.startswith(f"answer {i}: "))
+              for i, q in enumerate(questions, 1)}
     return {"answers": list(zip(questions, answers)), "cover": letter, "problems": problems, "limit": False,
-            "policy": False}
+            "policy": False, "failed": {q: why for q, why in failed.items() if why}}
 
 
 def save_answers(job, pairs: list[tuple[str, str]]) -> None:

@@ -43,7 +43,7 @@ call; **yes** = more usage.
 
 | Key | Does |
 |---|---|
-| *(nothing)* | With autofill, submitting on the page is enough: kitpilot sees the confirmation, records it, and opens the next job |
+| *(nothing)* | With autofill, submitting on the page is enough: kitpilot sees the confirmation, records it, and opens the next job. It only counts a confirmation from this job's page; if it says it can't match one, press Enter |
 | **Enter** | You submitted (for sites autofill doesn't handle): records it, moves to the next job |
 | **w** | Writes an answer to the question on your clipboard (copy it from the form first); the answer goes back on your clipboard |
 | **v** | Writes a cover letter (PDF to upload + text for paste boxes) |
@@ -79,7 +79,7 @@ call; **yes** = more usage.
 | `python -m resume_tools inbox --list` | Unclear emails waiting for you (no new Gmail check) | none |
 | `python -m resume_tools inbox --resolve <n> "<Status>" ["<Company>"]` | Set a status from unclear email n | none |
 | `python -m resume_tools inbox --dismiss <n>` | Mark unclear email n as nothing to do | none |
-| `done` | Records the current job as applied (kitpilot does this when you press Enter) | none |
+| `done` | Records the current job as applied (kitpilot does this when you press Enter). If `applied.csv` is open in Excel, nothing is recorded: close it and run `done` again | none |
 | `python -m resume_tools sheet sync` | Sends updates that couldn't reach the Sheet earlier | none |
 | `python -m resume_tools sheet pull` | Picks up rows you added in the Sheet by hand | none |
 
