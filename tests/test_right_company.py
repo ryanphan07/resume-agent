@@ -13,7 +13,7 @@ import pytest
 
 from resume_tools import checks, cli as agent, writer
 from resume_tools.sheet import Sheet, SheetError
-from resume_tools.store import Store
+from resume_tools.store import Store, try_locked
 
 from conftest import edit, source_report
 from test_autofill_plan import make_job, stub_claude
@@ -240,6 +240,16 @@ def test_resolving_one_match_sends_its_id(cfg, monkeypatch):
     agent.main(["inbox", "--resolve", "1", "Rejected"])
     assert [(c["company"], c["id"]) for c in calls if c["action"] == "update"] == [("Stripe", "id0")]
     assert calls[-1]["action"] == "inbox_done"
+
+
+def test_resolving_while_another_run_sends_keeps_the_email(cfg, monkeypatch):
+    apply_to(cfg, "Stripe")
+    calls = connected_sheet(cfg, monkeypatch)
+    with try_locked(Sheet(Store(cfg)).sender_p), pytest.raises(SystemExit) as e:
+        agent.main(["inbox", "--resolve", "1", "Rejected"])
+    assert "The email stays in the list" in str(e.value.code)
+    assert "inbox_done" not in [c["action"] for c in calls]
+    assert [x["action"] for x in Sheet(Store(cfg)).pending()] == ["update"]
 
 
 # ------------------------------------------------------------------ done records the job Ryan means

@@ -5,10 +5,15 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import os
 import re
+import sys
+import threading
 import time
+from contextlib import contextmanager
+from functools import wraps
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta, datetime
 from pathlib import Path
@@ -21,6 +26,134 @@ QUEUE_FIELDS = ["id", "score", "company", "role", "location", "url", "base_hint"
 APPLIED_FIELDS = ["id", "date_applied", "company", "role", "location", "url", "base", "cover_letter", "folder",
                   "source", "status", "mode", "date_posted", "lag_days"]
 STEPS = ["posting", "resume", "application", "submitted"]
+
+
+# ------------------------------------------------------------------ one writer at a time
+# The night job, autopilot and a typed command can all run at once. Whoever reads a file under jobs/, changes it and
+# writes it back does so inside locked(), and every rewrite goes through write_atomic(). The lock is for that short
+# step only: never hold it while Claude, the network or a form is running.
+LOCK_NAME = ".lock"
+LOCK_TIMEOUT = 20.0
+REPLACE_TIMEOUT = 5.0  # Windows refuses to replace a file another program has open; readers let go quickly
+
+if os.name == "nt":
+    import msvcrt
+
+    def _try_lock(f) -> bool:
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
+    def _unlock(f) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _try_lock(f) -> bool:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+    def _unlock(f) -> None:
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+class LockTimeout(SystemExit):
+    """A SystemExit, so it stops the command with its message and no "skip this step" handler swallows it."""
+
+    def __init__(self, path: Path):
+        super().__init__(f"Another run has been holding {path} for {LOCK_TIMEOUT:g} seconds, so nothing was "
+                         "changed. Let it finish (or close it), then run this again.")
+
+
+_threads = threading.RLock()  # threads of this process take turns here; the file lock is between processes
+_depth: dict[str, int] = {}  # lock path -> how many locked() blocks this process is inside
+
+
+@contextmanager
+def locked(jobs_dir: Path):
+    """Hold the one lock for everything under jobs/. Safe to nest inside itself."""
+    path = Path(jobs_dir) / LOCK_NAME
+    deadline = time.monotonic() + LOCK_TIMEOUT
+    if not _threads.acquire(timeout=LOCK_TIMEOUT):
+        raise LockTimeout(path)
+    try:
+        key = os.path.abspath(path)
+        if _depth.get(key):
+            _depth[key] += 1
+            try:
+                yield
+            finally:
+                _depth[key] -= 1
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a+b") as f:
+            while not _try_lock(f):
+                if time.monotonic() >= deadline:
+                    raise LockTimeout(path)
+                time.sleep(0.02)
+            _depth[key] = 1
+            try:
+                yield
+            finally:
+                del _depth[key]
+                _unlock(f)
+    finally:
+        _threads.release()
+
+
+def locks_jobs(fn):
+    """For fn(cfg, ...) that reads a file under jobs/, changes it and writes it back, with nothing slow in between."""
+    @wraps(fn)
+    def run(cfg, *args, **kwargs):
+        with locked(cfg.jobs_dir):
+            return fn(cfg, *args, **kwargs)
+    return run
+
+
+@contextmanager
+def try_locked(path: Path):
+    """Yield True while holding `path`, or False at once if another run holds it. The system lets go of it when a
+    run dies, so it also tells whether that run is still alive. Nothing ever waits on it."""
+    with open(path, "a+b") as f:
+        got = _try_lock(f)
+        try:
+            yield got
+        finally:
+            if got:
+                _unlock(f)
+
+
+def replace_file(src: Path, dst: Path) -> None:
+    """os.replace, waiting out a reader that has the file open (Windows)."""
+    deadline = time.monotonic() + REPLACE_TIMEOUT
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
+def write_atomic(p: Path, text: str, newline: str | None = None) -> None:
+    """Write a temporary file beside p, then replace p with it: a crash never leaves a half-written file."""
+    p = Path(os.path.realpath(p))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")  # two runs never share one
+    try:
+        with open(tmp, "w", encoding="utf-8", newline=newline) as f:
+            f.write(text)
+        replace_file(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------ ids
@@ -48,10 +181,13 @@ def effective_score(r: dict) -> float:
     return _score(r) - age_penalty(r)
 
 
+JOB_PARAMS = ("pid", "job", "req", "jobid", "reqid", "requisitionid")  # name the job on some sites; any case
+
+
 def norm_url(url: str) -> str:
     u = urlparse(url.strip())
     q = parse_qs(u.query)
-    keep = {k: q[k] for k in ("gh_jid", "jobId", "jid", "id", "token") if k in q}
+    keep = {k: v for k, v in q.items() if k in ("gh_jid", "jobId", "jid", "id", "token") or k.lower() in JOB_PARAMS}
     path = re.sub(r"/(application|apply)/?$", "", u.path.rstrip("/"))
     return f"{u.netloc.lower().removeprefix('www.')}{path}" + ("?" + "&".join(f"{k}={v[0]}" for k, v in sorted(keep.items())) if keep else "")
 
@@ -74,14 +210,22 @@ def _read_csv(p: Path) -> list[dict]:
 
 
 def _write_csv(p: Path, fields: list[str], rows: list[dict]) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k, "") for k in fields})
-    tmp.replace(p)  # atomic: a crash never leaves a half-written file
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    w.writeheader()
+    for r in rows:
+        w.writerow({k: r.get(k, "") for k in fields})
+    write_atomic(p, buf.getvalue(), newline="")
+
+
+# ------------------------------------------------------------------ job.json
+def _read_job(p: Path) -> dict | None:
+    """job.json as a dict, or None if it's damaged (cut off, not JSON, or missing what a job needs)."""
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and all(k in d for k in ("id", "company", "role")) else None
 
 
 class Store:
@@ -101,10 +245,13 @@ class Store:
     other_pointer_p = property(lambda s: s.dir / ("current.json" if os.environ.get("RESUME_AGENT_POINTER", "current") != "current" else "prep.json"))
     postings_dir = property(lambda s: s.dir / "postings")
 
+    def locked(self):
+        return locked(self.dir)
+
     # ---------------- history
     def log(self, event: str, **rec) -> None:
         rec = {"time": datetime.now().isoformat(timespec="seconds"), "event": event, **rec}
-        with open(self.history_p, "a", encoding="utf-8") as f:
+        with self.locked(), open(self.history_p, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
 
     def history(self) -> list[dict]:
@@ -121,12 +268,27 @@ class Store:
     def skipped_ids(self) -> set[str]:
         return {h["id"] for h in self.history() if h.get("event") == "skipped" and h.get("id")}
 
+    def skipped_urls(self) -> set[str]:
+        """norm_url of every skipped link (matches a job whose id was made before norm_url kept pid=, job=, req=)."""
+        return {norm_url(h["url"]) for h in self.history() if h.get("event") == "skipped" and h.get("url")}
+
+    def stored_id(self, url: str) -> str:
+        """The id this link is already stored under (queue, applied list or a job folder), or ''. Ids are never
+        recomputed: a link with pid=, job= or req= saved before norm_url kept those keeps the id it got then."""
+        if not url:
+            return ""
+        n = norm_url(url)
+        rows = self.queue() + self.applied()
+        rows += [d for meta in self.cfg.resumes_dir.glob("*/job.json") if (d := _read_job(meta))]
+        return next((r["id"] for r in rows if r.get("id") and r.get("url") and norm_url(r["url"]) == n), "")
+
     # ---------------- queue
     def queue(self) -> list[dict]:
         """Queue rows, best first by effective score (score minus an age penalty, so stale jobs sink)."""
         rows = _read_csv(self.queue_p)
         if any(_score(r) > 50 for r in rows):
-            rows = self._rescale(rows)
+            with self.locked():
+                rows = self._rescale(_read_csv(self.queue_p))
         rows.sort(key=lambda r: -effective_score(r))
         return rows
 
@@ -141,26 +303,41 @@ class Store:
         return rows
 
     def save_queue(self, rows: list[dict]) -> None:
-        _write_csv(self.queue_p, QUEUE_FIELDS, rows)
+        """Replace the whole list. To change what's there, use edit_queue() so no other run's change is lost."""
+        with self.locked():
+            _write_csv(self.queue_p, QUEUE_FIELDS, rows)
+
+    @contextmanager
+    def edit_queue(self):
+        """The queue rows, read inside the lock; the list as the block leaves it is saved."""
+        with self.locked():
+            rows = self.queue()
+            yield rows
+            self.save_queue(rows)
 
     def add_to_queue(self, row: dict, top: bool = False) -> bool:
-        rows = self.queue()
-        row.setdefault("id", job_id(row.get("url", ""), row.get("company", ""), row.get("role", "")))
-        if any(r["id"] == row["id"] for r in rows) or self.is_applied(row["id"], row.get("url", "")):
-            return False
-        row.setdefault("date_added", date.today().isoformat())
-        if top:
-            row["score"] = str(round(max([effective_score(r) for r in rows] + [0]) + 1 + age_penalty(row), 2))
-        rows.append(row)
-        self.save_queue(rows)
-        return True
+        with self.locked():
+            rows = self.queue()
+            url = row.get("url", "")
+            row.setdefault("id", job_id(url, row.get("company", ""), row.get("role", "")))
+            n = norm_url(url) if url else None
+            if any(r["id"] == row["id"] or (n and r.get("url") and norm_url(r["url"]) == n) for r in rows) \
+                    or self.is_applied(row["id"], url):
+                return False
+            row.setdefault("date_added", date.today().isoformat())
+            if top:
+                row["score"] = str(round(max([effective_score(r) for r in rows] + [0]) + 1 + age_penalty(row), 2))
+            rows.append(row)
+            self.save_queue(rows)
+            return True
 
     def remove_from_queue(self, jid: str) -> dict | None:
-        rows = self.queue()
-        hit = next((r for r in rows if r["id"] == jid), None)
-        if hit:
-            self.save_queue([r for r in rows if r["id"] != jid])
-        return hit
+        with self.locked():
+            rows = self.queue()
+            hit = next((r for r in rows if r["id"] == jid), None)
+            if hit:
+                self.save_queue([r for r in rows if r["id"] != jid])
+            return hit
 
     # ---------------- applied
     def applied(self) -> list[dict]:
@@ -175,15 +352,20 @@ class Store:
         return sorted({r["company"] for r in self.queue() + self.applied() if r.get("company")})
 
     def add_applied(self, row: dict) -> bool:
-        rows = self.applied()
-        if any(r["id"] == row["id"] for r in rows):
-            return False
-        rows.append(row)
-        _write_csv(self.applied_p, APPLIED_FIELDS, rows)
-        return True
+        with self.locked():
+            rows = self.applied()
+            if any(r["id"] == row["id"] for r in rows):
+                return False
+            rows.append(row)
+            _write_csv(self.applied_p, APPLIED_FIELDS, rows)
+            return True
 
     def replace_applied(self, rows: list[dict]) -> None:
-        _write_csv(self.applied_p, APPLIED_FIELDS, rows)
+        """Save changed rows. Nothing ever removes an application, so one another run recorded since `rows` was
+        read is kept."""
+        with self.locked():
+            have = {r["id"] for r in rows}
+            _write_csv(self.applied_p, APPLIED_FIELDS, rows + [r for r in self.applied() if r["id"] not in have])
 
     def prior_applications(self, company: str) -> list[dict]:
         return [r for r in self.applied() if same_company(r.get("company", ""), company)]
@@ -213,14 +395,14 @@ class Store:
         return out
 
     # ---------------- current job + job folders
-    def current(self) -> dict | None:
+    def current(self) -> "Job | None":
         if not self.current_p.exists():
             return None
         try:
             cur = json.loads(self.current_p.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             return None
-        job = self.load_job(Path(cur["folder"]))
+        job = self.load_job(Path(cur["folder"]))  # a damaged job.json: it says so, and there's no current job
         return job if job and job.status == "in_progress" else None
 
     def busy_elsewhere(self) -> str:
@@ -235,32 +417,35 @@ class Store:
         if job is None:
             self.current_p.unlink(missing_ok=True)
         else:
-            self.current_p.write_text(json.dumps({"id": job.id, "folder": str(job.folder)}), encoding="utf-8")
+            write_atomic(self.current_p, json.dumps({"id": job.id, "folder": str(job.folder)}))
 
     def job_folder(self, company: str, role: str, jid: str) -> Path:
         base = self.cfg.resumes_dir / slug(company)
         for cand in (base, self.cfg.resumes_dir / f"{slug(company)}_{slug(role, 30)}",
                      self.cfg.resumes_dir / f"{slug(company)}_{slug(role, 30)}_{jid[:4]}"):
             meta = cand / "job.json"
-            if not cand.exists() or not meta.exists() or json.loads(meta.read_text(encoding="utf-8")).get("id") == jid:
+            if not cand.exists() or not meta.exists() or (_read_job(meta) or {}).get("id") == jid:
                 return cand
+        if (base / "job.json").exists() and _read_job(base / "job.json") is None:
+            return self.cfg.resumes_dir / f"{slug(company)}_{slug(role, 30)}_{jid}"  # never over a damaged one
         return base
 
     def load_job(self, folder: Path) -> "Job | None":
         p = folder / "job.json"
         if not p.exists():
             return None
-        d = json.loads(p.read_text(encoding="utf-8"))
+        d = _read_job(p)
+        if d is None:
+            print(f"WARNING: {p} is damaged and can't be read, so that job is ignored. The file is left as it is; "
+                  "fix or delete it.", file=sys.stderr)
+            return None
         d["folder"] = folder
         return Job(**{k: v for k, v in d.items() if k in Job.__dataclass_fields__})
 
     def find_job(self, jid: str) -> "Job | None":
         for meta in self.cfg.resumes_dir.glob("*/job.json"):
-            try:
-                if json.loads(meta.read_text(encoding="utf-8")).get("id") == jid:
-                    return self.load_job(meta.parent)
-            except json.JSONDecodeError:
-                continue
+            if (_read_job(meta) or {}).get("id") == jid:
+                return self.load_job(meta.parent)
         return None
 
 
@@ -305,4 +490,4 @@ class Job:
         self.folder.mkdir(parents=True, exist_ok=True)
         d = asdict(self)
         d["folder"] = str(self.folder)
-        (self.folder / "job.json").write_text(json.dumps(d, indent=1), encoding="utf-8")
+        write_atomic(self.folder / "job.json", json.dumps(d, indent=1))
