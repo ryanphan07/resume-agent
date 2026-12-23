@@ -25,11 +25,30 @@ BAY_AREA = [
     "San Jose", "Santa Clara", "Sunnyvale", "Mountain View", "Palo Alto", "East Palo Alto", "Menlo Park",
     "Redwood City", "San Mateo", "Foster City", "Cupertino", "Milpitas", "Fremont", "Newark", "Hayward",
     "Burlingame", "San Carlos", "San Bruno", "Belmont", "Brisbane", "Los Altos", "Los Gatos", "Campbell",
-    "Pleasanton", "Livermore", "Walnut Creek", "San Ramon", "Dublin, CA", "Bay Area", "Santa Cruz",
+    "Pleasanton", "Livermore", "Walnut Creek", "San Ramon", "Dublin", "Bay Area", "Santa Cruz",
 ]
 OTHER_CA = ["Los Angeles", "LA", "San Diego", "Irvine", "Sacramento", "Santa Monica", "Pasadena", "El Segundo",
             "Culver City", "Long Beach", "Torrance", "Carlsbad", "Davis", "Santa Barbara", "Riverside", "Fresno",
-            "Folsom", "Roseville", "Rancho Cordova", "McClellan Park", ", CA", "California"]
+            "Folsom", "Roseville", "Rancho Cordova", "McClellan Park", "California"]
+
+# These count whatever follows them ("SF, NY"). Other names don't when the region next to them is somewhere else.
+ALWAYS_CA = {"SF", "San Francisco", "South SF", "South San Francisco", "Bay Area", "Los Angeles", "San Diego"}
+_PROVINCES = "AB BC MB NB NL NS NT NU ON PE QC SK YT"
+_CODES = ("AL AK AZ AR CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR "
+          "PA RI SC SD TN TX UT VT VA WA WV WI WY DC " + _PROVINCES).replace(" ", "|")
+# New York and Washington are left out on purpose: "Oakland, New York" is more often a list of two cities.
+_REGIONS = ("Alabama|Alaska|Arizona|Arkansas|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|"
+            "Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|"
+            "Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|North Carolina|North Dakota|Ohio|"
+            "Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|"
+            "Virginia|West Virginia|Wisconsin|Wyoming|Australia|Queensland|Costa Rica|Canada|Mexico|Ireland|India|"
+            "Philippines|United Kingdom|UK|England")
+_NO_LETTER_BEFORE, _NO_LETTER_AFTER = r"(?<![^\W\d_])", r"(?![^\W\d_])"
+ELSEWHERE_AFTER = re.compile(rf"\s*[,(]\s*(?:{_CODES}|{_REGIONS}){_NO_LETTER_AFTER}")
+ELSEWHERE_BEFORE = re.compile(rf"{_NO_LETTER_BEFORE}USA?[\s,\-]+(?:{_CODES})[\s,\-]+$")
+# "CA" on its own is California, except right after a Canadian province ("Toronto, ON, CA" is Canada).
+CA_CODE = re.compile(rf"{_NO_LETTER_BEFORE}CA{_NO_LETTER_AFTER}")
+CANADA_BEFORE = re.compile(rf"{_NO_LETTER_BEFORE}(?:{_PROVINCES.replace(' ', '|')})[\s,\-]+$")
 
 TITLE_OK = re.compile(r"\b(software|swe|sde|developer|engineer|engineering|data|machine learning|ml|ai|backend|"
                       r"back-end|full[- ]?stack|platform|infrastructure|cloud|systems|devops|sre|reliability|"
@@ -68,12 +87,37 @@ class Candidate:
     posted_ts: float = 0.0
 
 
+def _names_city(city: str, place: str) -> bool:
+    """Whether this one place names that California city, and not its namesake somewhere else."""
+    pattern = _NO_LETTER_BEFORE + re.escape(city) + _NO_LETTER_AFTER
+    if city == "Dublin":  # Ireland and Ohio have one too, so it has to say California
+        pattern += rf"(?=\s*[,(]?\s*(?:CA|California){_NO_LETTER_AFTER})"
+    for m in re.finditer(pattern, place):
+        if city in ALWAYS_CA:
+            return True
+        if city == "LA" and m.start():  # after a comma it is Louisiana
+            continue
+        if not (ELSEWHERE_AFTER.match(place, m.end()) or ELSEWHERE_BEFORE.search(place[:m.start()])):
+            return True
+    return False
+
+
+def _place_score(place: str) -> float:
+    if any(_names_city(c, place) for c in BAY_AREA):
+        return 3.0
+    if any(_names_city(c, place) for c in OTHER_CA):
+        return 1.5
+    if any(not CANADA_BEFORE.search(place[:m.start()]) for m in CA_CODE.finditer(place)):
+        return 1.5
+    return 0.0
+
+
 def _loc_score(locs: list[str]) -> tuple[float, str]:
+    """The best score of any one place, and the locations joined as they are shown."""
     joined = "; ".join(locs)
-    if any(re.search(rf"(^|[\s;,]){re.escape(c)}\b", joined) for c in BAY_AREA):
-        return 3.0, joined
-    if any(re.search(rf"(^|[\s;,]){re.escape(c)}\b", joined) or c in joined for c in OTHER_CA):
-        return 1.5, joined
+    best = max(_place_score(p.strip()) for p in re.split(r"[;|/]", joined))
+    if best:
+        return best, joined
     if re.search(r"remote", joined, re.I) and re.search(r"US|United States|USA", joined):
         return 0.5, joined
     return 0.0, joined

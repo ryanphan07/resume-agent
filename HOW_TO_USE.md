@@ -559,6 +559,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.32: only California places count as California**
+- `findjobs` no longer ranks "Newark, NJ" or "Oakland, MI" as Bay Area, or "Pasadena, TX" or "Vancouver, BC, CA" as
+  California. It no longer drops Bay Area jobs written like "US-CA-Santa Clara".
+- A city with nothing after it ("Newark") still counts. A posting with several places gets the score of its best one.
+- Jobs already in `jobs\queue.csv` keep their score and are not removed. Look through your list once for
+  out-of-state rows and `/skip` them. Jobs that were dropped before, if still open and recent, can show up in your
+  next `/findjobs`.
+
 **v9.31: the job sweep loses no postings**
 - A company board, career site or VC board that doesn't answer (busy, blocked, down, or cut off by the time limit) is
   read again by the next sweep from where it was left, up to 30 days back. Before, the sweep moved on and those
