@@ -180,8 +180,9 @@ writes the parts that need writing:
   millions for a browser session. The bank goes in as a fixed system prompt so back-to-back calls reuse the cache.
   Questions your saved answers already cover (sponsorship, LinkedIn, salary...) are never sent to Claude.
 - **How it stays accurate:** only facts in the bank and the resume as sent; "describe a project" answers use the
-  bank's interview stories. Checked on your PC before you see them: every number must be in the bank or the posting,
-  no "Do not claim" terms, no cliches or em dashes, cover letter under 200 words and names the company. One
+  bank's interview stories. Checked on your PC before you see them: a number or tool must be in the bank, or in the
+  posting and used about the company (never in a sentence with "I", "my" or "we"); no "Do not claim" terms, no
+  cliches or em dashes; a cover letter is under 200 words, names the company in full and no other company. One
   automatic rewrite if anything fails; anything still off is printed for you to fix.
 - Custom-tier jobs already get these from the tailoring session, so nothing is written twice.
 - Outside kitpilot: `python -m resume_tools write --clipboard` (or `--question "..."`, `--cover`).
@@ -223,7 +224,7 @@ only when you'd rather not fill a long form yourself.
 | `python -m resume_tools write --clipboard` | Claude answers the question you copied (or `--question "..."`; `--cover` for a cover letter) for the current job, and puts the answer on your clipboard. |
 | `prepjobs 5` | The night job, now: fast resumes for every queued job (no Claude), then Claude custom-tailors up to 5 that need it. |
 | `checkinbox` | No Claude. Runs the Sheet's inbox check now (it also runs every morning by itself), lets the local model sort unclear emails, and lists what's left for you. `checkinbox --days 30` looks back 30 days. |
-| `track Stripe final round 2026-12-03` | No Claude. Updates one application from plain words: the company name first, then what happened (offer, rejected, OA, screen, technical, final, round 2, a date). |
+| `track Stripe final round 2026-12-03` | No Claude. Updates one application from plain words: the company name first, then what happened (offer, rejected, OA, screen, technical, final, round 2, a date). If it matches several applications, it lists them with their ids and changes nothing: run `python -m resume_tools sheet update <id> --status "<Status>"`. |
 | `referral Stripe` | Claude writes a LinkedIn connection note, a message for an engineer or alum asking for a referral, a recruiter message, and who to search for. Saved as `referral.md`; you send them. |
 | `interviewprep Stripe` | When an application reaches an interview: a one-page brief (likely questions with your best story for each, a 60-second intro, weak spots, questions to ask). Opens `interview_prep.md`. |
 | `contact add "Ana Lee" "Stripe" --how alum --role "SWE"` | No Claude. Track people who can refer you; `contact` lists them, `contact set <n> asked|replied|referred|declined|no-reply` updates. kitpilot reminds you when you know someone at the company, `referral` addresses messages to them, `followups` nudges unanswered asks. |
@@ -438,9 +439,10 @@ How it stays in sync:
 **Inbox tracking (no Claude).** The Sheet's own script reads Gmail every morning at about 7 AM, in Google's cloud
 (your PC can be off). Its permission is read-only, so it can't send, label, archive, or delete anything.
 - Clear cases update Status by themselves: the company is in the sender or subject, there's one application to
-  that company, and the email clearly says rejected, assessment (HackerRank, CodeSignal...), recruiter call,
+  that company (by its whole name), and the email clearly says rejected, assessment (HackerRank, CodeSignal...), recruiter call,
   technical interview, final round, or offer. Statuses only move forward (a rejection can come at any stage).
-  "Thanks for applying" confirmations are ignored.
+  "Thanks for applying" confirmations are ignored. An email that both thanks you for applying and reads like news (many
+  rejections open that way) goes to Inbox Review instead.
 - Anything less certain goes to the **Inbox Review** tab. `checkinbox` hands those to the local model on your PC; it
   applies only confident answers, never changes an application that already has an offer or was accepted, rejected,
   or withdrawn, and lists the rest for you (`inbox --resolve <n> "<Status>"` or `inbox --dismiss <n>`).
@@ -555,6 +557,21 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your own `cap` or `limit` now really replaces the shipped one for that company.
 - Your files are not rewritten. Run `jobstatus` once and fix any line it names.
 
+**v9.24: Web research no longer sees your bank or resume, and a failed call is never saved**
+- Prep guides now take two Claude calls. The first (Sonnet) searches the web and is given only the company, role,
+  round, and assessment platform. The second (Opus) has your bank, stories, resume, the posting, and the employer's
+  email, and no web access. Before, one call had both, so text hidden in a page or an email could have asked it to
+  send your data somewhere. One thing is left: Claude Code itself tells every call your Claude account's email
+  address, and has no documented setting to turn that off. The sections and sources of the guide are the same; the
+  cost is one extra Sonnet call.
+- When Claude returns an error or nothing, coaching commands (`referral`, `thankyou`, `outreach`, `negotiate`, reply
+  drafts, and so on) try once more, then stop and say so. A timeout stops at once. Before, the error text was saved
+  as if it were the result.
+- If `stories` fails, your previous story bank is put back.
+- One new generated file, `jobs\research_system.md`, with nothing personal in it. Guides you already have stay. Worth
+  a quick look once: search your old `referral.md` files and `data\story_bank.md` for "API Error" or "[timed out]",
+  and run `referral` or `stories` again where you find it.
+
 **v9.22: Dropdowns never pick a neighbouring or opposite answer**
 - Autofill no longer picks the option that shares the most words with your saved answer. That could choose "I am a
   protected veteran" for "I am not a protected veteran", or another campus of your university.
@@ -574,6 +591,24 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   one job. Jobs already stored keep their ids.
 - A sign-in page is no longer read as a job posting, and "when applications are closed" in an FAQ no longer marks a
   posting as closed.
+
+**v9.20: Letters, answers and statuses hit the right company**
+- A cover letter has to name the company in full ("the" no longer passes for The Trade Desk, or "metadata" for Meta).
+  A legal ending such as Inc or Labs can be left off only if the posting leaves it off. Naming another company from
+  your job or applied list is an error unless the posting or your bank names it.
+- Drafted answers: a number or common tool that only the posting has can't appear in a sentence about your own work
+  ("I", "my", "we"). A year has to be in your bank, a base resume, or the posting.
+- Resume check: skills match as whole words ("R" and "Java" no longer pass inside other words), and every title,
+  employer, and date under Experience and Education must match a base resume. Kubernetes and Terraform joined the
+  common-tools list.
+- Statuses: `sheet update`, `track`, `inbox --resolve`, the inbox scan, and the Sheet itself match a company by its
+  whole name. When several applications match, nothing changes and you get their ids to pick from. An email that
+  thanks you for applying and also reads like a rejection goes to Inbox Review, and "unable to extend you an offer"
+  is no longer read as an offer.
+- `done --company X` while another company's job is open records nothing and says how to record each.
+- Run `updatesheet` once after `agentupdate`: the Sheet's script changed. Your `data\` and `jobs\` files are
+  unchanged. A resume tailored earlier can fail a re-check if it words a skill or heading differently from your bank
+  and base resumes.
 
 **v9.13: Qwen4 as the local model, and fail-safes around it**
 - The local model is now Qwen4-35B-A3B (UD-IQ4_XS) on llama.cpp b13042, with Qwen3.5-9B as the fallback. The old
@@ -656,9 +691,10 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 **v9.2: interviews and online assessments** (and: the agent moves to a private GitHub repo; `agentupdate`)
 - Automatic: when the hourly inbox check files an email as Online Assessment, Recruiter Screen, Technical, or Final
   (or you set that status in the Sheet), it goes on a calendar (`interviews`) with the OA platform, deadline, or
-  interview time read from the email. Within the hour, Claude (Opus, with web research) writes a prep guide into
-  the job's folder and your phone gets a ping. The guide covers: how the company hires new grads, this round's
-  format (for OAs: platform, question count, time, scoring, proctoring), what people report being asked (Glassdoor,
+  interview time read from the email. Within the hour, one Claude call (Sonnet) researches the company on the web,
+  knowing only the company, role, round, and platform; a second (Opus, no web access) writes a prep guide from those
+  notes and your bank into the job's folder, and your phone gets a ping. The guide covers: how the company hires new
+  grads, this round's format (for OAs: platform, question count, time, scoring, proctoring), what people report being asked (Glassdoor,
   LeetCode Discuss, Reddit, Blind, company pages; each fact with its source and how often it comes up), advice from
   people who did it, your intro / "why us" / answers from your story bank, weak spots, a day-by-day practice plan
   to the date, a day-of checklist, and questions to ask. It uses formats and patterns, never leaked test content.

@@ -220,14 +220,27 @@ function upsert_(ss, row) {
   return {row: r, created: created};
 }
 
+// Which of rows ({id, company}) a change for company is about: whole names only ("Block" is not "Blockchain.com").
+// With an id that wasn't found, only a row without a Job ID (typed into the sheet by hand) can be meant.
+function sameName_(rows, id, company) {
+  const key = key_(company), found = [];
+  rows.forEach((row, i) => { if (key && key_(row.company) === key && !(id && row.id)) found.push(i); });
+  return found;
+}
+
 function update_(ss, req) {
   const sh = ss.getSheetByName(APPS);
   let r = findRow_(sh, req.id);
   if (!r && req.company) {
     const n = sh.getLastRow() - 1;
-    const comps = n > 0 ? sh.getRange(2, COL['Company'], n, 1).getValues() : [];
-    const key = String(req.company).toLowerCase();
-    for (let i = comps.length - 1; i >= 0; i--) if (String(comps[i][0]).toLowerCase().indexOf(key) >= 0) { r = i + 2; break; }
+    const rows = (n > 0 ? sh.getRange(2, 1, n, HEADERS.length).getValues() : []).map(v =>
+      ({id: String(v[COL['Job ID'] - 1] || ''), company: v[COL['Company'] - 1], role: v[COL['Role'] - 1]}));
+    const found = sameName_(rows, req.id, req.company);
+    if (found.length > 1) {
+      return {ok: false, error: 'Several applications match ' + req.company + ', so nothing was changed: ' +
+        found.map(i => `${rows[i].company} | ${rows[i].role} | ${rows[i].id || 'no Job ID, row ' + (i + 2)}`).join('; ')};
+    }
+    if (found.length) r = found[0] + 2;
   }
   if (!r) return {ok: false, error: 'No matching application found'};
   const set = (h, v) => { if (v !== undefined && v !== null && v !== '') sh.getRange(r, COL[h]).setValue(v); };
@@ -353,6 +366,23 @@ function scanInboxDaily() {
   try { scanAlerts_(ss); } catch (e) { Logger.log('alerts: ' + e); }
 }
 
+const NO_OFFER = /\b(unable to|not able to|cannot|can not|can['\u2019]t|won['\u2019]t)\b/;
+
+// An offer phrase counts unless its own sentence says before it that there can't be one.
+function offered_(text, phrase) {
+  return text.split(/(?<=[.!?])\s+/).some(s => { const m = s.match(phrase); return !!m && !NO_OFFER.test(s.slice(0, m.index)); });
+}
+
+// What one email (subject + body, lowercased) says, without any Google call so the tests can run it: the status it
+// points to ('' for none) and what to do with it. 'apply' still needs one clear application (see scanInbox_).
+function classify_(text) {
+  const rule = RULES.find(r => r[0] === 'Offer' ? offered_(text, r[1]) : r[1].test(text));
+  const status = rule ? rule[0] : '';
+  const confirm = CONFIRM.test(text);
+  // A "we got your application" mail that also matches a rule is not clear enough to act on.
+  return {status: status, action: confirm ? (status ? 'review' : 'ignore') : (status ? 'apply' : 'review')};
+}
+
 function key_(s) {
   return String(s || '').toLowerCase().replace(/\(.*?\)/g, '')
     .replace(/\b(the|inc|llc|corp|corporation|co|ltd|technologies|technology|labs|systems|group|holdings)\b\.?/g, '')
@@ -440,33 +470,34 @@ function scanInbox_(ss, days) {
       const hits = strong.length ? strong : weak;
       if (!hits.length) continue;  // not about an application
       const companies = [...new Set(hits.map(x => x.a['Company']))];
-      const rule = RULES.find(r => r[1].test(text));
-      const confirm = CONFIRM.test(text);
+      const found = classify_(text), status = found.status;
       const date = new Date(Number(msg.internalDate));
       const dstr = Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'MM/dd');
-      if (!rule && confirm) continue;  // plain "we got your application"
-      if (!rule && !strong.length) continue;  // a passing mention of a company name
+      if (found.action === 'ignore') continue;  // plain "we got your application"
+      if (!status && !strong.length) continue;  // a passing mention of a company name
       const target = companies.length === 1 ? apps.filter(a => a['Company'] === companies[0]) : [];
-      const sure = rule && target.length === 1 && strong.length > 0 && (!confirm || rule[0] === 'Rejected');
-      if (sure) {
-        const a = target[0], cur = a['Status'] || 'Applied', next = rule[0];
+      if (found.action === 'apply' && target.length === 1 && strong.length > 0) {
+        const a = target[0], cur = a['Status'] || 'Applied', next = status;
+        let refused = false;
         if (next === 'Rejected' || (RANK[next] || 0) > (RANK[cur] || 0)) {
-          update_(ss, {id: a['Job ID'], company: a['Company'], status: next,
-                       note: `${dstr} email: ${subj.slice(0, 80)}`});
-          updated.push(`${a['Company']}: ${cur} -> ${next}`);
+          refused = update_(ss, {id: a['Job ID'], company: a['Company'], status: next,
+                                 note: `${dstr} email: ${subj.slice(0, 80)}`}).ok === false;
+          if (!refused) updated.push(`${a['Company']}: ${cur} -> ${next}`);
         }
-        if (NEEDS_REPLY.test(next) && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
-          needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), a['Company'],
-                      next, from, subj, body || msg.snippet);
+        if (!refused) {  // a refused update is left for review below
+          if (NEEDS_REPLY.test(next) && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
+            needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), a['Company'],
+                        next, from, subj, body || msg.snippet);
+          }
+          continue;
         }
-        continue;
       }
-      if (rule && NEEDS_REPLY.test(rule[0]) && strong.length && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
+      if (status && NEEDS_REPLY.test(status) && strong.length && Number(msg.internalDate) > Date.now() - 7 * 86400000) {
         needsReply_(ss, m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'),
-                    companies.join(' / '), rule[0], from, subj, body || msg.snippet);
+                    companies.join(' / '), status, from, subj, body || msg.snippet);
       }
       addReview_(ss, [m.id, Utilities.formatDate(date, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'), from, subj,
-        text.slice(0, 400), companies.join(' / '), rule ? rule[0] : '', '']);
+        text.slice(0, 400), companies.join(' / '), status, '']);
       review++;
     }
     if (stopped) break;
