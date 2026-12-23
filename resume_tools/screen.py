@@ -18,11 +18,24 @@ WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "sev
             "ten": 10}
 NUM = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
 YEARS = re.compile(rf"(?<![\d.$])(?:minimum of |at least |min\.? )?{NUM}\s*(?:\+|\s*plus\b)?\s*(?:\(\d+\)\s*)?"
-                   rf"(?:(?:-|–|to)\s*{NUM}\s*\+?\s*)?(?:years?|yrs?)\b([^.;\n]{{0,90}})", re.I)
+                   rf"(?:(?:-|–|to)\s*{NUM}\s*\+?\s*)?(?:years?|yrs?)\b(?=([^.;\n]{{0,90}}))", re.I)
 EXPERIENCE = re.compile(r"experience|industry|professional|working|work\b|hands-on", re.I)
 SOFTENER = re.compile(r"prefer|nice[- ]to[- ]have|bonus|\ba plus\b|\bis a plus|ideal|desir|equivalent|intern|"
                       r"academic|coursework|school|universit|research|project|including|\bor (a |an )?"
                       r"(master|m\.?s\b|phd|advanced|graduate)|(master|m\.s\.|ph\.?d|graduate degree)[^.]{0,40}\bor\b", re.I)
+# Numbers that aren't a requirement: a maximum, the length of a degree, someone else's experience, time at the company.
+MAXIMUM = re.compile(r"\b(up to|less than|fewer than|under|no more than|at most|maximum( of)?|within)\s+$", re.I)
+DEGREE_LENGTH = re.compile(r"^\s*(college |university |bachelor'?s )?degree\b", re.I)
+SOMEONE_ELSE = re.compile(r"\b(team averages|mentor with|manager with)\s+$", re.I)
+AFTER = re.compile(r"\bafter\s+$", re.I)
+AT_COMPANY = re.compile(r"^\s*(of )?(working |service )?(here|with us|with the company|at the company|at our company)\b", re.I)
+# A bachelor's degree offered instead of the years: "bachelor's ... or N years", "N years ... or a bachelor's".
+BACH = r"(?:\bbachelor(?:'?s)?|\bB\.?S\b|\bB\.S\.|\bB\.?A\b|\bundergraduate degree)"
+DEGREE_OR = re.compile(rf"{BACH}(?P<between>[^;]{{0,80}}?)\bor\s+(?:(?:have|has|a|an|minimum of|at least)\s+)*$", re.I)
+OR_DEGREE = re.compile(rf"\bor\s+(?:(?:a|an|the|relevant|related)\s+)*{BACH}", re.I)
+# "a BA or BS", "a master's or bachelor's": that "or" picks between degrees, not between a degree and the years.
+DEGREE_END = re.compile(rf"(?:{BACH}|\bmaster(?:'?s)?|\bM\.?S\.?|\bph\.?d\.?)(?: degree)?[,\s]*$", re.I)
+OWN_YEARS = re.compile(rf"\b{NUM}\s*\+?\s*(?:years?|yrs?)\b(?!\s+(?:college |university )?degree)", re.I)
 NOT_REQUIREMENT = re.compile(r"\b(over|more than|for|since|founded|history|our|we've|we have)\b.{0,25}$", re.I)
 
 ADV_DEGREE = re.compile(r"master'?s|\bM\.S\.|\bMS (degree|in)\b|\bMS ?/ ?Ph\.?D|\bMS or Ph\.?D|\bPh\.? ?D\b|doctora", re.I)
@@ -33,6 +46,14 @@ DEGREE_SOFT = re.compile(r"prefer|\bplus\b|bonus|nice|ideal|desir|or equivalent|
 CLEARANCE = re.compile(r"TS/SCI|top secret|secret clearance|security clearance|\bpolygraph|clearance (is )?required", re.I)
 CLEAR_OBTAIN = re.compile(r"(able|ability) to (obtain|get|acquire)|eligib|obtain and maintain|be granted", re.I)
 CLEAR_HAVE = re.compile(r"active|current|must (have|hold|possess)|required|requires|hold an?|possess", re.I)
+
+OTHERS_HOLD = re.compile(r"\b(users|customers|clients)\s+(who|that|with|have|hold|holding|require)\b"
+                         r"(?:(?!\byou\b)[^,;]){0,40}?clearance", re.I)
+NEEDLESS = (r"(?:(?:an?|active|current|security|secret|top|government)\s+)*(?:clearance|master'?s|M\.?S\.?|ph\.? ?d\.?|"
+            r"doctorate|advanced degree|graduate degree)(?:\s+degree)?")
+NOT_NEEDED = re.compile(rf"(?:\bno\s+{NEEDLESS}(?:\s*(?:/|\bor\b)\s*{NEEDLESS})*\s+(?:is\s+)?(?:required|needed|necessary)|"
+                        rf"\b{NEEDLESS}(?:\s*(?:/|\bor\b)\s*{NEEDLESS})*\s+(?:is\s+|are\s+)?not\s+(?:required|needed|necessary))"
+                        r"(?!\w)", re.I)
 
 CITIZEN = re.compile(r"U\.?S\.? citizen|United States citizen|US person|U\.S\. person|\bITAR\b|export control|"
                      r"green card holder", re.I)
@@ -131,6 +152,20 @@ def _month(m: re.Match) -> tuple[int, int]:
     return 2000 + int(m.group(m.lastindex)), MONTH_NUM.get(m.group(1)[:3].lower(), 6)
 
 
+def _not_a_requirement(before: str, tail: str) -> bool:
+    return bool(NOT_REQUIREMENT.search(before) or MAXIMUM.search(before) or SOMEONE_ELSE.search(before)
+                or DEGREE_LENGTH.search(tail) or (AFTER.search(before) and AT_COMPANY.search(tail)))
+
+
+def _degree_instead(before: str, after: str) -> bool:
+    """A bachelor's alone is offered in place of these years (not "a BS plus 3 years")."""
+    m = DEGREE_OR.search(before)
+    if m and not OWN_YEARS.search(m.group("between")):
+        return True
+    return any(not DEGREE_END.search(after[: m.start()]) and not OWN_YEARS.search(after[m.end():])
+               for m in OR_DEGREE.finditer(after))
+
+
 def scan(text: str, title: str = "") -> Screen:
     s = Screen()
     new_grad = bool(NEW_GRAD_TITLE.search(title or ""))
@@ -141,26 +176,27 @@ def scan(text: str, title: str = "") -> Screen:
             lo, tail = _num(m.group(1)), m.group(3) or ""
             if lo is None or lo == 0 or lo > 12 or not EXPERIENCE.search(tail + sent[: m.start()][-30:]):
                 continue
-            if NOT_REQUIREMENT.search(sent[: m.start()]):
+            if _not_a_requirement(sent[: m.start()], m.group(3) or ""):
                 continue
             label = f"{lo}+ years of experience"
-            if lo >= 2 and not preferred and not SOFTENER.search(sent) and not new_grad:
+            optional = SOFTENER.search(sent) or _degree_instead(sent[: m.start()], sent[m.end():])
+            if lo >= 2 and not preferred and not optional and not new_grad:
                 s.add("hard", f"{label} required", sent)
             elif lo >= 2:
                 s.add("soft", f"{label} ({'preferred' if preferred else 'mentioned'})", sent)
             elif not preferred and not SOFTENER.search(sent):
                 s.add("soft", f"{label} (internships usually count)", sent)
-        # Advanced degree
-        if ADV_DEGREE.search(sent) and not BACHELOR.search(sent):
-            if not preferred and not DEGREE_SOFT.search(sent) and (section == "required" or REQUIRED_WORD.search(sent)):
+        # Advanced degree and clearance, minus anything the sentence says is not needed
+        needed = NOT_NEEDED.sub(" ", sent)
+        if ADV_DEGREE.search(needed) and not BACHELOR.search(sent):
+            if not preferred and not DEGREE_SOFT.search(sent) and (section == "required" or REQUIRED_WORD.search(needed)):
                 s.add("hard", "MS/PhD required", sent)
-            elif not preferred and REQUIRED_WORD.search(sent) and not DEGREE_SOFT.search(sent):
+            elif not preferred and REQUIRED_WORD.search(needed) and not DEGREE_SOFT.search(sent):
                 s.add("soft", "advanced degree mentioned", sent)
-        # Clearance
-        if CLEARANCE.search(sent):
-            if CLEAR_OBTAIN.search(sent):
+        if CLEARANCE.search(needed):
+            if CLEAR_OBTAIN.search(needed):
                 s.add("soft", "must be able to get a security clearance (usually U.S. citizens only)", sent)
-            elif CLEAR_HAVE.search(sent) and not preferred:
+            elif CLEAR_HAVE.search(needed) and not preferred and not OTHERS_HOLD.search(needed):
                 s.add("hard", "active security clearance required", sent)
             else:
                 s.add("soft", "security clearance mentioned", sent)

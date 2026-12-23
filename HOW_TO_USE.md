@@ -124,8 +124,8 @@ It takes seconds. Its `notes.md` lists the posting terms you have that this resu
 - **Shown as "Before you submit, check":** U.S. citizenship or export-control wording, a graduation or start window
   that may not fit May/June 2027, fully in-office, relocation required, "currently enrolled".
   These also go at the top of `APPLY_KIT.md`.
-- Anything under a "preferred / nice to have" heading, or softened ("or equivalent", "including internships"), is
-  only a warning. Years in a posting titled new grad / early career / "I" are also only a warning.
+- Anything under a "preferred / nice to have" heading, or softened ("or equivalent", "including internships", "a
+  bachelor's degree or N years"), is only a warning. Years in a posting titled new grad / early career / "I" are also only a warning.
 - Check one yourself: `python -m resume_tools screen` (current job) or `screen <company>`.
 - Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, or the page says so),
   companies at a **limit** (yours in `data\company_rules.md`, plus known ones shipped in
@@ -628,6 +628,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - One new generated file, `jobs\research_system.md`, with nothing personal in it. Guides you already have stay. Worth
   a quick look once: search your old `referral.md` files and `data\story_bank.md` for "API Error" or "[timed out]",
   and run `referral` or `stories` again where you find it.
+
+**v9.23: The posting scan stops skipping jobs that fit**
+- Years are only a warning when a bachelor's degree is offered instead ("bachelor's or 4+ years"). They still skip
+  the job when the degree option asks for its own years ("or a BS plus 3 years").
+- No longer counted as a requirement: a maximum ("up to 2 years"), the length of a degree ("4 year degree"), a
+  teammate's experience ("the team averages 8 years", "a mentor with", "a manager with"), and time at the company
+  ("after 2 years of working here").
+- "No security clearance required" and "PhD not required" add no flag. A clearance held by users, customers, or
+  clients is only a warning.
+- Nothing in `data\` or `jobs\` changes. Jobs skipped earlier stay skipped; `jobs\history.jsonl` lists them with
+  the reason "auto-screen".
 
 **v9.22: Dropdowns never pick a neighbouring or opposite answer**
 - Autofill no longer picks the option that shares the most words with your saved answer. That could choose "I am a

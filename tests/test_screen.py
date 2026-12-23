@@ -55,6 +55,68 @@ def test_one_year_is_a_soft_note():
     assert hard == [] and any("internships usually count" in s for s in soft)
 
 
+@pytest.mark.parametrize("line", [
+    "Bachelor's degree in CS, or 4+ years of relevant experience",
+    "2+ years of professional experience OR a Bachelor's degree in Computer Science",
+    "BS in Computer Science or 3 years of industry experience",
+    "B.S. in Computer Science, or at least 3 years of industry experience",
+    "Up to 2 years of professional experience",
+    "Less than 2 years of professional experience",
+    "Fewer than 3 years of professional experience",
+    "Under 3 years of professional experience",
+    "No more than 3 years of professional experience",
+    "At most 3 years of professional experience",
+    "A maximum of 3 years of professional experience",
+    "Within 2 years of graduating, with experience in Python",
+    "4 year degree and experience with Java",
+    "The team averages 8 years of industry experience.",
+    "You will work with a mentor with 5+ years of experience",
+    "Your manager with 10 years of industry experience will guide you",
+    "After 2 years of working here you get a sabbatical",
+    "No security clearance required",
+    "An active security clearance is not required",
+    "Support users who must have an active security clearance",
+    "PhD not required",
+    "Currently pursuing a Master's or PhD is not required",
+])
+def test_lines_that_must_not_skip_a_job(line):
+    hard, _ = labels(f"Requirements\n- {line}")
+    assert hard == []
+
+
+@pytest.mark.parametrize("line", [
+    "3+ years of experience with Python",
+    "Bachelor's degree and 4+ years of professional experience",
+    "Bachelor's degree in CS or related field and 3+ years of professional experience",
+    "BS in Computer Science or related field with 3+ years of industry experience",
+    "5+ years of professional experience or a BS degree plus 3 years of industry experience",
+    "A BS degree plus 3 years of experience, or 5+ years of professional experience",
+    "4 year degree and 3+ years of professional experience",
+    "4+ years of professional experience and a BA or BS degree",
+    "4+ years of professional experience and a B.S. or B.A. degree",
+    "You are an engineer with 4+ years of industry experience",
+    "After graduation, 3+ years of professional experience",
+    "MS degree required",
+    "An MS is not required but a PhD is required",
+    "Must have an active secret clearance",
+    "Active security clearance required, no exceptions",
+    "Work with clients who require you to hold an active security clearance",
+])
+def test_lines_that_must_still_skip_a_job(line):
+    hard, _ = labels(f"Requirements\n- {line}")
+    assert hard != []
+
+
+def test_a_degree_alternative_stays_visible_as_a_warning():
+    _, soft = labels("Requirements\n- Bachelor's degree in CS, or 4+ years of relevant experience")
+    assert soft == ["4+ years of experience (mentioned)"]
+
+
+def test_an_unneeded_degree_does_not_hide_the_years():
+    hard, _ = labels("Requirements\n- No PhD needed, but 5+ years of industry experience required")
+    assert hard == ["5+ years of experience required"]
+
+
 # ------------------------------------------------------------------ degree, clearance, citizenship
 def test_ms_phd_required_is_hard():
     hard, _ = labels("Minimum qualifications\n- PhD in Computer Science or a related field")
