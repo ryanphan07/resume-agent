@@ -562,6 +562,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.38: startup discovery tries again after a bad connection**
+- A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
+  while offline (or with a site busy) crossed off every company it looked at, for good.
+- When 20 companies in a row get no answer from any site, the run stops asking. When fewer than half answered, the
+  next try is in about a day instead of a week.
+- Your files: `jobs\ats_boards_learned.tsv` keeps every board it has. `jobs\discover_state.json` is converted by the
+  first run. The next weekly runs look again at companies that were crossed off before (at most 150 per run), so a few
+  new boards may appear.
+
 **v9.37: "2000 users" is checked like any other number**
 - A made-up number between 2000 and 2099 on a resume or cover letter is now an error. A year the bank doesn't have
   passes only in a date, directly after a month or season ("May 2027", "Fall 2026"). A letter may also repeat a year
