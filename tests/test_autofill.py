@@ -185,6 +185,8 @@ WORDINGS: list[tuple[str, str | None]] = [
     ("Are you authorized to work in the US or do you need sponsorship?", LEFT),
     ("Is it true that you will never need visa sponsorship?", LEFT), ("You won't require sponsorship, correct?", LEFT),
     ("Are you not legally authorized to work in the US?", LEFT),
+    # country (the phone field's)
+    ("Country", "United States"), ("Country*", "United States"),
     # must be left blank
     ("Signature", LEFT), ("Today's date", LEFT), ("Social Security Number", LEFT), ("Date of birth", LEFT),
     ("Country of citizenship", LEFT), ("Nickname", LEFT), ("Twitter handle", LEFT), ("References", LEFT),

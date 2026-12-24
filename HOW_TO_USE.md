@@ -457,11 +457,13 @@ How it stays in sync:
 (your PC can be off). Its permission is read-only, so it can't send, label, archive, or delete anything.
 - It reads each email once, oldest first, at most 150 per check, and the next check goes on from there. After a long
   break the newest email waits about one hour per 150 emails of backlog.
-- Clear cases update Status by themselves: the company is in the sender or subject, there's one application to
-  that company (by its whole name), and the email clearly says rejected, assessment (HackerRank, CodeSignal...), recruiter call,
-  technical interview, final round, or offer. Statuses only move forward (a rejection can come at any stage).
-  "Thanks for applying" confirmations are ignored. An email that both thanks you for applying and reads like news (many
-  rejections open that way) goes to Inbox Review instead.
+- Clear cases update Status by themselves: the company is in the sender or subject (whole words, or the sender's
+  domain), there's one application to that company (by its whole name), and the email clearly says rejected,
+  assessment (HackerRank, CodeSignal...), recruiter call, technical interview, final round, or offer. Statuses only
+  move forward (a rejection can come at any stage). "Thanks for applying" confirmations are ignored. An email that
+  both thanks you for applying and reads like news (many rejections open that way) goes to Inbox Review instead. So
+  does a doubtful rejection ("unfortunately" alone, or "if you are not selected") that also reads like an assessment
+  or interview, with a phone alert.
 - Anything less certain goes to the **Inbox Review** tab. `checkinbox` hands those to the local model on your PC; it
   applies only confident answers, never changes an application that already has an offer or was accepted, rejected,
   or withdrawn, and lists the rest for you (`inbox --resolve <n> "<Status>"` or `inbox --dismiss <n>`).
@@ -578,6 +580,30 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your files: no job id changes and nothing is rewritten. A second copy already on your list is removed when its
   turn comes after you applied to the first; if you skipped the first, the copy still comes up once. Jobs you
   removed with `queue remove` before this version are still known only by their id.
+
+**v9.48: Greenhouse forms get your resume and cover letter again**
+- On Greenhouse's current form the resume and cover letter are attached again. Every upload there was read as
+  "Attach", so it was skipped without a yellow outline.
+- An upload with no usable name is now outlined, even when it is optional.
+- Also filled: "Country" (when your saved location is in the US), "Location (City)" (the state is spelled out for the
+  suggestion list) and the education block's end month and year (your graduation date). "Start date year" there is
+  still yours.
+- Your files: nothing in `data\` or `jobs\` changes. Update the userscript in Tampermonkey to version 1.6 while
+  kitpilot is running, and on your next Greenhouse form check that the resume's file name shows before you click Submit.
+
+**v9.47: the Sheet's email checks update the right application and lose no email**
+- A company now counts as named in the sender or subject only as whole words, or as the sender's domain
+  (`@scaleai.com`, `@withpersona.com`). Before, "Intelligence" could change your Intel application, "opportunity" your
+  Unity one and "Metabase" your Meta one. The cost: an unusual sender address (`@northwindcareers.com`) no longer names
+  the company by itself; if the email's text names it, it goes to Inbox Review.
+- "Unfortunately we need to reschedule your interview" and "if you are not selected" no longer set Rejected. When such
+  an email also reads like an assessment or interview, you get the phone alert, a Replies row and an Inbox Review row,
+  and the status stays. The cost: a vaguely worded rejection after an interview can land there too.
+- A job-alert email that couldn't be read is read by a later check, for up to 7 days; before, it was never read. An
+  alert that arrives during a check is no longer missed.
+- Your files: nothing in `data\` or `jobs\` changes. Statuses that were changed wrongly before stay until you correct
+  them by hand; the row's Notes show the subject of the email that caused the change.
+- Once, after `agentupdate`: run `updatesheet`.
 
 **v9.46: `jobusage` finds every session and names every kind of call**
 - Sessions run with another Claude Code settings folder (`CLAUDE_CONFIG_DIR`) are now counted, along with those in

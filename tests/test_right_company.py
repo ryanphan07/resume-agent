@@ -300,7 +300,8 @@ def run_js(expression: str, names: list[str], setup: str = ""):
     ("I cannot wait. We are pleased to offer you the role!", "Offer", "apply"),
 ])
 def test_inbox_classification(mail, status, action):
-    got = run_js(f"classify_({json.dumps(mail.lower())})", ["RULES", "CONFIRM", "NO_OFFER", "offered_", "classify_"])
+    got = run_js(f"classify_({json.dumps(mail.lower())})", ["RULES", "CONFIRM", "NO_OFFER", "DEFINITE", "UNSURE",
+                                                  "said_", "offered_", "classify_"])
     assert got == {"status": status, "action": action}
 
 
