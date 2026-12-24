@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
+import time
 from datetime import date
 
 import pytest
@@ -261,6 +263,61 @@ def test_autopilot_opens_the_form_for_a_prepared_job_that_passes(cfg, capsys, mo
     monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "")
     seen, _ = _autopilot(monkeypatch, capsys, job)
     assert seen == [("form",)] and Store(cfg).current().id == "j1"
+
+
+def _older_than_the_base(cfg, job):
+    """The bases were updated a day after this resume was made."""
+    then = time.time() - 86400
+    os.utime(job.tex, (then, then))
+    os.utime(agent.made_from(cfg, job))
+
+
+@pytest.mark.parametrize("already_open", [False, True])
+def test_autopilot_makes_a_resume_again_that_is_older_than_the_base(cfg, capsys, monkeypatch, already_open):
+    job = _prepared(cfg)
+    job.tex.write_text("old facts", encoding="utf-8")
+    _older_than_the_base(cfg, job)
+    if already_open:
+        job.status = "in_progress"
+        job.save()
+        Store(cfg).set_current(job)
+    _no_writing(monkeypatch)
+    monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "")
+    monkeypatch.setattr(agent, "do_fast", _fake_fast)
+    seen, printed = _autopilot(monkeypatch, capsys, job)
+    assert seen == [("form",)] and "Fast resume ready" in printed
+    assert job.tex.read_text(encoding="utf-8") == "fast"
+    assert (job.folder / "resume_before_update.tex").read_text(encoding="utf-8") == "old facts"
+
+
+def test_a_resume_is_outdated_only_before_its_form_is_filled(cfg):
+    job = _prepared(cfg)
+    assert not agent.outdated_resume(cfg, job)
+    _older_than_the_base(cfg, job)
+    assert agent.outdated_resume(cfg, job)
+    job.mark("application")
+    assert not agent.outdated_resume(cfg, job)
+
+
+def test_a_resume_is_compared_with_the_file_it_was_made_from(cfg):
+    job = _prepared(cfg)
+    job.base = "AI"
+    assert agent.made_from(cfg, job).name == "ryan_resume_AI.tex"
+    job.mode = "fast:swe_security+custom"
+    assert agent.made_from(cfg, job).name == "swe_security.tex"
+    job.base, job.mode = "", ""
+    assert agent.made_from(cfg, job).name == "ryan_resume_SWE.tex"
+
+
+@pytest.mark.parametrize("claim, kept", [("I am a student at UC Berkeley.", True), ("I led 999999 people.", False)])
+def test_a_letter_with_old_numbers_goes_with_the_old_resume(cfg, claim, kept):
+    job = _prepared(cfg)
+    job.cover_pdf.write_bytes(b"pdf")
+    job.cover_pdf.with_suffix(".tex").write_text(
+        "\\setlength{\\parskip}{4242pt}\\begin{document}" + claim + "\\end{document}", encoding="utf-8")
+    agent.renew_resume(cfg, Store(cfg), job)
+    assert job.cover_pdf.exists() is kept and "resume" not in Store(cfg).find_job("j1").steps
+    assert (job.folder / "cover_letter_before_update.pdf").exists() is not kept
 
 
 @pytest.mark.parametrize("taken_from_list", [False, True])

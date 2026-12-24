@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -436,6 +437,22 @@ def test_the_night_job_leaves_a_prepared_job_that_passes(cfg, monkeypatch, night
     monkeypatch.setattr(agent, "write_for_job", lambda cfg, claude, job, *a, **k: written.append(job.id) or {})
     agent._prep(argparse.Namespace(refill=False, all=False, no_write=False, count=0, model=None), cfg)
     assert written == ["j1"] and meta.read_bytes() == before
+
+
+def test_the_night_job_makes_outdated_resumes_again(cfg, night, monkeypatch):
+    job = prepared_job(cfg)
+    job.tex.write_text("old facts", encoding="utf-8")
+    (job.folder / "posting.md").write_text("Backend engineer. Python, SQL.", encoding="utf-8")
+    os.utime(job.tex, (time.time() - 86400,) * 2)
+    os.utime(agent.made_from(cfg, job))
+    monkeypatch.setattr(agent, "RENEW_A_NIGHT", 0)
+    night()
+    assert job.tex.read_text(encoding="utf-8") == "old facts"
+    monkeypatch.setattr(agent, "RENEW_A_NIGHT", 1)
+    night()
+    job = Store(cfg).find_job("j1")
+    assert job.tex.read_text(encoding="utf-8") == "fast" and job.status == "parked" and "resume" in job.steps
+    assert "1 prepared resume(s) were older" in (cfg.jobs_dir / "overnight.md").read_text(encoding="utf-8")
 
 
 def test_the_night_job_leaves_a_prepared_job_ryan_opens_during_the_check(cfg, night, monkeypatch):
