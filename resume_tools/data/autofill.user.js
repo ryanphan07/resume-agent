@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.8
+// @version      1.9
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -24,6 +24,7 @@
   'use strict';
   const TOKEN = '__TOKEN__';
   const BASE = 'http://127.0.0.1:__PORT__';
+  const VERSION = '__VERSION__';  // sent with each request: the server says when it has a newer script
   // [tested] tests/test_autofill_plan.py runs the marked blocks with node.
   const DONE_RE = /thank you for (applying|your application)|application (has been |was )?(submitted|received)|we('ve| have) received your application|thanks for applying|your application is (in|complete)|successfully (submitted|applied)/i;
   const DONE_PATH = /\/(confirmation|thanks|thank[-_]?you)\/?$/i;
@@ -37,7 +38,7 @@
       GM_xmlhttpRequest({
         method: 'POST', url: BASE + path, timeout: timeout || 240000,
         headers: { 'Content-Type': 'application/json' },
-        data: JSON.stringify(Object.assign({ token: TOKEN, url: location.href }, body || {})),
+        data: JSON.stringify(Object.assign({ token: TOKEN, url: location.href, version: VERSION }, body || {})),
         onload: r => { try { resolve(JSON.parse(r.responseText)); } catch (e) { reject(e); } },
         onerror: () => reject(new Error('resume agent not running')),
         ontimeout: () => reject(new Error('timed out')),
@@ -46,7 +47,7 @@
   }
 
   // ---------------------------------------------------------------- panel
-  function say(lines, color) {
+  function say(lines, color, update) {
     if (!panel) {
       panel = document.createElement('div');
       panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:360px;font:13px/1.4 system-ui,sans-serif;' +
@@ -57,6 +58,13 @@
     const hs = location.host === 'app.joinhandshake.com';
     panel.innerHTML = '<b>Resume agent</b><br>' + lines.map(l => String(l).replace(/</g, '&lt;')).join('<br>') +
       (hs ? '' : '<br><button id="ra-fill" style="margin-top:6px">Fill again</button>') + ' <button id="ra-hide">Hide</button>';
+    if (update) {
+      const row = document.createElement('div');
+      row.innerHTML = 'A newer version is ready: <button id="ra-update">install</button>';
+      panel.appendChild(row);
+      // Tampermonkey shows its install page for a link that ends in .user.js
+      row.querySelector('#ra-update').onclick = () => window.open(BASE + '/resume-agent.user.js', '_blank');
+    }
     if (!hs) panel.querySelector('#ra-fill').onclick = () => { filled = false; run(true); };
     panel.querySelector('#ra-hide').onclick = () => { panel.remove(); panel = null; };
   }
@@ -402,7 +410,7 @@
     if (r.missed) lines.push(`${r.missed} need you (outlined in yellow).`);
     (plan.notes || []).forEach(n => lines.push(n));
     lines.push('Review everything, then click Submit.');
-    say(lines, r.missed ? '#ffcc00' : '#4caf50');
+    say(lines, r.missed ? '#ffcc00' : '#4caf50', plan.update);
   }
 
   function watchDone() {

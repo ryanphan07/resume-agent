@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .data import Config, load_project
+from .store import write_atomic
 
 PORT = 8765
 MAX_BODY = 16 * 1024 * 1024  # a Handshake batch holds at most 400 jobs, far below this
@@ -459,6 +460,34 @@ def job_for(url: str):
     return cur if cur and not _ids(cur.url) else None
 
 
+def script_version() -> str:
+    """The version of the userscript this code serves."""
+    m = re.search(r"^// @version\s+(\S+)", _template(), re.M)
+    return m.group(1) if m else ""
+
+
+def older(version: str, latest: str) -> bool:
+    """Is `version` behind `latest`? No version at all (a script from before it was sent) is behind."""
+    def parts(v: str) -> list[int]:
+        return [int(n) for n in re.findall(r"\d+", v)]
+    return parts(version) < parts(latest)
+
+
+def seen_path(cfg: Config) -> Path:
+    return cfg.jobs_dir / "userscript.json"
+
+
+def _note_version(cfg: Config, version: str) -> None:
+    """Keep the version of the script that last called, for selfcheck."""
+    try:
+        text = json.dumps({"version": version})
+        p = seen_path(cfg)
+        if not p.exists() or p.read_text(encoding="utf-8") != text:
+            write_atomic(p, text)
+    except OSError:  # a note for selfcheck: never stop a fill over it
+        pass
+
+
 def _file(path: Path) -> dict | None:
     if not path or not path.exists():
         return None
@@ -517,6 +546,9 @@ class Handler(BaseHTTPRequestHandler):
         if not (STATE.token and isinstance(sent, str)
                 and secrets.compare_digest(sent.encode("utf-8", "surrogatepass"), STATE.token.encode("utf-8"))):
             return self._send(403, {"ok": False, "error": "bad token: reinstall the userscript (autofill install)"})
+        version = req.get("version")
+        version = version[:20] if isinstance(version, str) else ""
+        _note_version(STATE.cfg, version)
         if self.path.startswith("/plan"):
             job = job_for(req.get("url", ""))
             if not job:
@@ -527,7 +559,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 - report to the panel, keep the server alive
                 return self._send(200, {"ok": False, "error": f"{type(e).__name__}: {e}"})
             plan.update(ok=True, job=f"{job.company} | {job.role}", resume=_file(job.pdf),
-                        cover=_file(job.cover_pdf) if job.cover_pdf.exists() else None)
+                        cover=_file(job.cover_pdf) if job.cover_pdf.exists() else None,
+                        update=older(version, script_version()))
             STATE.filled.add(job.id)
             EVENTS.put({"type": "filled", "url": req.get("url"), "missing": len(plan["missing"])})
             return self._send(200, plan)
@@ -594,7 +627,11 @@ def start(cfg: Config, claude: str | None, env: dict | None) -> bool:
     return True
 
 
+def _template() -> str:
+    return (Path(__file__).parent / "data" / "autofill.user.js").read_text(encoding="utf-8")
+
+
 def userscript() -> str:
-    tmpl = (Path(__file__).parent / "data" / "autofill.user.js").read_text(encoding="utf-8")
+    tmpl = _template().replace("__VERSION__", script_version())
     port = (STATE.cfg.autofill_port if STATE.cfg else 0) or PORT
     return tmpl.replace("__TOKEN__", STATE.token).replace("__PORT__", str(port))

@@ -234,6 +234,7 @@ only when you'd rather not fill a long form yourself.
 | `skipjob <reason>` | Drops the current job. |
 | `laterjob <reason>` | Moves the current job to the end of the list. |
 | `findjobs` | Refills the job list with new-grad SWE / Data / AI roles in California. `findjobs 40` for more. |
+| `python -m resume_tools selfcheck` | No Claude. Checks your settings and company rules, the base and archetype resumes, the job list against today's rules, interview times against their emails, and the userscript's version. One line per problem with the command that fixes it, nothing when all is well (v9.60). The night job runs it; `kitpilot`, `jobstatus` and `doctor` show what it found. A queued job that today's rules drop is taken off (`applyto <link>` brings it back); one that is open or prepared is only reported. |
 | `formcheck` | No Claude. One line per prepared job ("ready" or "2 open"), then the required questions your saved answers don't cover, the most frequent first. `formcheck --answer` asks them one by one (an empty reply skips). `formcheck --all` also reads the next 30 jobs that have no resume yet. |
 | `python -m resume_tools write --clipboard` | Claude answers the question you copied (or `--question "..."`; `--cover` for a cover letter) for the current job, and puts the answer on your clipboard. |
 | `prepjobs 5` | The night job, now: fast resumes for every queued job (no Claude), then Claude custom-tailors up to 5 that need it. |
@@ -610,6 +611,20 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.60: the checks you did by hand after an update run by themselves**
+- New command `python -m resume_tools selfcheck`, run by the night job: settings and company rules, the base and
+  archetype resumes, the job list, interview times, and the userscript. `kitpilot`, `jobstatus` and `doctor` show a
+  line only for what is wrong, with the command that fixes it.
+- Queued jobs that today's rules would drop are taken off with the reason; `applyto <link>` brings one back. Jobs you
+  added yourself, and a job that is open or prepared, stay.
+- `interviews` marks an entry "check the time" when its date or time isn't in the email it came from, and shows the
+  sentence. Nothing is changed. Setting the time yourself clears the mark.
+- The userscript (version 1.9) says "A newer version is ready: install" on a form when there is one.
+- `skip --url <link>` now drops that job even while another one is in progress.
+- Your files: the first night run may take jobs off `jobs\queue.csv` (listed, and recoverable). New files
+  `jobs\selfcheck.json` and `jobs\userscript.json`; entries in `jobs\interviews.json` may gain two optional fields.
+  Nothing in `data\` changes. Install the userscript once with `autofillinstall`; until then `selfcheck` says it is old.
 
 **v9.59: the README explains the project to someone new**
 - `README.md` now opens with what the project does, a diagram, how it stays honest (with links to the code), how it
