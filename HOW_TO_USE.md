@@ -281,6 +281,7 @@ What autopilot decides on its own:
    (one short call each; `prep --no-write` to skip).
 4. **With Claude:** custom-tailors the best-ranked jobs that need it (big tech, or fast resumes missing 3+ of your
    skills), up to `night_custom` (default 10) per night. The rest are custom-tailored when autopilot reaches them.
+   Steps 3 and 4 look only at the first `night_ahead` jobs of the list (default 15), the ones you would reach next.
 
 Next day, `kitpilot` / `autopilot` opens ready jobs immediately. Postings that couldn't be read unattended wait for
 you to paste them at apply time.
@@ -572,6 +573,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.53: the night job uses Claude only for the jobs you reach next**
+- Custom resumes and written answers are made at night for the first 15 jobs of the list (`night_ahead` in
+  `config.toml`, 0 = the whole list). Before, they were made for any job, and most of them never came up.
+- The fast resumes (no Claude) are still made for every job. A job further down gets its custom resume when it moves
+  up, or when kitpilot reaches it.
+- `prepjobs 15` still tailors 15 from the whole list.
+- Your files: nothing changes in `data\` or `jobs\`. Custom resumes that are there already are used as before.
 
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,

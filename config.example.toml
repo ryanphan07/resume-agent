@@ -63,6 +63,9 @@ auto_referral = true
 daily_goal = 15
 # Custom resumes the night job tailors per run (the rest happen when autopilot reaches them).
 night_custom = 10
+# The night job uses Claude (custom resumes, written answers) only for the jobs you would reach next: this many at the
+# front of the list. The others get theirs when they come up. 0 = the whole list.
+night_ahead = 15
 # Skip postings that require 2+ years, an MS/PhD, or an active clearance before any tailoring (false = only warn).
 auto_skip_dealbreakers = true
 # Skip postings that have closed, and new roles at a company where you're already interviewing.
