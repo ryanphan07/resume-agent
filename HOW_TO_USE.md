@@ -329,6 +329,10 @@ Claude.
   same format, so another list in that format is one line in `config.toml`. When the same role is in both lists,
   the copy with a direct application link wins. LinkedIn and Indeed are not scraped: both forbid it in their
   terms. Found a job there? `queue add <link>` or `applyto <link>`.
+- **One posting, once:** lists write the same posting with different links and titles. On Greenhouse, Workday,
+  Amazon and ByteDance/TikTok the agent goes by the site's own posting number, so a job that is on your list, or
+  that you applied to or skipped, is not offered again under another link. On other sites it goes by the link, and
+  by company and title.
 - **Order:** best score first. Scores lose 0.1 a day after a job is a week old (counted from the posting date),
   at most 3, so stale jobs sink. `joblist` shows the current score in brackets. Old hand-ranked rows (scores
   100, 99, 98...) are re-scored on the same scale once, automatically.
@@ -566,6 +570,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.49: a job you applied to or skipped no longer comes back under another link**
+- Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,
+  even when another list gives a different link and title. A refill no longer adds the same posting twice.
+- `park` now replaces a second copy of the parked job that is already on the list.
+- Your files: no job id changes and nothing is rewritten. A second copy already on your list is removed when its
+  turn comes after you applied to the first; if you skipped the first, the copy still comes up once. Jobs you
+  removed with `queue remove` before this version are still known only by their id.
 
 **v9.46: `jobusage` finds every session and names every kind of call**
 - Sessions run with another Claude Code settings folder (`CLAUDE_CONFIG_DIR`) are now counted, along with those in

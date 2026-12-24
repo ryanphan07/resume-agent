@@ -18,7 +18,7 @@ import httpx
 
 from .data import Config, company_key, parse_rules, same_company
 from .fetch import SHORTENER
-from .store import Store, job_id, locked, norm_url, write_atomic
+from .store import Store, job_id, locked, norm_url, posting_key, write_atomic
 
 BAY_AREA = [
     "SF", "San Francisco", "South SF", "South San Francisco", "Oakland", "Berkeley", "Emeryville", "Alameda",
@@ -315,6 +315,9 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
     queued = {r["id"] for r in queue}
     # The same links compared as links too: an id stored by an older version can differ from today's job_id(url).
     seen_urls = {norm_url(r["url"]) for r in queue if r.get("url")} | store.skipped_urls()
+    # And by the site's own posting number: another source may give the same posting another link and title.
+    seen_postings = {posting_key(r.get("url", "")) for r in queue + applied} | store.skipped_postings()
+    seen_postings.discard("")
     role_key = lambda c, t: (company_key(c), norm_title(t))
     queued_roles = {role_key(r["company"], r["role"]) for r in queue}
     applied_roles = {role_key(a.get("company", ""), a.get("role", "")) for a in applied}
@@ -349,7 +352,7 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
             continue
         jid = job_id(url)
         if (jid in queued or jid in skipped or norm_url(url) in seen_urls or norm_url(url) in applied_urls
-                or (company.lower(), title.lower()) in applied_keys
+                or posting_key(url) in seen_postings or (company.lower(), title.lower()) in applied_keys
                 or role_key(company, title) in queued_roles or role_key(company, title) in applied_roles):
             continue
         dedup = (company_key(company), norm_title(title), tuple(sorted(x.get("locations") or [])))
@@ -390,11 +393,14 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
     out.sort(key=lambda c: c.posted, reverse=True)
     out.sort(key=lambda c: -c.score)  # stable sorts: score first, newest first within a score
     # The same role is often listed more than once (one listing per location set): keep the best-scored one.
-    kept, roles = [], set()
+    # So is one posting under two links or titles.
+    kept, roles, postings = [], set(), set()
     for c in out:
-        k = role_key(c.company, c.role)
-        if k not in roles:
+        k, p = role_key(c.company, c.role), posting_key(c.url)
+        if k not in roles and p not in postings:
             roles.add(k)
+            if p:
+                postings.add(p)
             kept.append(c)
     out = kept
     stats["fit"] = len(out)
