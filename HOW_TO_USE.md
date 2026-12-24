@@ -573,6 +573,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.52: this week's jobs come before last month's**
+- A strong new posting still jumps to the front of the list, but only for 3 days. Before, each one got a point more
+  than the last and kept it, so jobs from weeks ago stayed above every new one.
+- The newest one is really first again. Once those points had passed 50, a new posting lost its place at once.
+- A job you move to the top yourself, or park, stays there.
+- Your files: `jobs\queue.csv` is put in the new order the first time any command reads it. No job is added or removed.
+
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,
   even when another list gives a different link and title. A refill no longer adds the same posting twice.
