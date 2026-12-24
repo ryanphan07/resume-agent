@@ -156,6 +156,7 @@ Withdrawn, No Response.
 | `custom_gap_min` | 3 | fast resume missing this many of your skills → custom |
 | `custom_model` / `gap_model` / `review_model` | opus / sonnet / sonnet | models for custom tailoring |
 | `night_custom` | 10 | custom resumes per night |
+| `night_ahead` | 15 | the night job uses Claude only for this many jobs at the front of the list (0 = all) |
 | `autofill` | true | forms fill themselves (Greenhouse, Lever, Ashby, Workday beta) |
 | `unsupported_forms` | kit | other sites: `kit` = you fill, `claude` = Claude fills in the browser |
 | `auto_skip_dealbreakers` | true | skip 2+ years / MS-PhD / clearance required |

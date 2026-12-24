@@ -149,6 +149,28 @@ def test_prep_leaves_an_interrupted_job_as_it_was_and_tailors_it_next_time(cfg, 
     assert "prep_failed" not in [h["event"] for h in Store(cfg).history()]
 
 
+@pytest.mark.parametrize("ahead, count, tailored", [(2, None, ["j3", "j2"]), (0, None, ["j3", "j2", "j1"]), (1, 5, ["j3", "j2", "j1"])])
+def test_the_night_job_uses_claude_only_for_the_jobs_he_reaches_next(cfg, capsys, monkeypatch, ahead, count, tailored):
+    cfg.auto_referral, cfg.queue_low, cfg.night_ahead = False, 0, ahead
+    st = Store(cfg)
+    for n in (1, 2, 3):  # j3 is first on the list
+        st.add_to_queue({"id": f"j{n}", "company": f"Example{n}", "role": "SWE", "url": f"https://example.com/{n}",
+                         "flags": "custom", "score": str(n)})
+    monkeypatch.setattr(agent.shutil, "which", lambda name: "claude" if name == "claude" else None)
+    monkeypatch.setattr(agent, "do_fast", _fake_fast)
+    monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "")
+    monkeypatch.setattr(agent, "pull_sheet", lambda *a: None)
+    monkeypatch.setattr(agent, "fetch_into", lambda job: job.folder.joinpath("posting.md").write_text(
+        (FIXTURES / "posting_backend.md").read_text(encoding="utf-8"), encoding="utf-8"))
+    done = []
+    monkeypatch.setattr(agent, "run_custom", lambda cfg, claude, job, *a: done.append(job.id) or "ok")
+
+    agent._prep(argparse.Namespace(refill=False, all=False, no_write=True, count=count, model=None), cfg)
+
+    assert done == tailored
+    assert ("further down the list" in capsys.readouterr().out) == (len(tailored) < 3)
+
+
 def test_interrupted_job_keeps_its_fast_resume_and_is_marked(cfg, monkeypatch):
     """autopilot and kitpilot go on with the fast resume; the mark makes a later run tailor it."""
     cfg.reuse_custom = False
