@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.9
+// @version      2.0
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -31,7 +31,7 @@
   // Success wording alone proves nothing: it must be a page filled in this load, or a confirmation page.
   const provesSubmit = (text, path, filledHere) => DONE_RE.test(text) && (filledHere || DONE_PATH.test(path));
   // [/tested]
-  let filled = false, filledHere = false, panel = null, reported = false, raN = 0;  // raN: field ids stay unique across Workday steps
+  let filled = false, filledHere = false, busy = false, panel = null, reported = false, raN = 0;  // raN: field ids stay unique across Workday steps
 
   function post(path, body, timeout) {
     return new Promise((resolve, reject) => {
@@ -100,6 +100,10 @@
       (el.closest('[class*="required"]') !== null));
   }
 
+  const isReactSelect = el => /select__input|react-select/.test(el.className + ' ' + (el.id || ''));
+  const isLeverPlace = el => el.matches('input.location-input, input[data-qa="location-input"]');  // no role on it
+  const isCombo = el => el.getAttribute('role') === 'combobox' || isReactSelect(el) || isLeverPlace(el);
+
   function collect() {
     const fields = [], seenGroups = new Set();
     const tag = el => { if (!el.dataset.raId) el.dataset.raId = 'f' + (raN++); return el.dataset.raId; };
@@ -136,7 +140,7 @@
         continue;
       }
       const label = labelOf(el), raw = rawLabelOf(el), name = el.id || el.name || '';
-      if (el.getAttribute('role') === 'combobox' || /select__input|react-select/.test(el.className + ' ' + (el.id || ''))) {
+      if (isCombo(el)) {
         fields.push({ id: tag(el), label, type: 'combobox', name, required: requiredOf(el, raw) });
         continue;
       }
@@ -202,14 +206,38 @@
 
   // [tested]
   const words = s => (s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // A phone's country list adds the dialing code to each name: "United States +1".
+  const optionWords = s => words((s || '').replace(/\s*\+\d[\d\s()-]*$/, ''));
   // The exact option, or the only one that starts with these whole words. Anything looser can pick the wrong answer.
   function bestOption(opts, text) {
     const want = words(text);
     if (!want) return undefined;
-    const exact = opts.find(o => words(o.innerText) === want);
+    const exact = opts.find(o => optionWords(o.innerText) === want);
     if (exact) return exact;
     const starts = opts.filter(o => words(o.innerText).startsWith(want + ' '));
     return starts.length === 1 ? starts[0] : undefined;
+  }
+  // What to type into a search box, one after another, until a clear match turns up. A school list may write the
+  // campus with " - " where the saved name has a comma, or find it only by its last part.
+  function searchTerms(kind, text) {
+    if (kind === 'location') return [...new Set([text.split(',')[0].trim(), text])];
+    if (kind !== 'school') return [text];
+    const parts = text.split(/,|\s[-–—]\s/).map(p => p.trim()).filter(Boolean);
+    return [...new Set([text, text.replace(/\s*,\s*/g, ' - '), parts[parts.length - 1]])];
+  }
+  // A town's suggestion counts only with the saved state, by name or code, and in this country when it names one.
+  function samePlace(option, text, code) {
+    if (words(option) === words(text)) return true;
+    const [town, state] = text.split(',').map(words), got = (option || '').split(',').map(words);
+    if (!code || got[0] !== town || (got[1] !== state && got[1] !== words(code))) return false;
+    return got.length === 2 || (got.length === 3 && /^(united states( of america)?|usa?)$/.test(got[2]));
+  }
+  // The option to take, or none. A school must be the saved name itself: "Berkeley College" is another school.
+  function pickOption(opts, text, kind, code) {
+    if (kind === 'school') return opts.find(o => words(o.innerText) === words(text));
+    if (kind !== 'location') return bestOption(opts, text);
+    const hits = opts.filter(o => samePlace(o.innerText, text, code));
+    return hits.length === 1 ? hits[0] : undefined;
   }
   // Required: a star at either end of the label, or "(required)" at its end.
   const starred = rawLabel => /^\*|\*$|\(required\)$/i.test((rawLabel || '').replace(/\s+/g, ' ').trim());
@@ -245,24 +273,115 @@
     return false;
   }
 
-  async function typeCombo(el, text) {
-    el.focus();
-    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    setValue(el, text);
-    el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
-    for (let i = 0; i < 12; i++) {
-      await sleep(250);
-      const opts = [...document.querySelectorAll('[role="option"], .select__option, [class*="option"]')].filter(visible);
-      if (opts.length) {
-        const pick = bestOption(opts, text);
-        if (pick) {
-          pick.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-          pick.click();
-          return true;
-        }
-        return false;
-      }
+  // Custom dropdowns. A choice counts only when the page itself shows it was taken; text merely typed into the box
+  // looks chosen and is not, so it is cleared again and the field is left for him.
+  const OPTIONS = '[role="option"], .select__option, .dropdown-location';
+  const controlOf = el => el.closest('[class*="__control"], [class*="-control"]');
+
+  // The list that belongs to this field: the one it names, else the nearest one before another field's box.
+  function menuOf(el) {
+    const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+    const named = id && document.getElementById(id);
+    if (named) return named;
+    for (let node = el.parentElement, i = 0; node && i < 4; i++, node = node.parentElement) {
+      if (node.querySelectorAll('[role="combobox"]').length > 1) break;
+      const list = node.querySelector('[role="listbox"], .select__menu, .dropdown-results');
+      if (list) return list;
     }
+    return null;
+  }
+
+  // `before` holds the options that were on the page already, for a list that sits somewhere else on it.
+  function optionsOf(el, before) {
+    const menu = menuOf(el);
+    const found = menu ? [...menu.querySelectorAll(OPTIONS)]
+      : [...document.querySelectorAll(OPTIONS)].filter(o => !before.has(o) && !o.closest('.iti'));  // .iti: phone codes
+    return found.filter(visible);
+  }
+
+  const around = el => { const m = menuOf(el); return m && (m.closest('.select__menu, .dropdown-container') || m); };
+  function loading(el) {
+    const box = around(el);
+    return !!box && [...box.querySelectorAll('[class*="loading"], [data-loading]')].some(visible);
+  }
+  const saysNone = el => { const box = around(el); return !!box && /no (options|results|matches|location)/i.test(box.innerText); };
+
+  // Waits for this field's suggestions and returns the one `choose` takes. A list that has held still for `patience`
+  // looks without a match is the answer; an empty one that does not say so may not have arrived yet.
+  async function suggestion(el, choose, before, patience) {
+    let last = null, same = 0;
+    for (let i = 0; i < 40; i++) {  // six seconds: a town's list comes from a server
+      await sleep(150);
+      if (loading(el)) { same = 0; continue; }
+      const opts = optionsOf(el, before), now = opts.map(o => o.innerText).join('\n');
+      same = now === last ? same + 1 : 0;
+      last = now;
+      if (!same) continue;
+      const pick = choose(opts);
+      if (pick) return pick;
+      if (same >= patience && (opts.length || saysNone(el))) return null;
+    }
+    return null;
+  }
+
+  // Greenhouse's menu opens when the mouse button comes up on the box, and a second time closes it again. Other
+  // sites' boxes open as the button goes down, or once something is typed.
+  function openMenu(el) {
+    el.focus();
+    if (!isReactSelect(el)) el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    else if (el.getAttribute('aria-expanded') !== 'true')
+      (controlOf(el) || el).dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+  }
+
+  // Like typing: no made-up blur or change, which some boxes take as leaving them.
+  function typeInto(el, text) {
+    el.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    // Lever searches on a key press, not on the input event.
+    if (text && !isReactSelect(el)) el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: text.slice(-1) }));
+  }
+
+  // Greenhouse's phone country shows only "+1" once chosen, which two countries share: its flag says which one.
+  const flagOf = node => { const f = node.querySelector('.iti__flag'); return f ? f.className : ''; };
+
+  // Whether the page holds the choice, read from where this kind of dropdown keeps it.
+  function holds(el, text, flag, before) {
+    if (isReactSelect(el)) {
+      const box = controlOf(el) || el.parentElement;
+      return [...box.querySelectorAll('[class*="single-value"], [class*="singleValue"], [class*="multiValue"], [class*="multi-value__label"]')]
+        .some(v => flag ? flagOf(v) === flag : words(v.textContent) === words(text) || optionWords(v.textContent) === optionWords(text));
+    }
+    if (isLeverPlace(el)) {
+      const chosen = (el.closest('.application-field') || el.parentElement).querySelector('input[type="hidden"]');
+      if (chosen) return !!chosen.value && words(el.value) === words(text);
+    }
+    return words(el.value) === words(text) && el.getAttribute('aria-expanded') !== 'true' && !optionsOf(el, before).length;
+  }
+
+  async function chooseIn(el, f) {
+    const text = f.type_text, before = new Set(document.querySelectorAll(OPTIONS));
+    const take = async option => {
+      const name = option.innerText, flag = flagOf(option);
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      if (option.isConnected) option.click();
+      for (let i = 0; i < 10; i++, await sleep(100)) if (holds(el, name, flag, before)) return true;
+      return false;
+    };
+    let pick = null;
+    openMenu(el);
+    // Most lists are complete as soon as they open: an entry that is exactly the answer needs no typing.
+    if (isReactSelect(el) && f.kind !== 'location')
+      pick = await suggestion(el, opts => opts.find(o => optionWords(o.innerText) === words(text)), before, 1);
+    for (const term of pick ? [] : searchTerms(f.kind, text)) {
+      openMenu(el);
+      typeInto(el, term);
+      pick = await suggestion(el, opts => pickOption(opts, text, f.kind, f.state), before, 6);
+      if (pick) break;
+    }
+    if (pick && await take(pick)) { el.blur(); return true; }
+    typeInto(el, '');
+    el.blur();  // closes the menu
     return false;
   }
 
@@ -281,7 +400,7 @@
       const o = el.options[el.selectedIndex];
       return !choiceOpen('select', { text: o ? o.text : '', value: o ? o.value : '' });
     }
-    if (el.getAttribute('role') === 'combobox' || /select__input|react-select/.test(el.className + ' ' + (el.id || ''))) {
+    if (el.getAttribute('role') === 'combobox' || isReactSelect(el)) {
       // react-select keeps the chosen value beside the input, not in it
       const box = el.closest('[class*="__control"], [class*="-control"]') || el.parentElement;
       const v = box && box.querySelector('[class*="single-value"], [class*="singleValue"], [class*="multi-value"], [class*="multiValue"]');
@@ -318,7 +437,7 @@
 
   async function apply(plan) {
     const byId = id => document.querySelector(`[data-ra-id="${id}"]`);
-    let ok = 0, missed = [];
+    let ok = 0, chosen = 0, missed = [];
     for (const f of plan.fills) {
       const el = byId(f.id);
       if (!el) continue;
@@ -351,9 +470,10 @@
             if (b) { b.click(); el.dataset.raClicked = '1'; ok++; } else missed.push(el);
           }
         } else if (f.type_text !== undefined) {
-          const done = el.tagName === 'BUTTON' ? await pickListbox(el, f.type_text) : await typeCombo(el, f.type_text);
-          // Text we typed that matched no option is not an answer: the next fill tries again and outlines it.
+          const done = el.tagName === 'BUTTON' ? await pickListbox(el, f.type_text) : await chooseIn(el, f);
+          // Should a box keep our text anyway, it is not an answer: the next fill tries again and outlines it.
           if (!done && el.tagName !== 'BUTTON') el.dataset.raTyped = el.value;
+          if (done) chosen++;
           done ? ok++ : missed.push(el);
         } else if (f.value !== undefined) {
           setValue(el, f.value);
@@ -370,7 +490,7 @@
       else missed.push(el);
     });
     missed.forEach(mark);
-    return { ok, missed: missed.length };
+    return { ok, chosen, missed: missed.length };
   }
 
   // ---------------------------------------------------------------- main
@@ -390,9 +510,32 @@
   }
 
   async function run(force) {
-    if (filled && !force) return;
+    if (busy || (filled && !force)) return;  // two fills at once would fight over the dropdowns
     if (!hasForm()) return;
-    filled = true;
+    filled = busy = true;
+    try { await fill(); } finally { busy = false; }
+  }
+
+  // Some questions appear only once a dropdown is answered ("Race" after "Hispanic or Latino?"): ask about those too.
+  async function fillRevealed(fields, r, notes) {
+    const known = new Set(fields.map(f => f.id));
+    for (let round = 0; round < 2 && r.chosen; round++) {
+      await sleep(300);
+      const more = collect().filter(f => !known.has(f.id) && f.type !== 'file');
+      if (!more.length) return;
+      more.forEach(f => known.add(f.id));
+      let plan;
+      try { plan = await post('/plan', { fields: more, more: true }); } catch (e) { return; }
+      if (!plan.ok) return;
+      const next = await apply(plan);
+      r.ok += next.ok;
+      r.missed += next.missed;
+      r.chosen = next.chosen;
+      notes.push(...(plan.notes || []));
+    }
+  }
+
+  async function fill() {
     const fields = collect();
     say([`Found ${fields.length} fields. Asking the resume agent...`, 'Written answers can take up to a minute.'], '#2196f3');
     let plan;
@@ -405,10 +548,11 @@
     }
     if (!plan.ok) { say([plan.error || 'The agent had a problem.'], '#f44336'); return; }
     filledHere = true;
-    const r = await apply(plan);
+    const r = await apply(plan), notes = [...(plan.notes || [])];
+    await fillRevealed(fields, r, notes);
     const lines = [`${plan.job}`, `Filled ${r.ok} field(s).`];
     if (r.missed) lines.push(`${r.missed} need you (outlined in yellow).`);
-    (plan.notes || []).forEach(n => lines.push(n));
+    notes.forEach(n => lines.push(n));
     lines.push('Review everything, then click Submit.');
     say(lines, r.missed ? '#ffcc00' : '#4caf50', plan.update);
   }
@@ -557,7 +701,8 @@
     setInterval(() => {
       const a = document.querySelector('[data-automation-id="progressBarActiveStep"]');
       const now = (a ? clean(a.innerText) : '') + '|' + location.pathname;
-      if (now !== step && hasForm()) { step = now; filled = false; setTimeout(() => run(false), 1200); }
+      // Not while a fill is running: the step would count as seen and never be filled.
+      if (!busy && now !== step && hasForm()) { step = now; filled = false; setTimeout(() => run(false), 1200); }
     }, 1500);
     return;
   }

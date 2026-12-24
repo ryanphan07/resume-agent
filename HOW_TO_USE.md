@@ -397,6 +397,9 @@ availability, demographics, and a **Learned answers** section.
 - A dropdown or button list is filled only when one option means the same as your saved answer: the same words, or
   one that just adds or drops detail ("Bachelor's" to "Bachelor's Degree"). A look-alike ("University of California,
   Davis" for Berkeley) is outlined for you. Save the form's exact wording to have it filled next time.
+- On a form's searchable dropdowns (most of Greenhouse's) the script opens the menu, picks, and checks that the page
+  kept the choice (v9.62). Your town is taken only with your state, a school only under its own name ("University of
+  California - Berkeley" counts). Without a clear match the box is emptied and outlined.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -439,7 +442,9 @@ you to enter it.
 - limit: OpenAI | max: 5 | days: 180 | 5 applications in any 180 days
 ```
 Blocked companies are skipped by `findjobs` and autopilot; capped ones stop once the limit is reached. A rule that
-can't be read blocks that company until you fix the line, and a message shows you which one. Your own `cap` or `limit`
+can't be read blocks that company until you fix the line, and a message shows you which one. A line that looks like a
+rule but is not applied (`- blocked:`, `- blok:`, bold, no dash, `block Name` without the colon) blocks nothing;
+`jobstatus` and `selfcheck` list it. Your own `cap` or `limit`
 for a company replaces the one shipped with the agent.
 
 ---
@@ -611,6 +616,18 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.62: Greenhouse dropdowns fill on the real page**
+- The userscript (version 2.0) fills the dropdowns it used to leave empty: country, town, school, degree, work
+  authorization, sponsorship and the self-identification questions. It opens each menu, waits for that field's own
+  options, and checks that the page kept the choice. Without a clear match it empties the box and outlines it.
+- A question that appears after a choice (race after "Hispanic or Latino") is filled in the same pass.
+- The town field on Greenhouse, Lever and Ashby is chosen from the site's suggestions, only with your state.
+- `jobstatus` and `selfcheck` list the lines of `data\company_rules.md` that look like rules and are not applied.
+- A job that leaves the list keeps its link, on screen and in `jobs\history.jsonl`.
+- A syntax error in `config.toml` names the file and the line. The setting `name_prefix`, which did nothing, is gone.
+- Your files: nothing in `data\` changes, and no file in `jobs\` changes format (`history.jsonl` gains some links).
+  Install the new userscript with `autofillinstall`.
 
 **v9.60: the checks you did by hand after an update run by themselves**
 - New command `python -m resume_tools selfcheck`, run by the night job: settings and company rules, the base and

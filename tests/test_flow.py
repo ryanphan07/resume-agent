@@ -118,7 +118,8 @@ def test_next_takes_the_best_job_and_drops_ones_already_applied(workspace, cfg, 
     st = seed_queue(cfg, ("Alpha", 5), ("Beta", 9), ("Gamma", 7))
     st.add_applied({"id": "q1", "company": "Beta", "url": "https://example.com/jobs/1"})
     out = cli(capsys, "flow", "next")
-    assert "Removed Beta | SWE from the queue: already applied" in out
+    assert "Removed Beta | SWE from the queue: already applied.)\n      https://example.com/jobs/1" in out
+    assert [h["url"] for h in Store(cfg).history() if h["event"] == "dropped"] == ["https://example.com/jobs/1"]
     assert "JOB: Gamma | SWE" in out and "WHY IT'S ON THE LIST: fixture" in out
     assert [r["company"] for r in Store(cfg).queue()] == ["Gamma", "Alpha"]
 
@@ -140,9 +141,19 @@ def test_skip_later_moves_the_job_to_the_end(workspace, cfg, capsys):
 def test_skip_drops_the_job(workspace, cfg, capsys):
     seed_queue(cfg, ("Alpha", 5), ("Beta", 9))
     cli(capsys, "flow", "next")
-    cli(capsys, "skip", "--reason", "needs 5 years")
+    out = cli(capsys, "skip", "--reason", "needs 5 years")
     st = Store(cfg)
     assert [r["company"] for r in st.queue()] == ["Alpha"] and "q1" in st.skipped_ids()
+    assert "Skipped: Beta | SWE (needs 5 years)\n      https://example.com/jobs/1" in out
+    assert st.history()[-1]["url"] == "https://example.com/jobs/1"
+
+
+def test_queue_remove_keeps_the_link(workspace, cfg, capsys):
+    seed_queue(cfg, ("Alpha", 5))
+    out = cli(capsys, "queue", "remove", "1")
+    assert "Removed Alpha | SWE\n      https://example.com/jobs/0" in out
+    st = Store(cfg)
+    assert st.queue() == [] and st.history()[-1]["url"] == "https://example.com/jobs/0"
 
 
 def test_park_keeps_the_job_on_top_and_leaves_other_scores_alone(workspace, cfg, capsys):

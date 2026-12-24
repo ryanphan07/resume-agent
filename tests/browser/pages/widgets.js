@@ -40,73 +40,177 @@ function el(tag, attrs, text) {
 
 const matching = (options, typed) => options.filter(o => o.toLowerCase().includes(typed.toLowerCase()));
 
-// Greenhouse's dropdown (react-select): the chosen value is shown beside the input, which is emptied.
+// Greenhouse's dropdown (react-select), behaving as the one on job-boards.greenhouse.io did in December 2026:
+// - The menu opens when the mouse button comes up on the box (the next time closes it), or when a key comes up in the
+//   input. A mousedown, an ArrowDown, or a value written with an input event do not open it.
+// - An open menu follows the input. data-rs="search" lists come from a server: "Loading..." first, then the entries
+//   that contain what was typed, or "No options". data-rs="town" (City) has no arrow and lists nothing until typing.
+// - Typed text stays in the box, looking chosen, until the box is really left; an Escape sent by a script does nothing.
+// - Only a click on an option chooses. The phone's country then shows its flag and dialing code, not its name.
 function reactSelect(root) {
+  const kind = root.dataset.rs;
   const control = root.querySelector('.select__control'), input = root.querySelector('input');
-  const options = root.dataset.options.split('|');
+  const value = control.querySelector('.select__value-container');
+  // "United States +1=us" is a phone country with its flag
+  const options = root.dataset.options.split('|').map(o => o.split('=')).map(([label, flag]) => ({ label, flag }));
+  const listId = `react-select-${input.id}-listbox`;
   const memory = tracker(input, 'value');
   let menu = null, pending = null;
   window.state[input.id] = '';
-  const close = () => { clearTimeout(pending); if (menu) menu.remove(); menu = null; };
-  const commit = text => {
-    window.state[input.id] = text;
+  input.setAttribute('aria-expanded', 'false');
+  if (kind !== 'town') {
+    const arrow = el('div', { class: 'select__indicators' });
+    arrow.append(el('button', { type: 'button', 'aria-label': 'Toggle flyout', tabindex: '-1' }, 'v'));
+    control.append(arrow);
+  }
+  const flag = o => el('div', { class: `iti__flag iti__${o.flag}` });
+  const close = () => {
+    clearTimeout(pending);
+    if (menu) menu.remove();
+    menu = null;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-controls');
+  };
+  const commit = o => {
+    window.state[input.id] = o.label;
     control.querySelectorAll('.select__placeholder, .select__single-value').forEach(n => n.remove());
-    control.querySelector('.select__value-container').prepend(el('div', { class: 'select__single-value' }, text));
+    const chosen = el('div', { class: 'select__single-value' }, o.flag ? undefined : o.label);
+    if (o.flag) chosen.append(flag(o), el('span', {}, o.label.slice(o.label.indexOf('+'))));
+    value.prepend(chosen);
     memory.write('');
     close();
+    const more = root.dataset.reveals && document.getElementById(root.dataset.reveals);
+    if (more && o.label === 'No') setTimeout(() => {  // the next question appears only now
+      if (!more.isConnected) return;
+      const node = more.content.cloneNode(true), added = node.querySelector('[data-rs]');
+      more.before(node);
+      more.remove();
+      reactSelect(added);
+    }, DELAY / 2);
+  };
+  const item = o => {
+    const node = el('div', { class: 'select__option', role: 'option' }, o.label);
+    if (o.flag) node.prepend(flag(o));
+    node.addEventListener('click', () => commit(o));
+    return node;
+  };
+  const notice = (cls, text) => el('div', { class: 'select__menu-notice' + cls }, text);
+  const show = () => {
+    clearTimeout(pending);
+    const list = menu.firstChild, typed = input.value.toLowerCase();
+    const results = () => {
+      const found = options.filter(o => o.label.toLowerCase().includes(typed));
+      list.replaceChildren(...found.map(item));
+      if (!found.length) list.append(notice(' select__menu-notice--no-options', 'No options'));
+    };
+    if (kind === 'town' && !typed) return list.replaceChildren(notice('', ''));
+    if (!kind) return results();
+    list.replaceChildren(notice(' select__menu-notice--loading', 'Loading...'));
+    pending = setTimeout(results, kind === 'town' ? DELAY * 2 : DELAY);
   };
   const open = () => {
-    close();
+    if (menu) return;
     menu = el('div', { class: 'select__menu' });
     menu.addEventListener('mousedown', e => e.preventDefault());
-    menu.append(el('div', { class: 'select__menu-notice select__menu-notice--loading' }, 'Loading...'));
+    menu.append(el('div', { class: 'select__menu-list', role: 'listbox', id: listId }));
     root.append(menu);
-    pending = setTimeout(() => {
-      menu.replaceChildren(...matching(options, input.value).map(o => {
-        const item = el('div', { class: 'select__option', role: 'option' }, o);
-        item.addEventListener('click', () => commit(o));
-        return item;
-      }));
-    }, DELAY);
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-controls', listId);
+    show();
   };
-  control.addEventListener('mousedown', () => { if (!menu) open(); });
-  input.addEventListener('input', () => { if (memory.changed()) open(); });
+  control.addEventListener('mousedown', e => { e.preventDefault(); input.focus(); });
+  control.addEventListener('mouseup', e => { if (!e.button) menu ? close() : open(); });
+  input.addEventListener('keyup', e => { if (e.key !== 'Tab' && e.key !== 'Escape') open(); });
+  input.addEventListener('input', () => { if (memory.changed() && menu) show(); });
   input.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' && !menu) open();
-    if (e.key === 'Enter') { e.preventDefault(); const first = menu && menu.querySelector('[role="option"]'); if (first) commit(first.textContent); }
-    if (e.key === 'Escape') close();
+    if (e.key === 'Enter') e.preventDefault();
+    if (e.key === 'Escape' && e.isTrusted) { close(); memory.write(''); }
   });
   input.addEventListener('focusout', () => { close(); memory.write(''); });
 }
 
-// A search-as-you-type box (Lever's and Ashby's location): only a picked suggestion counts.
+// Ashby's search-as-you-type box: the list it names in aria-controls sits at the end of the page, shows a loading mark
+// first, takes a click, and the box empties if it is left without one.
 function autocomplete(input) {
   const options = input.dataset.ac.split('|');
   const memory = tracker(input, 'value');
   let list = null, pending = null;
   window.state[input.id] = '';
-  const close = () => { clearTimeout(pending); if (list) list.remove(); list = null; };
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  const close = () => {
+    clearTimeout(pending);
+    if (list) list.remove();
+    list = null;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-controls');
+  };
   const commit = text => { window.state[input.id] = text; memory.write(text); close(); };
   input.addEventListener('input', () => {
     if (!memory.changed()) return;
     close();
     window.state[input.id] = '';
+    list = el('div', { role: 'listbox', id: `${input.id}-list` });
+    list.addEventListener('mousedown', e => e.preventDefault());
+    list.append(el('div', { 'data-loading': 'true' }, 'Loading'));
+    document.body.append(list);
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-controls', list.id);
     pending = setTimeout(() => {
-      list = el('ul', { role: 'listbox' });
-      list.addEventListener('mousedown', e => e.preventDefault());
-      matching(options, input.value).forEach(o => {
-        const item = el('li', { role: 'option' }, o);
+      const found = matching(options, input.value);
+      list.replaceChildren(...found.map(o => {
+        const item = el('div', { role: 'option' }, o);
         item.addEventListener('click', () => commit(o));
-        list.append(item);
-      });
-      input.after(list);
+        return item;
+      }));
+      if (!found.length) list.append(el('div', {}, 'No results'));
     }, DELAY);
   });
-  input.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); const first = list && list.querySelector('[role="option"]'); if (first) commit(first.textContent); }
-    if (e.key === 'Escape') close();
-  });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); if (e.key === 'Escape') close(); });
   input.addEventListener('focusout', () => { close(); if (!window.state[input.id]) memory.write(''); });
+}
+
+// Lever's location box, as on jobs.lever.co: it has no role, searches on a key press (an input event alone does not),
+// takes a suggestion on mousedown (not click), keeps the pick in a hidden input and empties itself if left without one.
+function leverPlace(input) {
+  const box = input.parentElement.querySelector('.dropdown-container');
+  const hidden = input.parentElement.querySelector('input[type="hidden"]');
+  const part = name => box.querySelector(`.dropdown-${name}`);
+  const show = (node, on) => { node.style.display = on ? '' : 'none'; };
+  const options = input.dataset.places.split('|');
+  const memory = tracker(input, 'value');
+  let pending = null;
+  window.state[input.id] = '';
+  [box, part('no-results'), part('loading-results')].forEach(n => show(n, false));
+  box.addEventListener('mousedown', e => e.preventDefault());
+  input.addEventListener('input', () => {
+    if (!memory.changed()) return;
+    window.state[input.id] = hidden.value = '';
+    show(box, true);
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') e.preventDefault();
+    clearTimeout(pending);
+    part('results').replaceChildren();
+    show(part('no-results'), false);
+    show(part('loading-results'), true);
+    pending = setTimeout(() => {
+      const found = matching(options, input.value);
+      part('results').replaceChildren(...found.map((o, i) => {
+        const item = el('div', { class: 'dropdown-location', id: `location-${i}` }, o);
+        item.addEventListener('mousedown', () => {
+          hidden.value = JSON.stringify({ name: o });
+          window.state[input.id] = o;
+          memory.write(o);
+          show(box, false);
+        });
+        return item;
+      }));
+      show(part('loading-results'), false);
+      show(part('no-results'), !found.length);
+    }, DELAY);
+  });
+  input.addEventListener('focusout', () => { clearTimeout(pending); show(box, false); if (!hidden.value) memory.write(''); });
 }
 
 // Workday's dropdown: a button that opens a list, and then reads as the choice.
@@ -173,6 +277,7 @@ function wire(root) {
   root.querySelectorAll('[data-rs]').forEach(reactSelect);
   root.querySelectorAll('[data-ac]').forEach(autocomplete);
   root.querySelectorAll('[data-lb]').forEach(listbox);
+  root.querySelectorAll('[data-places]').forEach(leverPlace);
   root.querySelectorAll('[data-yesno]').forEach(yesNoButtons);
-  root.querySelectorAll('input:not([role="combobox"]), textarea, select').forEach(field);
+  root.querySelectorAll('input:not([role="combobox"]):not([data-places]):not([type="hidden"]), textarea, select').forEach(field);
 }

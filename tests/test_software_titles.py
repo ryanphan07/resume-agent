@@ -63,7 +63,9 @@ def test_misfits_leave_the_list_but_hand_picked_and_current_jobs_stay(tmp_path):
         assert store.add_to_queue({"id": i, "score": "5", "company": company, "role": role, "source": source,
                                    "url": f"https://jobs.example/{i}"})
     gone = findjobs.drop_misfits(store, keep="d")
-    assert sorted(gone) == ["(no company name) | Data Engineer", "Astro | Aerodynamics Engineer"]
+    assert sorted(gone) == ["(no company name) | Data Engineer\n      https://jobs.example/e",
+                            "Astro | Aerodynamics Engineer\n      https://jobs.example/a"]
+    assert sorted(h["url"] for h in store.history()) == ["https://jobs.example/a", "https://jobs.example/e"]
     assert sorted(r["id"] for r in store.queue()) == ["b", "c", "d"]
     assert findjobs.drop_misfits(store, keep="d") == []
 

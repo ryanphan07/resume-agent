@@ -8,6 +8,7 @@
   .select__control { border: 1px solid #999; width: 320px; padding: 4px; }
   .select__input-container { display: inline-block; }
   .select__input { border: 0; width: 2px; padding: 0; }
+  .select__indicators { display: inline-block; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
 </head>
@@ -36,10 +37,52 @@
   </div>
 
   <div class="select__container">
+    <label class="select__label" for="country">Country*</label>
+    <div data-rs data-options="United States Minor Outlying Islands +1=um|Canada +1=ca|United Kingdom +44=gb|United States +1=us">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="country" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
+    </div>
+  </div>
+  <div class="select__container">
+    <label class="select__label" for="candidate-location">Location (City)*</label>
+    <div data-rs="town" data-options="West Testville, California, United States|Testville, Ohio, United States|Testville, California, United States|Elsewhere, California, United States">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="candidate-location" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
+    </div>
+  </div>
+  <div class="select__container">
     <label class="select__label" for="school">School*</label>
-    <div data-rs data-options="Example State University|Testville College|Other">
+    <div data-rs="search" data-options="Example State University - Elsewhere|Example State University - Testville Extension|Example State University - Testville|Testville College|Other">
       <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
         <div class="select__input-container"><input class="select__input" id="school" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
+    </div>
+  </div>
+  <div class="select__container">
+    <label class="select__label" for="degree">Degree*</label>
+    <div data-rs="search" data-options="High School|Associate's Degree|Bachelor's Degree|Master's Degree">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="degree" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
+    </div>
+  </div>
+  <div class="select__container">
+    <label class="select__label" for="eligible">Are you legally authorized to work in the United States?*</label>
+    <div data-rs data-options="Yes|No">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="eligible" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
+    </div>
+  </div>
+  <div class="select__container">
+    <label class="select__label" for="visa">Will you now or in the future require visa sponsorship?*</label>
+    <div data-rs data-options="Yes|No">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="visa" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
+    </div>
+  </div>
+  <div class="select__container">
+    <label class="select__label" for="graduating">When do you graduate?*</label>
+    <div data-rs data-options="Sept - Dec 2026|Jan - April 2027|May - Aug 2027|Other">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="graduating" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
     </div>
   </div>
   <div class="select__container">
@@ -49,6 +92,22 @@
         <div class="select__input-container"><input class="select__input" id="office" role="combobox" type="text" autocomplete="off" aria-required="true"></div></div></div>
     </div>
   </div>
+  <div class="select__container">
+    <label class="select__label" for="hispanic_ethnicity">Are you Hispanic/Latino?</label>
+    <div data-rs data-options="Yes|No|Decline To Self Identify" data-reveals="race-question">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="hispanic_ethnicity" role="combobox" type="text" autocomplete="off"></div></div></div>
+    </div>
+  </div>
+  <template id="race-question">
+  <div class="select__container">
+    <label class="select__label" for="race_detail">Please identify your race</label>
+    <div data-rs data-options="Asian|White|Decline To Self Identify">
+      <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+        <div class="select__input-container"><input class="select__input" id="race_detail" role="combobox" type="text" autocomplete="off"></div></div></div>
+    </div>
+  </div>
+  </template>
 
   <div class="field-wrapper"><label for="heard">How did you hear about us?</label>
     <select id="heard"><option value="">Select...</option><option value="1">Friend</option><option value="2">Job board</option></select></div>

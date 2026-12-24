@@ -58,11 +58,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import checks
-from .data import company_key, same_company, BASE_FILES, ROOT, Config, load_config, load_project
+from .data import company_key, same_company, BASE_FILES, ROOT, Config, listening, load_config, load_project, parse_rules
 from .oneshot import UsageLimit
 from .fetch import FetchError, fetch_posting
 from .sheet import Sheet, SheetError
-from .store import STEPS, Job, Store, effective_score, job_id, locked, posting_key, replace_file, write_atomic
+from .store import STEPS, Job, Store, effective_score, job_id, locked, posting_key, replace_file, with_link, write_atomic
 
 STEP_HELP = {
     "posting": ("1/4 posting", "The posting couldn't be fetched automatically. Open the link in Chrome, read the full "
@@ -302,8 +302,10 @@ def cmd_flow(a, cfg):
                     sys.exit(3)
                 if store.is_applied(row["id"], row.get("url", "")):
                     store.remove_from_queue(row["id"])
-                    store.log("dropped", id=row["id"], company=row["company"], reason="already applied")
-                    out(f"(Removed {row['company']} | {row['role']} from the queue: already applied.)")
+                    store.log("dropped", id=row["id"], company=row["company"], role=row["role"], url=row.get("url", ""),
+                              reason="already applied")
+                    out(with_link(f"(Removed {row['company']} | {row['role']} from the queue: already applied.)",
+                                  row.get("url", "")))
                     continue
                 break
             job = open_job(store, row)
@@ -1994,7 +1996,7 @@ def cmd_skip(a, cfg):
         job.save()
         store.remove_from_queue(job.id)
         store.log("skipped", id=job.id, company=job.company, role=job.role, url=job.url, reason=a.reason)
-        out(f"Skipped: {job.company} | {job.role} ({a.reason})")
+        out(with_link(f"Skipped: {job.company} | {job.role} ({a.reason})", job.url))
     push_queue(store)
     sync_sheet(store, quiet=True)
 
@@ -2024,6 +2026,17 @@ def cmd_park(a, cfg):
     out(f"Parked {job.company} | {job.role} at the top of the queue; its progress is kept ({job.folder}).")
 
 
+def show_unread_rules(cfg, pf) -> None:
+    """The lines of company_rules.md that are not applied: a company he meant to block is not blocked."""
+    from . import selfcheck
+    with listening() as heard:
+        parse_rules(pf.rules)
+    said = selfcheck.lines(cfg)  # the night run may have listed the same line already
+    for msg in heard:
+        if not any(" ".join(msg.split()) in line for line in said):
+            out(f"CHECK: {msg}")
+
+
 def cmd_status(a, cfg):
     store, pf = ctx(cfg)
     err = sync_sheet(store, quiet=True)
@@ -2049,6 +2062,7 @@ def cmd_status(a, cfg):
     pending = len(sh.pending())
     out("GOOGLE SHEET: " + (f"connected ({sh.sheet_url})" if sh.connected else "not connected (see HOW_TO_USE.md, 'The Google Sheet')")
         + (f"; {pending} change(s) waiting to sync" if pending else "") + (f"; last error: {err}" if err else ""))
+    show_unread_rules(cfg, pf)
     show_selfcheck(cfg)
 
 
@@ -2097,7 +2111,7 @@ def cmd_queue(a, cfg):
                 store.remove_from_queue(r["id"])
                 store.log("skipped", id=r["id"], company=r["company"], role=r["role"], url=r.get("url", ""),
                           reason="removed from queue")
-                out(f"Removed {r['company']} | {r['role']}")
+                out(with_link(f"Removed {r['company']} | {r['role']}", r.get("url", "")))
             else:
                 store.put_on_top(r, q)
                 store.save_queue(q)

@@ -319,6 +319,11 @@ def _read_job(p: Path) -> dict | None:
     return d if isinstance(d, dict) and all(k in d for k in ("id", "company", "role")) else None
 
 
+def with_link(line: str, url: str) -> str:
+    """A printed line about a job that leaves the list keeps its posting link, so it can still be opened."""
+    return f"{line}\n      {url}" if url else line
+
+
 class Store:
     def __init__(self, cfg: Config):
         self.cfg = cfg

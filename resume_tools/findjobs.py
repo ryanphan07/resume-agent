@@ -18,7 +18,7 @@ import httpx
 
 from .data import Config, company_key, parse_rules, same_company
 from .fetch import SHORTENER
-from .store import Store, job_id, locked, norm_url, posting_key, write_atomic
+from .store import Store, job_id, locked, norm_url, posting_key, with_link, write_atomic
 
 BAY_AREA = [
     "SF", "San Francisco", "South SF", "South San Francisco", "Oakland", "Berkeley", "Emeryville", "Alameda",
@@ -148,8 +148,11 @@ def drop_misfits(store: Store, keep: str = "") -> list[str]:
     with store.edit_queue() as rows:
         for r in [r for r in rows if not _fits(r) and r["id"] != keep]:
             rows.remove(r)
-            dropped.append(f"{r['company'] if '<' not in r['company'] else '(no company name)'} | {r['role']}")
-    return dropped
+            dropped.append(r)
+    for r in dropped:  # not "skipped": one with a broken company name may come back under its real one
+        store.log("misfit_dropped", id=r["id"], company=r["company"], role=r["role"], url=r.get("url", ""))
+    return [with_link(f"{r['company'] if '<' not in r['company'] else '(no company name)'} | {r['role']}", r.get("url", ""))
+            for r in dropped]
 
 
 def _by_hand(row: dict) -> bool:
@@ -254,7 +257,7 @@ def check_postings(cfg: Config, store: Store, keep: str = "") -> list[str]:
         job.save()
         store.log("skipped", id=job.id, company=job.company, role=job.role, url=job.url, reason=f"auto-screen: {label}")
     write_atomic(done_p, json.dumps({"version": SCREEN_VERSION, "ids": sorted(done)}))
-    return [f"{job.company} | {job.role}: {label} (\"{line[:90]}\")" for job, label, line in out.values()]
+    return [with_link(f"{job.company} | {job.role}: {label} (\"{line[:90]}\")", job.url) for job, label, line in out.values()]
 
 
 def rescore_row(cfg: Config, row: dict) -> float:

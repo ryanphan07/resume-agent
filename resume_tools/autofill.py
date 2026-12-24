@@ -375,11 +375,17 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 missing.append(fid)
             continue
         if typ in ("combobox", "listbox"):  # listbox: Workday's "Select One" dropdown buttons
-            if val and val == prof["location"]:
-                # Suggestions spell the state out: "City, California, United States".
-                val = re.sub(r", ([A-Z]{2})$", lambda m: ", " + US_STATES.get(m.group(1), m.group(1)), val)
+            how = {}  # what the userscript has to know to search this list and to tell a clear match
+            if val and val in (prof["location"], prof["city"]):
+                # Suggestions spell the state out ("City, California, United States") or give only its code.
+                town, state = ([p.strip() for p in prof["location"].split(",")] + [""])[:2]
+                code = state if state in US_STATES else next((c for c, n in US_STATES.items() if n == state), "")
+                val = f"{town}, {US_STATES[code]}" if code else prof["location"]
+                how = {"kind": "location", "state": code}
+            elif val and val == prof["school"]:
+                how = {"kind": "school"}
             if val:
-                fills.append({"id": fid, "type_text": val})
+                fills.append({"id": fid, "type_text": val, **how})
             elif req:
                 missing.append(fid)
             continue
@@ -562,7 +568,8 @@ class Handler(BaseHTTPRequestHandler):
                         cover=_file(job.cover_pdf) if job.cover_pdf.exists() else None,
                         update=older(version, script_version()))
             STATE.filled.add(job.id)
-            EVENTS.put({"type": "filled", "url": req.get("url"), "missing": len(plan["missing"])})
+            if not req.get("more"):  # questions a dropdown revealed: the same fill, so it is announced once
+                EVENTS.put({"type": "filled", "url": req.get("url"), "missing": len(plan["missing"])})
             return self._send(200, plan)
         if self.path.startswith("/handshake"):
             # Job cards and job pages Ryan looked at on Handshake (resume_tools/handshake.py); no job needs to be open.

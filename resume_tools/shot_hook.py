@@ -40,7 +40,7 @@ def main() -> int:
         cfg = load_config()
         budget = int(getattr(cfg, "shot_budget", 0) or 12)
         state_p = cfg.jobs_dir / ".shot_state.json"
-    except Exception:
+    except (Exception, SystemExit):
         return 0  # never wedge a session on a hook problem
     state = json.loads(state_p.read_text(encoding="utf-8")) if state_p.exists() else {}
     sid = data.get("session_id") or "?"

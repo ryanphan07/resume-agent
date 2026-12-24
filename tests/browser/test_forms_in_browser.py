@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import queue
 import threading
+import time
 from dataclasses import dataclass
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -35,7 +36,7 @@ else:
 pytestmark = pytest.mark.browser
 
 PAGES = Path(__file__).parent / "pages"
-TIMEOUT = 15_000  # ms; a broken script fails a test instead of hanging it
+TIMEOUT = 30_000  # ms; a broken script fails a test instead of hanging it
 
 # site -> (the current job's address, another job's address on the same site)
 SITES = {
@@ -55,13 +56,13 @@ CONTACT = """- Name: Jordan Quinn Rivera (first: Jordan, last: Rivera)
 - Phone: (555) 010-4477
 - Location: Testville, CA
 - LinkedIn: https://www.linkedin.com/in/jordan-example
-- School: Example State University
+- School: Example State University, Testville
 - Authorized to work in the US: Yes
 - Sponsorship required: No
 - Languages: English
 """
 SELF_ID = """- Gender: Female
-- Race: Asian
+- Race: Asian (Hispanic or Latino: No)
 - Veteran status: I am not a protected veteran
 - Disability: No, I do not have a disability
 - Do you agree to a background check?: Yes
@@ -256,8 +257,11 @@ EVERY = {
 NAMES = {"first_name": "Jordan", "last_name": "Rivera"}
 FULL_NAME = {"full_name": "Jordan Quinn Rivera"}
 ONLY = {
-    "greenhouse": {**NAMES, "school": "Example State University", "sponsor": "No"},
-    "lever": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No"},
+    "greenhouse": {**NAMES, "sponsor": "No", "country": "United States +1",
+                   "candidate-location": "Testville, California, United States",
+                   "school": "Example State University - Testville", "degree": "Bachelor's Degree", "eligible": "Yes",
+                   "visa": "No", "graduating": "", "hispanic_ethnicity": "No", "race_detail": "Asian"},
+    "lever": {**FULL_NAME, "location": "Testville, CA, USA", "sponsor": "No"},
     "ashby": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No", "weekends": ""},
     "workday": {**NAMES, "country": "United States", "source": "Job board", "sponsor": "No"},
 }
@@ -276,7 +280,8 @@ def expected(site: str) -> dict:
 
 
 def unanswered(site: str) -> set[str]:
-    return UNANSWERED | ({"weekends"} if site == "ashby" else set())
+    # "When do you graduate?" offers ranges, none of which is the saved month: left for him.
+    return UNANSWERED | {"ashby": {"weekends"}, "greenhouse": {"graduating"}}.get(site, set())
 
 
 def check(form: Form, want: dict, marked: set[str]) -> None:
@@ -315,6 +320,9 @@ def test_legal_and_self_identification_stay_untouched_unless_saved(open_form, ag
     agent.answers(CONTACT)
     form = fill_all(open_form, site)
     want = expected(site) | {k: "" for k in SELF_ID_KEYS} | {"background": ""}
+    if site == "greenhouse":
+        want["hispanic_ethnicity"] = ""
+        del want["race_detail"]  # that question appears only once the one above is answered
     assert form.state() == want
     marked = unanswered(site) | {"background"}
     assert form.marked() == (marked - FIRST_STEP if site == "workday" else marked)
@@ -343,7 +351,12 @@ def ryan_changes(form: Form) -> dict:
         page.click("#school >> xpath=ancestor::div[contains(@class,'select__control')]")
         page.get_by_role("option", name="Testville College").click()
         changed["school"] = "Testville College"
-    elif site in ("lever", "ashby"):
+    elif site == "lever":
+        page.fill("#location", "")
+        page.locator("#location").press_sequentially("Elsewhere")
+        page.locator(".dropdown-location", has_text="Elsewhere").click()
+        changed["location"] = "Elsewhere, CA, USA"
+    elif site == "ashby":
         page.fill("#location", "Elsewhere")
         page.get_by_role("option", name="Elsewhere, California").click()
         changed["location"] = "Elsewhere, California, United States"
@@ -404,7 +417,56 @@ def test_server_not_running_is_said_and_the_page_stays_usable(open_form, agent, 
     assert form.page.get_by_text("Not connected").count() == 0
 
 
+def test_a_dropdown_without_a_clear_match_is_emptied_and_marked(open_form, agent):
+    """Another campus and a town in another state are wrong answers: an empty box is better."""
+    agent.answers((CONTACT + SELF_ID).replace("University, Testville", "University, Nowhere")
+                  .replace("Testville, CA", "Testville, TX"))
+    form = open_form("greenhouse")
+    form.filled()
+    for key in ("candidate-location", "school", "graduating"):
+        assert form.state()[key] == "", key
+        assert form.page.input_value(f"#{key}") == "", f"{key}: typed text left looking like a choice"
+        assert key in form.marked()
+
+
+def test_a_question_a_dropdown_reveals_is_filled_as_part_of_the_same_fill(open_form):
+    form = fill_all(open_form, "greenhouse")
+    assert form.state()["race_detail"] == "Asian"
+    assert [e["type"] for e in autofill.EVENTS.queue].count("filled") == 1  # autopilot announces one fill, not two
+
+
+@pytest.mark.parametrize("site", ["workday"])  # the parameter tells `agent` which job is current
+def test_a_step_that_arrives_while_filling_is_still_filled(open_form, monkeypatch, site):
+    plan, slow = autofill.build_plan, [5.0]
+
+    def slow_once(*args, **kw):
+        time.sleep(slow.pop() if slow else 0)  # the server thread, not the page
+        return plan(*args, **kw)
+
+    monkeypatch.setattr(autofill, "build_plan", slow_once)
+    form = open_form(site)
+    form.panel("Asking the resume agent")
+    form.page.get_by_role("button", name="Save and Continue").dispatch_event("click")  # before the first fill is done
+    form.page.wait_for_function("window.state.gender === 'Female'", timeout=TIMEOUT)
+
+
 # ------------------------------------------------------------------------------------------------ the pages themselves
+def test_the_dropdowns_open_only_the_way_the_real_ones_do(open_form):
+    """Without this, a script that opens them with a mousedown would pass every test above, as it did before."""
+    form = open_form("greenhouse", url=SITES["greenhouse"][1])
+    form.panel("nothing was filled")
+    form.page.evaluate("""() => {
+        const el = document.getElementById('eligible'), box = el.closest('.select__control');
+        box.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        el.value = 'Yes';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+        el.dispatchEvent(new Event('blur', { bubbles: true }));
+    }""")
+    assert form.page.locator(".select__option").count() == 0
+    assert form.page.input_value("#eligible") == "Yes" and form.state()["eligible"] == ""
+
+
 def test_the_page_ignores_a_value_it_did_not_see_typed(open_form, agent):
     """Without this, a script that only wrote `el.value =` would pass every test above."""
     form = open_form("greenhouse", url=SITES["greenhouse"][1])
