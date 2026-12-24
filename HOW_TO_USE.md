@@ -571,6 +571,19 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   first run. The next weekly runs look again at companies that were crossed off before (at most 150 per run), so a few
   new boards may appear.
 
+**v9.37: "2000 users" is checked like any other number**
+- A made-up number between 2000 and 2099 on a resume or cover letter is now an error. A year the bank doesn't have
+  passes only in a date, directly after a month or season ("May 2027", "Fall 2026"). A letter may also repeat a year
+  from the posting.
+- "Spring 2026" or "spring semester" is no longer reported as the Spring framework, so a form answer such as
+  "I can start in spring 2027." passes. "Spring Boot" and a bare "spring" are still reported.
+- A cover letter written in a Claude session is now refused when it names a tool that neither the bank nor the posting
+  has, as drafted letters already were.
+- Your files: nothing changes by itself. A base or archetype resume in `data\` with a year that isn't after a month or
+  season, and is nowhere in the bank or the base resumes, now fails its check.
+- Once, after `agentupdate`: run `python -m resume_tools check <file>` for each base and archetype resume in `data\`.
+  If one fails on a year, add the fact to the bank or correct the resume.
+
 **v9.36: a data update is checked before it touches your files**
 - `importdata` now tries the `resume_update_*.zip` on a test copy of `data\` first. If a resume that passes today
   would fail with it, or a new resume in it fails, nothing is installed and you see which one and why.
