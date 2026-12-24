@@ -351,11 +351,32 @@ TOPICS = {
     "interview_language": re.compile(
         r"\b(which|what)\b[^?.]{0,40}\b(programming |coding )?languages?\b[^?.]{0,60}\binterview|"
         r"\blanguages?\b[^?.]{0,30}\b(for|during|in) (your |the |a )?(coding |technical )?interview", re.I),
+    # Where he will be: never worked out from where he lives now, only taken from a line he saved.
+    "work_from": re.compile(r"^where (do|will|would) you (be )?((plan|intend|expect|anticipate)(ing)? (on |to )?(be )?)?"
+                            r"work(ing)? (remotely )?from\b", re.I),
+    "located_us": re.compile(r"^(are you|do you) (currently )?(located|based|living|residing|reside|live) (in|within) "
+                             r"(the )?(united states( of america)?|u\.?s\.?(a\.?)?)\W*$", re.I),
+    "relocate": re.compile(r"^((are|do) you (currently )?(open|willing|able|comfortable|prepared) (to|with) |"
+                           r"(would|will|can|could) you (be )?((open|willing|able|comfortable|prepared) (to|with) )?)"
+                           r"(consider(ing)? )?relocat(e|ing)\b", re.I),
 }
+# Topics only a saved line answers: the writer never drafts them.
+SAVED_ONLY = ("work_from", "located_us", "relocate")
 
 
 def topic_of(label: str) -> str:
-    return next((name for name, pat in TOPICS.items() if pat.search(label or "")), "")
+    """The topic a question belongs to, or "". Relocating carries where to, so a yes for one city answers no other."""
+    label = (label or "").strip()
+    for name, pat in TOPICS.items():
+        m = pat.search(label)
+        if not m:
+            continue
+        if name != "relocate":
+            return name
+        where = [w for w in re.findall(r"[^\W_]+", label[m.end():].lower())
+                 if w not in ("to", "the", "our", "this", "for", "a", "an", "role", "position", "job")]
+        return " ".join(["relocate:", *where])
+    return ""
 
 
 def _topic_answer(topic: str, answers: list[tuple[str, str]]) -> str:
@@ -511,11 +532,14 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             continue
         if typ in ("combobox", "listbox"):  # listbox: Workday's "Select One" dropdown buttons
             how = {}  # what the userscript has to know to search this list and to tell a clear match
-            if val and val in (prof["location"], prof["city"]):
+            # where he says he will work from is a town too, when he saved it as "Town, ST"
+            place = prof["location"] if val and val in (prof["location"], prof["city"]) else \
+                val if topic_of(lab) == "work_from" and "," in val else ""
+            if place:
                 # Suggestions spell the state out ("City, California, United States") or give only its code.
-                town, state = ([p.strip() for p in prof["location"].split(",")] + [""])[:2]
+                town, state = ([p.strip() for p in place.split(",")] + [""])[:2]
                 code = state if state in US_STATES else next((c for c, n in US_STATES.items() if n == state), "")
-                val = f"{town}, {US_STATES[code]}" if code else prof["location"]
+                val = f"{town}, {US_STATES[code]}" if code else place
                 how = {"kind": "location", "state": code}
             elif val and val == prof["school"]:
                 how = {"kind": "school"}
@@ -526,7 +550,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             elif req:
                 missing.append(fid)
             continue
-        long = not his_to_write(lab) and (
+        long = not his_to_write(lab) and not topic_of(lab).startswith(SAVED_ONLY) and (
             typ == "textarea" or (ESSAY.search(lab) and not NOT_ESSAY.search(lab) and len(lab) > 25))
         if long and not (val and re.search(r"\b(hear|source)\b", lab, re.I)):
             d = draft_for(lab)

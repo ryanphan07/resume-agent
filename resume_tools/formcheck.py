@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from .autofill import (DECLINE, ESSAY, HIS, NOT_ESSAY, _first, answer_key, build_plan, choose, for_job, his_to_write, profile,
+from .autofill import (SAVED_ONLY, DECLINE, ESSAY, HIS, NOT_ESSAY, _first, answer_key, build_plan, choose, for_job, his_to_write, profile,
                        topic_of, value_for)
 from .fetch import UA, html_to_text
 from .gradchoice import choose_graduation
@@ -326,7 +326,7 @@ def compare(cfg, job, fields: list[dict]) -> dict:
         if not (req or no_match):
             continue
         cover = bool(re.search(r"cover letter|\bcover\b", lab, re.I)) and typ in ("file", "textarea")
-        essay = not his_to_write(lab) and (typ == "textarea" or (
+        essay = not his_to_write(lab) and not topic_of(lab).startswith(SAVED_ONLY) and (typ == "textarea" or (
             typ == "text" and len(lab) > 25 and bool(ESSAY.search(lab)) and not NOT_ESSAY.search(lab)))
         if (cover and cover_tonight) or (essay and not cover and _words(lab) in tonight):
             res["tonight"] += 1

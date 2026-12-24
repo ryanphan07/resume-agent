@@ -361,3 +361,51 @@ def test_best_option_on_greenhouses_country_and_location_suggestions():
         f"console.log(JSON.stringify({json.dumps([c[:2] for c in cases])}.map(([opts, want]) => {{"
         " const p = bestOption(opts.map(innerText => ({ innerText })), want); return p ? p.innerText : null; })));")
     assert got == [c[2] for c in cases]
+
+
+def test_a_topic_is_read_from_the_question_and_relocating_keeps_the_place():
+    for label, topic in [
+        ("Where do you plan on working from?", "work_from"),
+        ("Where do you plan on working from (for payroll tax purposes)?", "work_from"),
+        ("Where will you be working from?", "work_from"),
+        ("Are you located in the US?", "located_us"),
+        ("Are you currently located in the United States?", "located_us"),
+        ("Are you open to relocating to Otherton?", "relocate: otherton"),
+        ("Would you be willing to relocate to Otherton for this role?", "relocate: otherton"),
+        ("Are you willing to relocate?", "relocate:"),
+        ("Are you located in the US or Canada?", ""),
+        ("Do you require relocation assistance?", ""),
+        ("Are you open to relocation?", ""),
+        ("Are you able to work in Otherton without relocating?", ""),
+        ("Where did you work from 2024 to 2025?", ""),
+    ]:
+        assert autofill.topic_of(label) == topic, label
+
+
+def test_a_saved_yes_for_one_city_answers_no_other(cfg):
+    prof = {"location": "Testville, CA"}
+    saved = [("Are you open to relocating to Otherton?", "Yes")]
+    assert autofill.value_for("Would you be willing to relocate to Otherton?", prof, saved, True) == "Yes"
+    for other in ("Are you open to relocating to Elsewhere?", "Are you willing to relocate?"):
+        assert autofill.value_for(other, prof, saved, True) == ""
+
+
+def test_a_question_only_a_saved_line_answers_is_never_drafted(cfg, monkeypatch):
+    job = make_job(cfg, "a1", "https://boards.greenhouse.io/examplecorp/jobs/1")
+    stub_claude(monkeypatch, "not to be used")
+    monkeypatch.setattr(writer, "_call", lambda *a, **k: pytest.fail("the writer was asked"))
+    fields = [{"id": "f1", "label": "Are you open to relocating to Otherton?", "type": "textarea", "required": True},
+              {"id": "f2", "label": "Where do you plan on working from?", "type": "textarea", "required": True}]
+    plan = autofill.build_plan(cfg, job, fields, "claude", {})
+    assert plan["fills"] == [] and plan["missing"] == ["f1", "f2"]
+
+
+@needs_node
+def test_a_required_mark_in_a_class_a_style_or_a_screen_readers_words():
+    got = run_userscript_rules("""console.log(JSON.stringify([
+      ['_heading_f7 _required_f7cvd_91 _label_1', 'required', 'is-required', 'not-required', 'requirements'].map(requiredClass),
+      ['"*"', '"✱"', '"(required)"', 'none', 'normal', '""', '"Required fields"'].map(drawnMark),
+      ['required', '*required', '(Required)', 'This field is required', ''].map(saysRequired),
+      ['Email ✱', '✱ Email'].map(starred)]));""")
+    assert got == [[True, True, True, False, False], [True, True, True, False, False, False, False],
+                   [True, True, True, False, False], [True, True]]

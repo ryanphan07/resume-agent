@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.1
+// @version      2.2
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -47,17 +47,30 @@
   }
 
   // ---------------------------------------------------------------- panel
-  function say(lines, color, update) {
+  function say(lines, color, update, need) {
     if (!panel) {
       panel = document.createElement('div');
+      panel.id = 'ra-panel';
       panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:360px;font:13px/1.4 system-ui,sans-serif;' +
-        'background:#111;color:#fff;padding:10px 12px;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.35)';
+        'max-height:70vh;overflow:auto;background:#111;color:#fff;padding:10px 12px;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.35)';
       document.body.appendChild(panel);
     }
     panel.style.borderLeft = '4px solid ' + (color || '#4caf50');
     const hs = location.host === 'app.joinhandshake.com';
     panel.innerHTML = '<b>Resume agent</b><br>' + lines.map(l => String(l).replace(/</g, '&lt;')).join('<br>') +
       (hs ? '' : '<br><button id="ra-fill" style="margin-top:6px">Fill again</button>') + ' <button id="ra-hide">Hide</button>';
+    // One line per field that needs him; a click goes to it.
+    const first = panel.querySelector('#ra-fill, #ra-hide');
+    (need || []).forEach(n => {
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'ra-need';
+      go.textContent = n.label.length > 60 ? n.label.slice(0, 57) + '...' : n.label;
+      go.style.cssText = 'display:block;width:100%;text-align:left;margin-top:4px;padding:2px 6px;cursor:pointer;' +
+        'background:#222;color:#ffcc00;border:1px solid #555;border-radius:4px;font:inherit';
+      go.onclick = () => visibleBox(n.el).scrollIntoView({ block: 'center' });
+      panel.insertBefore(go, first);
+    });
     if (update) {
       const row = document.createElement('div');
       row.innerHTML = 'A newer version is ready: <button id="ra-update">install</button>';
@@ -71,33 +84,53 @@
 
   // ---------------------------------------------------------------- reading the form
   const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) || el.type === 'file';
-  const clean = s => (s || '').replace(/\s+/g, ' ').replace(/\*/g, '').trim();
+  const clean = s => (s || '').replace(/\s+/g, ' ').replace(/[*✱]/g, '').trim();
 
   const labelOf = el => clean(rawLabelOf(el));
 
-  // The label as the page shows it, star included.
-  function rawLabelOf(el) {
+  // The elements that name a field on screen; none when its name is only an attribute.
+  function labelNodes(el) {
     if (el.labels && el.labels.length) {
       // Lever wraps the question and its field in one label: the whole text would take a dropdown's options with it.
-      return (el.labels[0].querySelector('.application-label') || el.labels[0]).innerText;
+      return [el.labels[0].querySelector('.application-label') || el.labels[0]];
     }
     const by = el.getAttribute('aria-labelledby');
     if (by) {
-      const t = by.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => n.innerText).join(' ');
-      if (clean(t)) return t;
+      const named = by.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean);
+      if (clean(named.map(n => n.innerText).join(' '))) return named;
     }
-    if (el.getAttribute('aria-label')) return el.getAttribute('aria-label');
+    if (el.getAttribute('aria-label')) return [];
     let node = el.parentElement;
     for (let i = 0; node && i < 6; i++, node = node.parentElement) {
       const l = node.querySelector('label, legend, [class*="label"], [class*="Label"], .application-label, h3, h4');
-      if (l && clean(l.innerText) && !l.contains(el)) return l.innerText;
+      if (l && clean(l.innerText) && !l.contains(el)) return [l];
     }
-    return el.placeholder || el.name || '';
+    return [];
   }
 
-  function requiredOf(el, rawLabel) {
+  // The label as the page shows it, star included.
+  function rawLabelOf(el) {
+    const nodes = labelNodes(el);
+    if (nodes.length) return nodes.map(n => n.innerText).join(' ');
+    return el.getAttribute('aria-label') || el.placeholder || el.name || '';
+  }
+
+  // Whether a label says its field is required in a way its text doesn't show: a class, a mark drawn by the style
+  // sheet (Ashby), or words only a screen reader is given.
+  function showsRequired(label) {
+    return [label, ...label.querySelectorAll('*')].some(n => {
+      if (n !== label && (!n.getClientRects().length || n.matches('input, select, textarea, option'))) return false;
+      return requiredClass(n.getAttribute('class')) ||
+        ['::before', '::after'].some(p => drawnMark(getComputedStyle(n, p).content)) ||
+        saysRequired(n.getAttribute('aria-label')) || saysRequired(n.getAttribute('title')) ||
+        (!n.firstElementChild && saysRequired(n.textContent));
+    });
+  }
+
+  function requiredOf(el, rawLabel, nodes) {
     return !!(el.required || el.getAttribute('aria-required') === 'true' || starred(rawLabel) ||
-      (el.closest('[class*="required"]') !== null));
+      el.closest('[class*="required"], [role="group"][aria-required="true"], [role="radiogroup"][aria-required="true"], fieldset[aria-required="true"]') ||
+      (nodes || labelNodes(el)).some(showsRequired));
   }
 
   const isReactSelect = el => /select__input|react-select/.test(el.className + ' ' + (el.id || ''));
@@ -105,13 +138,15 @@
   const isCombo = el => el.getAttribute('role') === 'combobox' || isReactSelect(el) || isLeverPlace(el);
 
   function collect() {
-    const fields = [], seenGroups = new Set();
+    const fields = [], seenGroups = new Set(), seenButtons = new Set();
     const tag = el => { if (!el.dataset.raId) el.dataset.raId = 'f' + (raN++); return el.dataset.raId; };
     const controls = document.querySelectorAll('input, textarea, select');
     for (const el of controls) {
       const type = (el.type || el.tagName).toLowerCase();
       if (['hidden', 'submit', 'button', 'image', 'reset', 'search'].includes(type)) continue;
       if (el.closest('#ra-panel') || el.closest('[aria-hidden="true"]') && type !== 'file') continue;
+      // Ashby keeps a checkbox of its own beside a pair of Yes/No buttons: the buttons are the field.
+      if (type === 'checkbox' && el.tabIndex === -1 && yesNo(el.parentElement).length === 2) continue;
       if (!visible(el) && type !== 'file') continue;
       if (type === 'radio' || type === 'checkbox') {
         const group = el.name ? document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`) : [el];
@@ -124,10 +159,15 @@
         // The question: the nearest ancestor holding the whole group, then its legend/label that isn't an option's.
         let box = el.parentElement;
         while (box && ![...group].every(g => box.contains(g))) box = box.parentElement;
+        let asked = [];
         for (let i = 0; box && i < 3; i++) {
           const cand = [...box.querySelectorAll('legend, label, [class*="label"], [class*="question"], h3, h4, p')]
             .find(l => ![...group].some(g => l.contains(g) || (g.labels && [...g.labels].includes(l))) && clean(l.innerText));
-          if (cand) { box.dataset.raQ = clean(cand.innerText); box.dataset.raQRaw = cand.innerText; break; }
+          if (cand) {
+            box.dataset.raQ = clean(cand.innerText); box.dataset.raQRaw = cand.innerText;
+            asked = [cand];
+            break;
+          }
           box = box.parentElement;
         }
         const q = (box && box.dataset.raQ) || labelOf(el) || el.name;
@@ -136,7 +176,7 @@
         const opts = [...group].map(g => clean(g.labels && g.labels[0] ? g.labels[0].innerText : g.value));
         const gid = tag(el);
         [...group].forEach(g => g.dataset.raGroup = gid);
-        fields.push({ id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, rawQ) });
+        fields.push({ id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, rawQ, asked) });
         continue;
       }
       const label = labelOf(el), raw = rawLabelOf(el), name = el.id || el.name || '';
@@ -160,19 +200,21 @@
     }
     // Workday "Select One" dropdowns (buttons that open a listbox); skip the ones already answered
     document.querySelectorAll('button[aria-haspopup="listbox"]').forEach(b => {
-      if (b.closest('#ra-panel') || !visible(b) || b.dataset.raId) return;
+      if (b.closest('#ra-panel') || !visible(b)) return;
       if (clean(b.innerText) && !/^select one$/i.test(clean(b.innerText))) return;
       const label = clean(labelOf(b).replace(/select one/ig, ''));
       const raw = rawLabelOf(b).replace(/select one/ig, '');
-      fields.push({ id: tag(b), label, type: 'listbox', required: requiredOf(b, raw) });
+      const said = /\brequired$/i.test(b.getAttribute('aria-label') || '');  // Workday says it on the button
+      fields.push({ id: tag(b), label, type: 'listbox', required: said || requiredOf(b, raw) });
     });
-    // Ashby-style Yes/No button groups
+    // Ashby-style Yes/No button groups. The outermost box that holds one pair is the field.
     document.querySelectorAll('fieldset, [class*="_yesno"], [class*="field"]').forEach(box => {
-      const btns = [...box.querySelectorAll(':scope button[type="button"]')].filter(b => /^(yes|no)$/i.test(clean(b.innerText)));
-      if (btns.length >= 2 && !box.dataset.raId) {
-        const lab = box.querySelector('label, legend, [class*="label"]');
-        fields.push({ id: tag(box), label: lab ? clean(lab.innerText) : '', type: 'buttons', options: btns.map(b => clean(b.innerText)), required: starred(lab ? lab.innerText : '') });
-      }
+      const btns = yesNo(box);
+      if (btns.length !== 2 || seenButtons.has(btns[0])) return;
+      seenButtons.add(btns[0]);
+      const lab = box.querySelector('label, legend, [class*="label"]');
+      fields.push({ id: tag(box), label: lab ? clean(lab.innerText) : '', type: 'buttons', options: btns.map(b => clean(b.innerText)),
+        required: requiredOf(box, lab ? lab.innerText : '', lab ? [lab] : []) });
     });
     return fields;
   }
@@ -249,7 +291,13 @@
     return hits.length === 1 ? hits[0] : undefined;
   }
   // Required: a star at either end of the label, or "(required)" at its end.
-  const starred = rawLabel => /^\*|\*$|\(required\)$/i.test((rawLabel || '').replace(/\s+/g, ' ').trim());
+  const starred = rawLabel => /^[*✱]|[*✱]$|\(required\)$/i.test((rawLabel || '').replace(/\s+/g, ' ').trim());
+  // A class that marks a required field ("required", Ashby's "_required_ab12"), a mark the style sheet draws beside a
+  // label, and a word only a screen reader gets.
+  const requiredClass = cls => String(cls || '').split(/\s+/)
+    .some(c => /(^|[-_])(is-?)?required($|[-_])/i.test(c) && !/(not|non)[-_]?required/i.test(c));
+  const drawnMark = content => /^["']\s*(\*|✱|\(?required\)?)\s*["']$/i.test(content || '');
+  const saysRequired = text => /^\s*[(*]?\s*required\s*\)?\s*$/i.test(text || '');
   // Whether a choice is still unanswered. Anything already chosen (by Ryan, the page, or an earlier fill) stays.
   function choiceOpen(type, s) {
     if (type === 'select') return !s.value || /^(|(please )?(select|choose)( one| an option)?)$/.test(words(s.text));
@@ -406,7 +454,13 @@
     // Most lists are complete as soon as they open: an entry that is exactly the answer needs no typing.
     let listed = false;
     if (f.kind === 'grad') {  // a graduation list is read whole: typing "May 2027" would hide "Spring 2027"
-      const all = await suggestion(el, opts => opts.length ? opts : null, before, 1);
+      const any = opts => opts.length ? opts : null;
+      let all = await suggestion(el, any, before, 1);
+      if (!all) {  // a list that shows nothing until typed in: the year alone keeps every way of writing the date
+        openMenu(el);
+        typeInto(el, (text.match(/\d{4}/) || [text])[0]);
+        all = await suggestion(el, any, before, 6);
+      }
       listed = !!all;
       if (all) pick = await graduation(all, notes, f.q);
     } else if (isReactSelect(el) && f.kind !== 'location') {
@@ -451,10 +505,41 @@
     return !choiceOpen('buttons', { buttons, clicked: !!el.dataset.raClicked });
   }
 
+  // An upload's own input, and often the box around it, take no room: go out to one that can be seen.
+  function visibleBox(el) {
+    let box = boxOf(el);
+    for (let r = box.getBoundingClientRect(); box.parentElement && (r.width < 40 || r.height < 10); r = box.getBoundingClientRect())
+      box = box.parentElement;
+    return box;
+  }
+
   function mark(el) {
-    const box = boxOf(el);
+    const box = visibleBox(el);
     box.style.outline = '3px solid #ffcc00';
     box.style.outlineOffset = '2px';
+    box.dataset.raMarked = '1';
+  }
+
+  const byId = id => document.querySelector(`[data-ra-id="${id}"]`);
+  // Whether the page still has what was put there. Some uploads empty their input once they have taken the file.
+  const holding = el => (el.type === 'file' && !!el.dataset.raFile) || answered(el);
+
+  // What the page holds now, after every fill: the fields the script filled that still have their answer, and those
+  // that need him (required and empty, or wanted by the agent and not filled). Outlines exactly the second.
+  function tally(missed) {
+    const fields = collect(), labels = new Map(), need = new Set(missed.filter(el => el.isConnected));
+    fields.forEach(f => {
+      const el = byId(f.id);
+      if (!el) return;
+      labels.set(el, f.label);
+      if (f.required) need.add(el);
+    });
+    document.querySelectorAll('[data-ra-marked]').forEach(box => { box.style.outline = box.style.outlineOffset = ''; delete box.dataset.raMarked; });
+    const open = [...need].filter(el => !holding(el))
+      .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    open.forEach(mark);
+    const filled = [...document.querySelectorAll('[data-ra-filled]')].filter(holding).length;
+    return { filled, need: open.map(el => ({ el, label: labels.get(el) || labelOf(el) || 'A field without a name' })) };
   }
 
   // Drafted answers: when Ryan edits one, send what's in the box (debounced) so the agent learns his writing style.
@@ -475,61 +560,53 @@
   }, true);
 
   async function apply(plan) {
-    const byId = id => document.querySelector(`[data-ra-id="${id}"]`);
-    let ok = 0, chosen = 0, missed = [], notes = [];
+    let chosen = 0, missed = [], notes = [];
     for (const f of plan.fills) {
       const el = byId(f.id);
       if (!el) continue;
+      const done = () => { el.dataset.raFilled = '1'; };
       try {
         // A file Ryan chose, or a box he unticked after the script ticked it, is his answer too.
         const his = f.file ? el.files && el.files.length && stamp(el.files[0]) !== el.dataset.raFile
           : answered(el) || (f.check && el.dataset.raTicked);
         if (his) {
-          boxOf(el).style.outline = '';  // an earlier fill may have outlined it
           if (f.draft) trackDraft(el, f.q, f.value);
           continue;
         }
         if (f.file) {
           const data = f.file === 'resume' ? plan.resume : plan.cover;
-          if (data) { attach(el, data); ok++; } else missed.push(el);
+          if (data) { attach(el, data); done(); } else missed.push(el);
         } else if (f.check) {
           el.click();
           if (el.checked) el.dataset.raTicked = '1';
-          ok++;
+          done();
         } else if (f.option !== undefined) {
           if (el.tagName === 'SELECT') {
             const o = [...el.options].find(o => clean(o.text) === f.option);
-            if (o) { setValue(el, o.value); ok++; } else missed.push(el);
+            if (o) { setValue(el, o.value); done(); } else missed.push(el);
           } else if (el.dataset.raGroup !== undefined || el.type === 'radio' || el.type === 'checkbox') {
             const group = document.querySelectorAll(`[data-ra-group="${f.id}"]`);
             const g = [...group].find(x => clean(x.labels && x.labels[0] ? x.labels[0].innerText : x.value) === f.option);
-            if (g) { g.click(); ok++; } else missed.push(el);
+            if (g) { g.click(); done(); } else missed.push(el);
           } else {
             const b = [...el.querySelectorAll('button')].find(x => clean(x.innerText) === f.option);
-            if (b) { b.click(); el.dataset.raClicked = '1'; ok++; } else missed.push(el);
+            if (b) { b.click(); el.dataset.raClicked = '1'; done(); } else missed.push(el);
           }
         } else if (f.type_text !== undefined) {
-          const done = el.tagName === 'BUTTON' ? await pickListbox(el, f, notes) : await chooseIn(el, f, notes);
+          const took = el.tagName === 'BUTTON' ? await pickListbox(el, f, notes) : await chooseIn(el, f, notes);
           // Should a box keep our text anyway, it is not an answer: the next fill tries again and outlines it.
-          if (!done && el.tagName !== 'BUTTON') el.dataset.raTyped = el.value;
-          if (done) chosen++;
-          done ? ok++ : missed.push(el);
+          if (!took && el.tagName !== 'BUTTON') el.dataset.raTyped = el.value;
+          if (took) { chosen++; done(); } else missed.push(el);
         } else if (f.value !== undefined) {
           setValue(el, f.value);
           if (f.draft) trackDraft(el, f.q, f.value);
-          ok++;
+          done();
         }
       } catch (e) { missed.push(el); }
       await sleep(40);
     }
-    (plan.missing || []).forEach(id => {
-      const el = byId(id);
-      if (!el) return;
-      if (answered(el)) boxOf(el).style.outline = '';
-      else missed.push(el);
-    });
-    missed.forEach(mark);
-    return { ok, chosen, notes, missed: missed.length };
+    (plan.missing || []).forEach(id => { const el = byId(id); if (el) missed.push(el); });
+    return { chosen, notes, missed };
   }
 
   // ---------------------------------------------------------------- main
@@ -567,8 +644,7 @@
       try { plan = await post('/plan', { fields: more, more: true }); } catch (e) { return; }
       if (!plan.ok) return;
       const next = await apply(plan);
-      r.ok += next.ok;
-      r.missed += next.missed;
+      r.missed.push(...next.missed);
       r.chosen = next.chosen;
       notes.push(...(plan.notes || []), ...next.notes);
     }
@@ -589,11 +665,12 @@
     filledHere = true;
     const r = await apply(plan), notes = [...(plan.notes || []), ...r.notes];
     await fillRevealed(fields, r, notes);
-    const lines = [`${plan.job}`, `Filled ${r.ok} field(s).`];
-    if (r.missed) lines.push(`${r.missed} need you (outlined in yellow).`);
+    const { filled: held, need } = tally(r.missed), count = need.length;
+    const lines = [`${plan.job}`, `Filled ${held} field${held === 1 ? '' : 's'}.` +
+      (count ? ` ${count} need${count === 1 ? 's' : ''} you (outlined in yellow).` : '')];
     notes.forEach(n => lines.push(n));
     lines.push('Review everything, then click Submit.');
-    say(lines, r.missed ? '#ffcc00' : '#4caf50', plan.update);
+    say(lines, count ? '#ffcc00' : '#4caf50', plan.update, need);
   }
 
   function watchDone() {

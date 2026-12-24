@@ -408,6 +408,11 @@ availability, demographics, and a **Learned answers** section.
   question stays open and you are told the nearest one (v9.61).
 - "How did you hear about us?" and "In which language can you interview?" are filled only from your saved answer;
   one saved line covers the usual wordings.
+- "Where do you plan on working from?", "Are you located in the US?" and "Are you open to relocating to ...?" are
+  answered only from your saved answer, never drafted (v9.64). A saved "Town, ST" for where you work from is also
+  searched in a location box. A relocation answer counts only for the destination it was saved for.
+- A required field left empty is outlined however the site marks it: a star, the word "required", or the styling of
+  its label (v9.64). The panel says "Filled 9 fields. 2 need you" and lists those 2; click one to scroll to it.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -626,6 +631,18 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.64: required fields on Ashby are outlined, and the panel lists what needs you**
+- Ashby shows a required question only by the star its label is styled with. The userscript now reads that, and
+  checks the other ways a form marks a required field, so an empty required question is outlined on every site.
+- The panel says how many fields were filled and how many need you, and lists the latter. Click one to scroll to it.
+  The counts are taken from what the page holds after filling.
+- "Where do you plan on working from?", "Are you located in the US?" and "Are you open to relocating to ...?" are
+  answered only from a saved answer and never drafted. `formcheck` lists each once.
+- A graduation list that opens only when you type in it is filled by the v9.61 rule.
+- Your `data\` and `jobs\` files need no change. A line you already saved for one of those three questions now also
+  answers other wordings of it. The userscript is now 2.2: run `python -m resume_tools autofillinstall` and click
+  Install.
 
 **v9.63: work permission is answered only for the US, and tests hold Claude's limits in place**
 - Work authorization and sponsorship are left for you unless the question names the United States, or names no place
