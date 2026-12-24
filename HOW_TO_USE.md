@@ -579,6 +579,16 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   them by hand; the row's Notes show the subject of the email that caused the change.
 - Once, after `agentupdate`: run `updatesheet`.
 
+**v9.40: a malformed tailoring reply no longer stops the night run**
+- When Claude's reply has the wrong shape, or a step crashes halfway, the job keeps its checked fast resume and the
+  run goes on to the next job. Before, one such reply ended the night run (or autopilot): the other jobs weren't
+  tailored, no interview guides were written, and the first job was left without a finished resume.
+- A reply whose resume edits can't be read is not used, so that job gets the fast resume, not a custom one. No extra
+  Claude call is made. Wrong shapes that only affect your notes are repaired.
+- Ctrl+C still stops the run, and the unchecked draft is taken out of the job's `.tex` first.
+- Your files in `data\` and `jobs\`: nothing to convert. A job that an earlier crash left without its resume step is
+  rebuilt by the normal night run once it is parked, or when you open it.
+
 **v9.39: only software jobs, with the real company name**
 - A title with only "Engineer" in it no longer counts as software. "Aerodynamics Engineer", "Quality Engineer I" or
   "Propulsion Engineer" stay off your list. Titles such as "Systems Engineer" or "Platform Engineer" stay on it unless
