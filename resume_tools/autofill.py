@@ -343,7 +343,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
         if long and not (val and re.search(r"\b(hear|source)\b", lab, re.I)):
             d = draft_for(lab)
             if d:
-                fills.append({"id": fid, "value": d})
+                fills.append({"id": fid, "value": d, "draft": True, "q": lab})
             elif val and typ != "textarea":
                 fills.append({"id": fid, "value": val})
             else:
