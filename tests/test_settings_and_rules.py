@@ -86,6 +86,17 @@ def test_same_message_is_told_once(tmp_path, capsys):
     assert capsys.readouterr().err.count("did you mean") == 1
 
 
+@pytest.mark.parametrize("text, line", [
+    ('latex_cmd = "pdflatex"\nautofill = yes\n', 2),
+    ('[search]\nqueue_target = 10\ngithub_user = "open\n', 3),
+    ("preferred_companies = [\n  'Acme',\n", 2),
+])
+def test_a_syntax_error_in_the_config_names_the_file_and_line(tmp_path, text, line):
+    with pytest.raises(SystemExit) as stop:
+        load(tmp_path, text)
+    assert f"config.toml, line {line}: " in str(stop.value) and "Traceback" not in str(stop.value)
+
+
 # ------------------------------------------------------------------ company_rules.md
 def test_any_case_star_bullets_and_spaces(capsys):
     rules = parse_rules("- Block: Acme | Until: Always | why\n"
@@ -120,6 +131,56 @@ def test_missing_colon_is_told_but_sentences_are_not(capsys):
     assert capsys.readouterr().err.splitlines() == [
         "resume-agent: rule not applied, it needs a colon after the first word in company_rules.md: "
         "- block Acme | why"]
+
+
+@pytest.mark.parametrize("line", [
+    "- blok: Acme | why",
+    "- blocked: Acme | why",
+    "- Blocked Acme | why",
+    "- block Acme",
+    "- block Acme Robotics Inc",
+    "- blocks: Acme",
+    "- lmit: Acme | max: 2 | why",
+    "block: Acme | why",
+    "block Acme | why",
+    "Block Acme",
+    "1. block: Acme | why",
+    "- **block**: Acme | why",
+    "- **Block:** Acme | why",
+    "**block: Acme** | why",
+    "- block - Acme",
+])
+def test_a_line_that_was_meant_as_a_rule_is_told(capsys, line):
+    assert parse_rules(line) == []
+    err = capsys.readouterr().err
+    assert "rule not applied" in err and line.strip() in err
+
+
+@pytest.mark.parametrize("line", [
+    "## Block list",
+    "- Limit your applications to places you like.",
+    "Capital One asks you to wait six months.",
+    "- can: apply again in March",
+    "- Note: Acme asked me to apply again",
+    "Limits change; check the form.",
+    "block | cap",
+    "- ~~blok: Acme | why~~",
+    "<!-- limit: Company | max: N -->",
+])
+def test_ordinary_lines_tell_nothing(capsys, line):
+    assert parse_rules(line) == []
+    assert capsys.readouterr().err == ""
+
+
+def test_jobstatus_names_the_lines_that_are_not_applied(tmp_path, monkeypatch, capsys):
+    from resume_tools import cli
+    cfg = Config(data_dir=tmp_path / "data", jobs_dir=tmp_path / "jobs", resumes_dir=tmp_path / "resumes")
+    cfg.data_dir.mkdir()
+    (cfg.data_dir / "company_rules.md").write_text("# Rules\n- blocked: Acme | never\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "load_config", lambda: cfg)
+    cli.main(["status"])
+    out = capsys.readouterr().out
+    assert "CHECK: rule not applied" in out and "- blocked: Acme | never" in out
 
 
 def test_shipped_limits_tell_nothing(capsys):

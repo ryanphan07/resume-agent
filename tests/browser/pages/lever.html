@@ -23,8 +23,9 @@
   <li class="application-question"><label><div class="application-label">LinkedIn URL</div>
     <div class="application-field"><input type="text" id="linkedin" name="urls[LinkedIn]"></div></label></li>
   <li class="application-question"><label><div class="application-label">Current location</div>
-    <div class="application-field"><input type="text" id="location" role="combobox" autocomplete="off"
-      data-ac="Testville, California, United States|Testville, Ohio, United States|Elsewhere, California, United States"></div></label></li>
+    <div class="application-field"><input type="text" id="location" class="location-input" data-qa="location-input" name="location" autocomplete="off"
+      data-places="West Testville, CA, USA|Testville, OH, USA|Testville, Minas Gerais, BRA|Testville, CA, USA|Elsewhere, CA, USA"><input type="hidden" id="selected-location" name="selectedLocation">
+      <div class="dropdown-container"><div class="dropdown-results"></div><div class="dropdown-no-results">No location found. Try entering a different location</div><div class="dropdown-loading-results">Loading</div></div></div></label></li>
   <li class="application-question"><label><div class="application-label">Preferred office<span class="required">✱</span></div>
     <div class="application-field"><input type="text" id="office" role="combobox" autocomplete="off" required data-ac="Testville|Elsewhere"></div></label></li>
 

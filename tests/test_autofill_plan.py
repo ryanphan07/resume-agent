@@ -153,6 +153,68 @@ def test_best_option_never_guesses():
     assert got == [c[2] for c in cases]
 
 
+def run_pick(cases):
+    """pickOption for (options, wanted, kind, state code): the text it takes, or None."""
+    return run_userscript_rules(
+        f"console.log(JSON.stringify({json.dumps(cases)}.map(([opts, ...how]) => {{"
+        " const p = pickOption(opts.map(innerText => ({ innerText })), ...how); return p ? p.innerText : null; })));")
+
+
+@needs_node
+def test_a_town_is_taken_only_with_its_state():
+    town = "Testville, California"
+    cases = [
+        (["West Testville, California, United States", "Testville, California, United States"],
+         "Testville, California, United States"),
+        (["Testville, California, Example County, United States"], None),  # a village inside a county, not the city
+        (["Testville, Texas, United States", "Testville, CA, USA"], "Testville, CA, USA"),
+        (["Testville, California, United States of America"], "Testville, California, United States of America"),
+        (["Testville, Minas Gerais, Brazil", "Testville, Texas, United States"], None),
+        (["Testville, CA, BRA"], None),  # the right code in another country
+        (["Testville, California, United States", "Testville, CA, USA"], None),  # two that fit: his call
+        ([town, "Testville, California, United States"], None),
+        ([town], town),
+        (["Testville"], None),
+    ]
+    assert run_pick([[c[0], town, "location", "CA"] for c in cases]) == [c[1] for c in cases]
+    # A state that is not a US one has no code to check, so only the exact words will do.
+    assert run_pick([[["Testville, ZZ, Zedland"], "Testville, ZZ", "location", ""],
+                     [["Testville, ZZ"], "Testville, ZZ", "location", ""]]) == [None, "Testville, ZZ"]
+
+
+@needs_node
+def test_a_school_is_never_another_campus_or_a_longer_name():
+    saved = "University of Testville, Berkeley"
+    cases = [
+        (["University of Testville - Berkeley", "Berkeley College"], "University of Testville - Berkeley"),
+        (["University of Testville, Berkeley"], "University of Testville, Berkeley"),
+        (["University of Testville - Berkeley Extension"], None),  # one option that starts with it is still not it
+        (["Berkeley", "Berkeley College"], None),
+    ]
+    assert run_pick([[c[0], saved, "school"] for c in cases]) == [c[1] for c in cases]
+
+
+@needs_node
+def test_search_terms_and_dialing_codes():
+    got = run_userscript_rules(
+        "console.log(JSON.stringify({"
+        " school: searchTerms('school', 'University of Testville, Berkeley'),"
+        " dashed: searchTerms('school', 'University of Testville - Berkeley'),"
+        " one: searchTerms('school', 'Testville College'),"
+        " town: searchTerms('location', 'Testville, California'),"
+        " other: searchTerms(undefined, 'No, not now'),"
+        " code: bestOption([{ innerText: 'United States Minor Outlying Islands +1' },"
+        " { innerText: 'United States +1' }], 'United States').innerText }));")
+    assert got == {
+        "school": ["University of Testville, Berkeley", "University of Testville - Berkeley", "Berkeley"],
+        "dashed": ["University of Testville - Berkeley", "Berkeley"],
+        "one": ["Testville College"],
+        "town": ["Testville", "Testville, California"],
+        "other": ["No, not now"],
+        "code": "United States +1",
+    }
+
+
 @needs_node
 def test_submit_is_proven_only_by_a_filled_page_or_a_confirmation_path():
     thanks = "Thank you for applying!"
@@ -238,15 +300,24 @@ def test_greenhouse_uploads_get_the_files_and_an_unnamed_one_is_never_silent(cfg
     assert plan["missing"] == ["t", "a", "e"]
 
 
-@pytest.mark.parametrize("saved,typed", [("Testville, CA", "Testville, California"),
-                                         ("Testville, California", "Testville, California"),
-                                         ("Testville, ZZ", "Testville, ZZ")])
-def test_location_dropdown_gets_the_state_spelled_out(cfg, saved, typed):
+@pytest.mark.parametrize("saved,typed,code", [("Testville, CA", "Testville, California", "CA"),
+                                              ("Testville, California", "Testville, California", "CA"),
+                                              ("Testville, ZZ", "Testville, ZZ", "")])
+def test_location_dropdown_gets_the_state_spelled_out(cfg, saved, typed, code):
     (cfg.data_dir / "application_answers.md").write_text(f"- Location: {saved}\n", encoding="utf-8")
     fields = [{"id": "d", "label": "Location (City)", "type": "combobox", "name": "candidate-location"},
+              {"id": "c", "label": "City", "type": "combobox"},
               {"id": "t", "label": "Location (City)", "type": "text"}]
     fills = autofill.build_plan(cfg, None, fields, None, {})["fills"]
-    assert fills == [{"id": "d", "type_text": typed}, {"id": "t", "value": saved}]
+    how = {"type_text": typed, "kind": "location", "state": code}
+    assert fills == [{"id": "d", **how}, {"id": "c", **how}, {"id": "t", "value": saved}]
+
+
+def test_a_school_dropdown_is_marked_so_only_the_school_itself_is_taken(cfg):
+    (cfg.data_dir / "application_answers.md").write_text("- School: Example State University\n", encoding="utf-8")
+    fields = [{"id": "s", "label": "School", "type": "combobox"}]
+    assert autofill.build_plan(cfg, None, fields, None, {})["fills"] == [
+        {"id": "s", "type_text": "Example State University", "kind": "school"}]
 
 
 @pytest.mark.parametrize("location,country", [

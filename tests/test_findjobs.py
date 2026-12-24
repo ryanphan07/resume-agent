@@ -154,6 +154,7 @@ def test_prepared_jobs_are_read_again_when_the_scan_gets_better(cfg):
     gone = findjobs.check_postings(cfg, st, keep="current")
 
     assert len(gone) == 1 and "Co senior" in gone[0] and "5+ years" in gone[0]
+    assert gone[0].endswith("\n      https://x.com/senior")
     rows = {r["id"]: r for r in st.queue()}
     assert set(rows) == {"current", "byhand", "filled", "welcome", "asks", "last"}
     assert (rows["welcome"]["flags"], rows["welcome"]["score"]) == ("new grads welcome", "7.5")
@@ -172,4 +173,6 @@ def test_an_old_row_outside_california_leaves_the_list(cfg):
     st.add_to_queue({"id": "nj", "company": "Bank", "role": "Software Developer", "url": "https://x.com/1", "location": "Berkeley Heights, NJ"})
     st.add_to_queue({"id": "ca", "company": "Shop", "role": "Software Developer", "url": "https://x.com/2", "location": "Berkeley, CA; New York, NY"})
     st.add_to_queue({"id": "none", "company": "Inn", "role": "Software Developer", "url": "https://x.com/3"})
-    assert findjobs.drop_misfits(st) == ["Bank | Software Developer"]
+    assert findjobs.drop_misfits(st) == ["Bank | Software Developer\n      https://x.com/1"]
+    assert [(h["event"], h["url"]) for h in st.history()] == [("misfit_dropped", "https://x.com/1")]
+    assert st.skipped_ids() == set()  # it can still come back

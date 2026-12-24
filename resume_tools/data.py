@@ -56,7 +56,6 @@ class Config:
     jobs_dir: Path = ROOT / "jobs"
     resumes_dir: Path = ROOT / "resumes"
     latex_cmd: str = "pdflatex"
-    name_prefix: str = "Ryan_Phan"
     also_copy_to: str = ""  # optional extra folder for finished PDFs (e.g. "~/Downloads"); empty = off
     forbidden_terms: list[str] = field(default_factory=lambda: list(DEFAULT_FORBIDDEN))
     shot_budget: int = 12  # screenshots allowed per Claude session (resume_tools/shot_hook.py)
@@ -138,11 +137,26 @@ def _typed(kind: str, v):
     return v if isinstance(v, types) and (kind == "bool" or not isinstance(v, bool)) else None
 
 
+def _read_toml(path: Path) -> dict:
+    """The settings file. A syntax error stops with the file and line: running on defaults could use the wrong folders."""
+    text = path.read_text(encoding="utf-8")
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        at = re.search(r"\s*\(at (?:line (\d+), column \d+|end of document)\)$", str(e))
+        line = int(at.group(1)) if at and at.group(1) else len(text.rstrip().splitlines())
+        what = str(e)[:at.start()] if at else str(e)
+        lines = text.splitlines()
+        bad = lines[line - 1].strip() if 0 < line <= len(lines) else ""
+        sys.exit(f"resume-agent: {path}, line {line}: {what}" + (f"\n    {bad}" if bad else "")
+                 + "\nFix that line (notepad config.toml), then run the command again.")
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path or Path(os.environ.get("RESUME_AGENT_CONFIG", ROOT / "config.toml"))
     cfg = Config()
     if path.exists():
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        raw = _read_toml(path)
         kinds = {f.name: f.type for f in fields(Config)}
         sections = (raw, *[v for v in raw.values() if isinstance(v, dict)])
         given = {k for section in sections for k in section}
@@ -224,6 +238,25 @@ class Rule:
     reason: str = ""
 
 
+_RULE_WORDS = ("block", "cap", "limit")
+
+
+def _meant_as_rule(line: str) -> bool:
+    """A line parse_rules does not read that looks meant as a rule: "blok:" or "blocked:", bold, no dash, or
+    "block Name" without a colon. Ordinary sentences and headings are not."""
+    s = re.sub(r"\*\*|__|`", "", line).strip()
+    s = re.sub(r"^(?:[-*+•]|\d{1,2}[.)])\s*", "", s)
+    m = re.match(r"([A-Za-z]+)\b(\s*[:=]|\s+[-–—](?=\s)|)\s*(\w.*)$", s)
+    if not m:
+        return False
+    word, sep, rest = m.group(1).lower(), m.group(2), m.group(3)
+    if not (any(word.startswith(k) and len(word) <= len(k) + 3 for k in _RULE_WORDS)
+            or difflib.get_close_matches(word, _RULE_WORDS, 1, 0.75)):
+        return False
+    words = rest.split()
+    return bool(sep) or "|" in rest or len(words) <= 3 or (words[0][0].isupper() and len(words) <= 6)
+
+
 def parse_rules(text: str) -> list[Rule]:
     """The block/cap/limit lines of a rules file. A rule that can't be read blocks its companies: a wrong skip costs
     one job until the line is fixed, a wrong application can't be taken back."""
@@ -233,6 +266,9 @@ def parse_rules(text: str) -> list[Rule]:
         if not m:
             if re.match(r"\s*[-*]\s*(block|cap|limit)\b(?!\s*:).*\|", line, re.I):
                 _tell(f"rule not applied, it needs a colon after the first word in company_rules.md: {line.strip()}")
+            elif _meant_as_rule(line):
+                _tell('rule not applied, so it blocks and limits nothing: write it as "- block: Company | why" in '
+                      f"company_rules.md: {line.strip()}")
             continue
         kind, rest = m.group(1).lower(), m.group(2)
         parts = [p.strip() for p in rest.split("|")]
