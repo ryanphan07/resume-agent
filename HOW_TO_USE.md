@@ -632,6 +632,14 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
+**v9.66: jobs you can apply to are no longer skipped over a maximum or a preferred clearance**
+- A maximum now counts however it is written: "<2 years", "≤2 years", "2 years or less", "2 or fewer years".
+  "Not less than 2 years" is read as the minimum it is, so such a job is now skipped.
+- A clearance that is only preferred, desired or a plus, and "obtaining and maintaining" a clearance, are warnings now.
+- After a range like "0-3 years", years in parentheses "for P2" or another higher level are a warning too.
+- Your files: nothing in `data\` or `jobs\` has to change. Queued jobs are read again at the next refill. A job that
+  was already dropped does not come back by itself; `applyto <link>` still opens one you want.
+
 **v9.65: closed jobs on Workday, Oracle and Workable are skipped**
 - These three sites show an almost empty page for a job that is gone, so it counted as open. Now the site itself is
   asked. A job counts as closed only on a clear answer; otherwise the page is checked as before.
@@ -648,7 +656,7 @@ Playwright these tests are skipped. CI runs them in their own job.
   answered only from a saved answer and never drafted. `formcheck` lists each once.
 - A graduation list that opens only when you type in it is filled by the v9.61 rule.
 - Your `data\` and `jobs\` files need no change. A line you already saved for one of those three questions now also
-  answers other wordings of it. The userscript is now 2.2: run `python -m resume_tools autofillinstall` and click
+  answers other wordings of it. The userscript is now 2.2: run `python -m resume_tools autofill install` and click
   Install.
 
 **v9.63: work permission is answered only for the US, and tests hold Claude's limits in place**

@@ -18,7 +18,7 @@ WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "sev
             "ten": 10}
 NUM = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
 YEARS = re.compile(rf"(?<![\d.$])(?:minimum of |at least |min\.? )?{NUM}\s*(?:\+|\s*plus\b)?\s*(?:\(\d+\)\s*)?"
-                   rf"(?:(?:-|–|to)\s*{NUM}\s*\+?\s*)?(?:years?|yrs?)\b(?=([^.;\n]{{0,90}}))", re.I)
+                   rf"(?:(?:-|–|to)\s*{NUM}\s*\+?\s*)?(?:or\s+(?:fewer|less)\s+)?(?:years?|yrs?)\b(?=([^.;\n]{{0,90}}))", re.I)
 EXPERIENCE = re.compile(r"experience|industry|professional|working|worked|work\b|hands-on", re.I)
 # "5+ years in data engineering", "2+ years building APIs": years without the word "experience". They count in a list or
 # under a requirements heading, where a company doesn't talk about itself.
@@ -32,11 +32,18 @@ FOR_OTHERS = re.compile(r"^\W*(for )?(experienced|senior|mid[- ]level) (hires|ca
 NO_STUDY = re.compile(r"\b(excluding|excludes?|exclusive of|not (including|counting)|do(es)? not (include|count)|beyond|outside( of)?|"
                       r"other than|post|after|non)[- ]+(your |any |of )?(intern|academic|coursework|graduat|school)", re.I)
 WISH = re.compile(r"prefer|nice[- ]to[- ]have|bonus|\ba plus\b|\bideally\b|desir", re.I)
-SCREEN_VERSION = 2  # raise it when scan() changes what it skips: saved postings are then read again (findjobs.check_postings)
+SCREEN_VERSION = 3  # raise it when scan() changes what it skips: saved postings are then read again (findjobs.check_postings)
 NEW_GRAD_TEXT = re.compile(r"new[- ]?(college )?grad|recent(ly)? grad|university grad|graduating|class of 20|early[- ]career|entry[- ]level|"
                            r"\b0\s*(-|–|to)\s*[1-3]\+? years", re.I)
 # Numbers that aren't a requirement: a maximum, the length of a degree, someone else's experience, time at the company.
-MAXIMUM = re.compile(r"\b(up to|less than|fewer than|under|no more than|at most|maximum( of)?|within)\s+$", re.I)
+# "not less than 2 years" is a minimum. A maximum can also be a sign, or follow the number ("2 years or less").
+MAXIMUM = re.compile(r"(?:\b(?:up to|(?<!\bnot )(?<!\bno )(?:less|fewer) than|under|no more than|at most|maximum(?: of)?|"
+                     r"within)\s+|(?:<=?|≤)\s*)$", re.I)
+OR_LESS_AFTER = re.compile(r"\s*or\s+(?:less|fewer)\b", re.I)
+OR_LESS_INSIDE = re.compile(r"\bor\s+(?:fewer|less)\s+(?:years?|yrs?)$", re.I)
+# "0-3 years (2+ years ... for P2)": the figure in parentheses is what another level asks for.
+FROM_ZERO = re.compile(r"(?<![\d.])0\s*(?:-|–|to)\s*[1-3]\s*\+?\s*(?:years?|yrs?)\b", re.I)
+FOR_LEVEL = re.compile(r"\bfor\s+(?:(?-i:[A-Z]\d|I{2,3}|IV|VI{0,3}|IX|X)|level\s+2)\s*$", re.I)
 DEGREE_LENGTH = re.compile(r"^\s*(college |university |bachelor'?s )?degree\b", re.I)
 SOMEONE_ELSE = re.compile(r"\b(team averages|mentor with|manager with)\s+$", re.I)
 AFTER = re.compile(r"\bafter\s+$", re.I)
@@ -57,8 +64,14 @@ REQUIRED_WORD = re.compile(r"\brequire|\bmust\b|\bminimum\b|\bneed\b", re.I)
 DEGREE_SOFT = re.compile(r"encourag|welcome|prefer|\bplus\b|bonus|nice|ideal|desir|or equivalent|or related experience", re.I)
 
 CLEARANCE = re.compile(r"TS/SCI|top secret|secret clearance|security clearance|\bpolygraph|clearance (is )?required", re.I)
-CLEAR_OBTAIN = re.compile(r"(able|ability) to (obtain|get|acquire)|eligib|obtain and maintain|be granted", re.I)
+CLEAR_OBTAIN = re.compile(r"(able|ability) to (obtain|get|acquire)|eligib|obtain(ing)? and maintain|be granted", re.I)
 CLEAR_HAVE = re.compile(r"active|current|must (have|hold|possess)|required|requires|hold an?|possess", re.I)
+# A clearance that is only wished for. The wish word must follow it directly: "preferred" elsewhere in the line often
+# belongs to another item.
+CLEAR_WISHED = re.compile(r"(?:\b(?:(?:active|current|security|secret|top[- ]secret|top|government|U\.?S\.?|DoD|TS/SCI)"
+                          r"[\s/-]+)*clearance|\bTS/SCI|\btop[- ]secret)"
+                          r"(?:\s+(?:is|would be|strongly|highly))*\s+(?:preferred|desired|a plus|a bonus|nice[- ]to[- ]have)\b"
+                          r"(?:,?\s*but not required)?", re.I)
 
 OTHERS_HOLD = re.compile(r"\b(users|customers|clients)\s+(who|that|with|have|hold|holding|require)\b"
                          r"(?:(?!\byou\b)[^,;]){0,40}?clearance", re.I)
@@ -169,6 +182,12 @@ def _month(m: re.Match) -> tuple[int, int]:
     return 2000 + int(m.group(m.lastindex)), MONTH_NUM.get(m.group(1)[:3].lower(), 6)
 
 
+def _other_level(before: str, after: str) -> bool:
+    """The years stand in their own parentheses, "... for P2)", after a range that starts at 0."""
+    opened, closed = re.search(r"\([^()]*$", before), re.match(r"([^()]*)\)", after)
+    return bool(opened and closed and FOR_LEVEL.search(closed.group(1)) and FROM_ZERO.search(before[: opened.start()]))
+
+
 def _not_a_requirement(before: str, tail: str, asked: bool = False) -> bool:
     """asked: the line stands in a list or under a requirements heading, so "more than 3 years" is a demand there."""
     company = COMPANY.search(before) if asked else NOT_REQUIREMENT.search(before)
@@ -219,7 +238,12 @@ def scan(text: str, title: str = "") -> Screen:
                 continue
             if _not_a_requirement(before, tail, asked) or FOR_OTHERS.search(sent):
                 continue
+            if OR_LESS_AFTER.match(tail) or OR_LESS_INSIDE.search(m.group(0)):
+                continue
             label = f"{lo}+ years of experience"
+            if _other_level(before, after):
+                s.add("soft", f"{label} ({'preferred' if preferred else 'mentioned'})", sent)
+                continue
             optional = _can_apply_anyway(lo, before, after, sent)
             if lo >= 2 and not preferred and not optional and not (new_grad and (lo == 2 or said_so)):
                 s.add("hard", f"{label} required", sent)
@@ -235,7 +259,10 @@ def scan(text: str, title: str = "") -> Screen:
             elif not preferred and REQUIRED_WORD.search(needed) and not DEGREE_SOFT.search(sent):
                 s.add("soft", "advanced degree mentioned", sent)
         if CLEARANCE.search(needed):
-            if CLEAR_OBTAIN.search(needed):
+            needed = CLEAR_WISHED.sub(" ", needed)
+            if not CLEARANCE.search(needed):
+                s.add("soft", "security clearance mentioned", sent)
+            elif CLEAR_OBTAIN.search(needed):
                 s.add("soft", "must be able to get a security clearance (usually U.S. citizens only)", sent)
             elif CLEAR_HAVE.search(needed) and not preferred and not OTHERS_HOLD.search(needed):
                 s.add("hard", "active security clearance required", sent)
