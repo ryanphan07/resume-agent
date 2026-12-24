@@ -67,6 +67,7 @@ call; **yes** = more usage.
 | `python -m resume_tools queue remove <n>` | Remove job n | none |
 | `jobsweep` | Read company job boards, big-company career sites, and VC boards now (`--add` also fills the list; `--only boards`) | none |
 | `python -m resume_tools findjobs --auto 10` | Refill from the job lists with the top 10 by score | none |
+| `python -m resume_tools findjobs --better 10` | Add up to 10 jobs that would rank among the first 25 (`queue_target`) of a long list; the night run does this | none |
 | `findjobs` | Refill with Claude picking the best fits (refills are already automatic; rarely needed) | small |
 | `applyto <link>` | Apply to one specific job right now, with Claude in the browser (also overrides an auto-skip) | yes |
 

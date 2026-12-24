@@ -1282,14 +1282,20 @@ def cmd_stories(a, cfg):
 
 def drop_misfits(cfg) -> None:
     """Say which jobs an older version had let onto the list and that are gone now (findjobs.drop_misfits)."""
-    from .findjobs import drop_misfits as drop
+    from .findjobs import check_postings, drop_misfits as drop
     store = Store(cfg)
     job = store.current()
     gone = drop(store, keep=job.id if job else "")
     if gone:
         store.log("misfits_dropped", count=len(gone))
-        out(f"Took {len(gone)} job(s) off your list that aren't software jobs or have no company name:")
+        out(f"Took {len(gone)} job(s) off your list that aren't software jobs, aren't in California or "
+            "have no company name:")
         out("\n".join(f"   {line}" for line in gone))
+    out_of_reach = check_postings(cfg, store, keep=job.id if job else "")
+    if out_of_reach:
+        push_queue(store)
+        out(f"Took {len(out_of_reach)} job(s) off your list whose posting asks for more than a new grad has:")
+        out("\n".join(f"   {line}" for line in out_of_reach))
 
 
 def cmd_fresh(a, cfg):
@@ -1999,13 +2005,10 @@ def cmd_park(a, cfg):
             store.add_to_queue({"id": job.id, "company": job.company, "role": job.role, "location": job.location,
                                 "url": job.url, "base_hint": job.base, "source": job.source, "reason": "parked"}, top=True)
         else:
-            # Only the parked job moves: one point above the best effective score, plus its own age penalty so it
-            # stays on top as it ages. (Before v9.7 this bumped every row, reversing the queue, or crashed.)
-            from .store import age_penalty
-            top = max(effective_score(x) for x in q)
+            # Only the parked job moves. (Before v9.7 this bumped every row, reversing the queue, or crashed.)
             for r in q:
                 if r["id"] == job.id:
-                    r["score"] = str(round(top + 1 + age_penalty(r), 2))
+                    store.put_on_top(r, q)
             store.save_queue(q)
     store.log("parked", id=job.id, company=job.company)
     out(f"Parked {job.company} | {job.role} at the top of the queue; its progress is kept ({job.folder}).")
@@ -2079,8 +2082,7 @@ def cmd_queue(a, cfg):
                           reason="removed from queue")
                 out(f"Removed {r['company']} | {r['role']}")
             else:
-                from .store import age_penalty
-                r["score"] = str(round(max(effective_score(x) for x in q) + 1 + age_penalty(r), 2))
+                store.put_on_top(r, q)
                 store.save_queue(q)
                 out(f"Moved to the top: {r['company']} | {r['role']}")
     push_queue(store)
@@ -2104,7 +2106,9 @@ def cmd_findjobs(a, cfg):
             for i, c in enumerate(cands):
                 if len(picks) >= (a.auto or a.better):
                     break
-                if gate(c, cfg.min_fit) or (bar is not None and float(c.get("score") or 0) <= bar):
+                # ranked as the list will rank it: an old posting loses points for its age there
+                rank = effective_score({"score": c.get("score"), "date_posted": c.get("posted")})
+                if gate(c, cfg.min_fit) or (bar is not None and rank <= bar):
                     continue
                 key = c["company"].lower()
                 if per_co.get(key, 0) >= 2:
