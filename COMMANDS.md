@@ -140,7 +140,7 @@ Withdrawn, No Response.
 | `autopilot` | Like kitpilot, but Claude fills each form in the browser (for long forms) | yes, a lot |
 | `nextjob` | autopilot for one job | yes |
 | `jobagent` | Opens Claude Code with the browser, for anything custom | yes |
-| `updatesheet` | Pushes a new version of the Sheet's script (after updates that change `google\tracker.gs`); then run setupInbox in the editor | none |
+| `updatesheet` | Pushes the Sheet's script again. `agentupdate` does it by itself when `google\tracker.gs` changed, so this is for when that failed | none |
 | `python -m resume_tools doctor` | Checks the setup (Python packages, LaTeX, Claude Code, Sheet) | none |
 | `python -m resume_tools importdata [zip]` | Installs a `resume_update_*.zip` from a Claude chat (newest in Downloads by default). Checks the base and archetype resumes on a test copy first and installs only if none gets worse, backing up what it replaces. A refused or damaged zip leaves data\ unchanged | none |
 | `python -m resume_tools publiccheck` | Checks that nothing git tracks has your email, phone, GPA, address, or a token (the repo is public); the commit hook runs it on every commit | none |
