@@ -247,7 +247,7 @@ only when you'd rather not fill a long form yourself.
 | `negotiate Stripe "base 165k, 20k sign-on, 4 yr RSU 120k, deadline Dec 10"` | Offer negotiation plan against the posted range, call script, and email (one Opus call). |
 | `jobsweep` | No Claude. Read company job boards and career sites now (the night job does this daily). `jobsweep --add` also fills the job list. |
 | `jobstrategy` | Once a month, after about 30 applications: what's getting responses and what to change. Saved in `jobs\`. |
-| `updatesheet` | Pushes a new version of the Sheet's script (needed once after updates that change `google\tracker.gs`). |
+| `updatesheet` | Pushes the Sheet's script again. `agentupdate` does it by itself when `google\tracker.gs` changed (v9.51), so this is for when that failed. |
 | `jobstatus` | Current job, its step, queue size, recent applications. |
 | `joblist` | The job list, numbered. |
 | `jobsheet` | Opens the Google Sheet. |
@@ -572,6 +572,16 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.51: agentupdate also updates the Sheet's script**
+- When an update changes `google\tracker.gs`, `agentupdate` now sends it to your Sheet by itself, so you no longer run
+  `updatesheet` after it. If that fails, it says so in one line and the next `agentupdate` tries again.
+- `agentupdate` opens the Apps Script editor only when the script needs a new permission. Then run **setupInbox**
+  there once. `updatesheet` opens it every time, as before.
+- When Google doesn't answer during an update, setup leaves your Sheet's connection alone. Before, it offered to create
+  a new one.
+- Your files: nothing in `data\` or `jobs\` changes. The first `agentupdate` after this version sends the script once
+  more, because it can't know yet which version your Sheet has.
 
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,

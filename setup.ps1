@@ -151,8 +151,13 @@ function SetupSheet {
 }
 
 Step "Google Sheet tracker (applications, statuses, interview rounds)"
-python -m resume_tools sheet status
-if ($LASTEXITCODE -ne 0) {
+$sheet = (python -m resume_tools sheet status | Out-String).Trim()
+Write-Host $sheet
+if ($sheet -match "not reachable") {
+  Note "Nothing was changed. The next agentupdate tries again."  # a bad connection is no reason to make a second one
+} elseif ($sheet -notmatch "not connected") {
+  python -m resume_tools sheet push-script --if-changed
+} else {
   if (YesNo "Create and connect your Google Sheet now? (about 3 minutes of clicking Allow)" "Y") {
     try { SetupSheet }
     catch {

@@ -41,6 +41,7 @@ Other:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import queue
 import threading
 import json
@@ -2152,37 +2153,46 @@ def cmd_findjobs(a, cfg):
     out(f"\nCandidates saved to {cand_p}. Add picks with: python -m resume_tools findjobs --add <picks.json>")
 
 
-def push_script(sh) -> None:
-    """Update the Sheet's Apps Script (google/tracker.gs) in place with clasp: same web app URL, new code."""
+def push_script(sh, only_if_changed: bool = False) -> None:
+    """Update the Sheet's Apps Script (google/tracker.gs) in place with clasp: same web app URL, new code.
+
+    only_if_changed: what agentupdate runs. It pushes nothing when the web app already has this version, opens the
+    editor only for a new permission, and never ends the update: a push that fails is named and tried again next time.
+    """
     clasp = shutil.which("clasp")
-    proj = ROOT / "google" / "clasp_project"
+    google, proj = ROOT / "google", ROOT / "google" / "clasp_project"
     if not clasp or not (proj / ".clasp.json").exists():
+        if only_if_changed:
+            return  # the Sheet's script was set up by hand, or not at all
         sys.exit("clasp or google/clasp_project isn't set up (setup.ps1 creates both). Or paste google/tracker.gs into "
                  "the Apps Script editor (Extensions > Apps Script) and save.")
-    shutil.copy2(ROOT / "google" / "tracker.gs", proj / "tracker.js")
-    shutil.copy2(ROOT / "google" / "appsscript.json", proj / "appsscript.json")
-    run = lambda *args: subprocess.run([clasp, *args], cwd=proj, capture_output=True, text=True, encoding="utf-8",
-                                       errors="replace")
-    r = run("push", "-f")
-    out((r.stdout + r.stderr).strip()[-600:])
-    if r.returncode:
-        sys.exit("clasp push failed (see above). If it says you're logged out: clasp login")
-    m = re.search(r"/s/([\w-]+)/exec", sh.conf.get("url", ""))
-    if m:  # point the existing web app deployment at the new code, so the URL doesn't change
-        r = run("update-deployment", m.group(1), "-d", "job tracker")
-        if r.returncode:
-            r = run("deploy", "-i", m.group(1), "-d", "job tracker")
-        out((r.stdout + r.stderr).strip()[-400:])
-        if r.returncode:
-            out("Couldn't update the web app automatically. In the editor: Deploy > Manage deployments > pencil icon >\n"
-                "Version: New version > Deploy (the URL stays the same).")
-    try:  # v9.0: inbox check every hour (was daily), and phone alerts for recruiter emails
-        sh.inbox_hourly()
-        from . import notify
-        if notify.conf(sh.store.cfg).get("topic"):
-            sh.set_push(notify.conf(sh.store.cfg)["topic"])
-    except Exception:  # noqa: BLE001 - setupInbox below does the same once permissions are granted
-        pass
+    files = {"tracker.js": google / "tracker.gs", "appsscript.json": google / "appsscript.json"}
+    # Line ends don't count: git may write them differently on the next checkout.
+    version = hashlib.sha256(b"\0".join(p.read_bytes().replace(b"\r\n", b"\n") for p in files.values())).hexdigest()
+    pushed = proj / "pushed.txt"  # the version the web app has, written only once the new code is really live
+    if only_if_changed and not sh.connected:
+        return
+    if only_if_changed and pushed.exists() and pushed.read_text(encoding="utf-8").strip() == version:
+        out("The Sheet's script is up to date.")
+        return
+    old = proj / "appsscript.json"
+    new_permission = _scopes(old) != _scopes(files["appsscript.json"])
+    try:
+        live = _push_with_clasp(sh, clasp, proj, files)
+    except (SystemExit, OSError, subprocess.SubprocessError) as e:
+        if not only_if_changed:
+            raise
+        live = False
+        out(str(e))
+    if live:
+        write_atomic(pushed, version + "\n")
+    if only_if_changed and not live:
+        out("The Sheet's script was NOT updated (see above). Run `updatesheet` to fix it; the next agentupdate tries\n"
+            "again too.")
+        return
+    if only_if_changed and not new_permission:
+        out("The Sheet's script is updated.")
+        return
     script_id = json.loads((proj / ".clasp.json").read_text(encoding="utf-8")).get("scriptId", "")
     url = f"https://script.google.com/home/projects/{script_id}/edit"
     out("\nOne last step, once: in the Apps Script editor that just opened, pick setupInbox in the function menu at\n"
@@ -2191,6 +2201,49 @@ def push_script(sh) -> None:
         "(Updating from before v9.0? Run setupInbox once more anyway: it asks for one new permission, \"connect to an\n"
         "external service\", which only sends the short phone alerts to ntfy.sh.)")
     _open(url)
+
+
+def _push_with_clasp(sh, clasp: str, proj: Path, files: dict[str, Path]) -> bool:
+    """Send the files and point the web app at them. False when the web app may still run the old code."""
+    manifest = proj / "appsscript.json"
+    before = manifest.read_bytes() if manifest.exists() else b""
+    for name, p in files.items():
+        shutil.copy2(p, proj / name)
+    run = lambda *args: subprocess.run([clasp, *args], cwd=proj, capture_output=True, text=True, encoding="utf-8",
+                                       errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+    r = run("push", "-f")
+    out((r.stdout + r.stderr).strip()[-600:])
+    if r.returncode:
+        manifest.write_bytes(before)  # so that the next try still sees a new permission
+        sys.exit("clasp push failed (see above). If it says you're logged out: clasp login")
+    m = re.search(r"/s/([\w-]+)/exec", sh.conf.get("url", ""))
+    live = False
+    if m:  # point the existing web app deployment at the new code, so the URL doesn't change
+        r = run("update-deployment", m.group(1), "-d", "job tracker")
+        if r.returncode:
+            r = run("deploy", "-i", m.group(1), "-d", "job tracker")
+        out((r.stdout + r.stderr).strip()[-400:])
+        live = not r.returncode
+        if r.returncode:
+            manifest.write_bytes(before)
+            out("Couldn't update the web app automatically. In the editor: Deploy > Manage deployments > pencil icon >\n"
+                "Version: New version > Deploy (the URL stays the same).")
+    try:  # v9.0: inbox check every hour (was daily), and phone alerts for recruiter emails
+        sh.inbox_hourly()
+        from . import notify
+        if notify.conf(sh.store.cfg).get("topic"):
+            sh.set_push(notify.conf(sh.store.cfg)["topic"])
+    except Exception:  # noqa: BLE001 - setupInbox does the same once permissions are granted
+        pass
+    return live
+
+
+def _scopes(manifest: Path) -> list[str]:
+    """The permissions an appsscript.json asks for. Only a change in these needs a click in the Apps Script editor."""
+    try:
+        return sorted(json.loads(manifest.read_text(encoding="utf-8")).get("oauthScopes", []))
+    except (OSError, ValueError, AttributeError):
+        return []
 
 
 def cmd_sheet(a, cfg):
@@ -2230,7 +2283,7 @@ def cmd_sheet(a, cfg):
     elif a.action == "pull":
         out(f"Picked up {pull_sheet(store)} new row(s) from the sheet.")
     elif a.action == "push-script":
-        push_script(sh)
+        push_script(sh, a.if_changed)
     elif a.action == "open":
         if not sh.sheet_url:
             sys.exit("Not connected yet (see README: Google Sheet setup).")
@@ -3937,6 +3990,7 @@ def main(argv=None):
     sh.add_argument("--next")
     sh.add_argument("--date")
     sh.add_argument("--note")
+    sh.add_argument("--if-changed", action="store_true", help="push-script: only when the web app has an older version")
     sh.set_defaults(fn=cmd_sheet)
 
     sw = sub.add_parser("sweep", help="new-grad roles straight from company boards and career sites (no Claude)")
