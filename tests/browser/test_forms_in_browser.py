@@ -617,6 +617,34 @@ def test_a_required_mark_is_read_the_way_each_site_shows_it(open_form, site):
     assert "hidden_bicycle" not in form.state() or not form.state()["hidden_bicycle"]
 
 
+BLOCKS = """
+<div role="group" aria-labelledby="work-h"><h3 id="work-h">Work Experience</h3>
+  <div role="group" aria-labelledby="work1-h"><h4 id="work1-h">Work Experience 1</h4>
+    <div><label for="job_location">Location*</label><input id="job_location" type="text" aria-required="true"></div>
+    <div><label for="job_country">Country*</label><button type="button" id="job_country" aria-haspopup="listbox"
+      aria-required="true" data-lb="Canada|United States">Select One</button></div></div></div>
+<fieldset><legend>References</legend>
+  <div><label for="ref_name">Name*</label><input id="ref_name" type="text" aria-required="true"></div></fieldset>
+<div role="region" aria-label="Emergency Contact">
+  <div><label for="sos_email">Email Address*</label><input id="sos_email" type="email" aria-required="true"></div></div>
+<div role="group" aria-labelledby="edu-h"><h4 id="edu-h">Education 1</h4>
+  <div><label for="edu_school">School or University*</label><input id="edu_school" type="text" aria-required="true"></div></div>
+<div><label for="home_location">Location*</label><input id="home_location" type="text" aria-required="true"></div>
+"""
+
+
+@pytest.mark.parametrize("site", ["workday"])  # the parameter tells `agent` which job is in progress
+def test_a_past_jobs_and_another_persons_fields_stay_empty_and_marked(open_form, site):
+    form = open_form(site, before=lambda f: add_markup(f, BLOCKS))
+    form.filled()
+    state, left = form.state(), {"job_location", "job_country", "ref_name", "sos_email"}
+    assert {key: state[key] for key in left} == dict.fromkeys(left, "")
+    assert left <= form.marked()
+    assert state["edu_school"] == "Example State University, Testville"
+    assert state["home_location"] == "Testville, CA"
+    assert not {"edu_school", "home_location"} & form.marked()
+
+
 # ------------------------------------------------------------------------------------------------ saved answers only
 PLACES = """
 <div class="_fieldEntry_a1"><label class="_label_a1">Where do you plan on working from (for payroll tax purposes)?</label>

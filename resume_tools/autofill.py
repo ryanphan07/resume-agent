@@ -178,6 +178,10 @@ CONTACT = {"first_name", "last_name", "full_name", "email", "phone", "location",
 YES_NO = re.compile(r"^(do|does|did|are|is|am|was|were|have|has|will|would|can|could|may)\b", re.I)
 SOMEONE_ELSE = re.compile(r"\breferr|\breference|emergency|recruiter|\bmanager|supervisor|parent|guardian|spouse|partner|"
                           r"employer|company|signature|\bsign\b|certif|attest", re.I)
+# The heading of a block about a past job or another person, numbered or not: none of his own details go in it. Not a bare
+# "Experience": that block can also hold the education fields and the resume upload.
+NOT_HIS_BLOCK = re.compile(r"(work experience|work history|employment( history)?|professional experience|previous employment|"
+                           r"(professional )?references?|emergency contacts?)( \d+)?", re.I)
 ESSAY_LEAD = re.compile(r"^(please )?(describe|why|explain|walk|tell us (about|why)|(give|share) (us )?an example)\b", re.I)
 # Work authorization and sponsorship: the saved answers are about the US. No list of countries is ever complete, so
 # these two questions are answered only when every word in them is known: a name of the United States, or a word such
@@ -469,7 +473,7 @@ def for_job(prof: dict, job) -> dict:
 
 
 def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: dict | None, log=print) -> dict:
-    """fields: [{id, label, type, options, required}] -> {fills: [{id, value}], missing: [ids], notes: [...]}."""
+    """fields: [{id, label, type, options, required, sections}] -> {fills: [{id, value}], missing: [ids], notes: [...]}."""
     from .cli import saved_answers, write_for_job
     from .writer import drafted
     prof, answers = profile(cfg), saved_answers(cfg)
@@ -500,6 +504,10 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 else:
                     essays.append((fid, "__cover__", req))
             elif req or " ".join(_norm(lab).split()) in GENERIC_UPLOAD:
+                missing.append(fid)
+            continue
+        if any(NOT_HIS_BLOCK.fullmatch(s.strip()) for s in f.get("sections") or []):
+            if req:
                 missing.append(fid)
             continue
         if re.search(r"signature", f.get("name") or "", re.I):  # Lever's is labelled only "Name": Ryan signs himself

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.2
+// @version      2.3
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -137,9 +137,26 @@
   const isLeverPlace = el => el.matches('input.location-input, input[data-qa="location-input"]');  // no role on it
   const isCombo = el => el.getAttribute('role') === 'combobox' || isReactSelect(el) || isLeverPlace(el);
 
+  // The headings of the blocks around a field ("Work Experience 1"): its own label doesn't say whose details it asks.
+  // A heading that is the field's label is the question itself, not a block.
+  function sectionsOf(el, label) {
+    const found = [];
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      let head = '';
+      if (n.matches('[role="group"], [role="region"]')) {
+        const by = (n.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)).filter(Boolean);
+        head = clean(by.map(h => h.innerText).join(' ')) || clean(n.getAttribute('aria-label'));
+      }
+      if (!head && n.tagName === 'FIELDSET') head = clean(n.querySelector(':scope > legend')?.innerText);
+      if (head && head !== label) found.push(head);
+    }
+    return found;
+  }
+
   function collect() {
     const fields = [], seenGroups = new Set(), seenButtons = new Set();
     const tag = el => { if (!el.dataset.raId) el.dataset.raId = 'f' + (raN++); return el.dataset.raId; };
+    const add = (el, field) => fields.push({ ...field, sections: sectionsOf(el, field.label) });
     const controls = document.querySelectorAll('input, textarea, select');
     for (const el of controls) {
       const type = (el.type || el.tagName).toLowerCase();
@@ -151,7 +168,7 @@
       if (type === 'radio' || type === 'checkbox') {
         const group = el.name ? document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`) : [el];
         if (type === 'checkbox' && group.length <= 1) {
-          fields.push({ id: tag(el), label: labelOf(el), type: 'checkbox', required: requiredOf(el, rawLabelOf(el)) });
+          add(el, { id: tag(el), label: labelOf(el), type: 'checkbox', required: requiredOf(el, rawLabelOf(el)) });
           continue;
         }
         if (seenGroups.has(el.name)) continue;
@@ -176,27 +193,27 @@
         const opts = [...group].map(g => clean(g.labels && g.labels[0] ? g.labels[0].innerText : g.value));
         const gid = tag(el);
         [...group].forEach(g => g.dataset.raGroup = gid);
-        fields.push({ id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, rawQ, asked) });
+        add(el, { id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, rawQ, asked) });
         continue;
       }
       const label = labelOf(el), raw = rawLabelOf(el), name = el.id || el.name || '';
       if (isCombo(el)) {
-        fields.push({ id: tag(el), label, type: 'combobox', name, required: requiredOf(el, raw) });
+        add(el, { id: tag(el), label, type: 'combobox', name, required: requiredOf(el, raw) });
         continue;
       }
       if (el.tagName === 'SELECT') {
-        fields.push({ id: tag(el), label, type: 'select', name, options: [...el.options].map(o => clean(o.text)), required: requiredOf(el, raw) });
+        add(el, { id: tag(el), label, type: 'select', name, options: [...el.options].map(o => clean(o.text)), required: requiredOf(el, raw) });
         continue;
       }
       if (type === 'file') {
         const group = el.closest('[role="group"][aria-labelledby]');
         const heading = group ? group.getAttribute('aria-labelledby').split(/\s+/).map(id => document.getElementById(id))
           .filter(Boolean).map(n => n.innerText).join(' ') : '';
-        fields.push({ id: tag(el), label: clean(uploadLabel(raw, heading, name)), type: 'file', name,
+        add(el, { id: tag(el), label: clean(uploadLabel(raw, heading, name)), type: 'file', name,
           required: requiredOf(el, raw) || starred(heading) || !!(group && group.getAttribute('aria-required') === 'true') });
         continue;
       }
-      fields.push({ id: tag(el), label, type: type === 'textarea' ? 'textarea' : 'text', name, required: requiredOf(el, raw) });
+      add(el, { id: tag(el), label, type: type === 'textarea' ? 'textarea' : 'text', name, required: requiredOf(el, raw) });
     }
     // Workday "Select One" dropdowns (buttons that open a listbox); skip the ones already answered
     document.querySelectorAll('button[aria-haspopup="listbox"]').forEach(b => {
@@ -205,7 +222,7 @@
       const label = clean(labelOf(b).replace(/select one/ig, ''));
       const raw = rawLabelOf(b).replace(/select one/ig, '');
       const said = /\brequired$/i.test(b.getAttribute('aria-label') || '');  // Workday says it on the button
-      fields.push({ id: tag(b), label, type: 'listbox', required: said || requiredOf(b, raw) });
+      add(b, { id: tag(b), label, type: 'listbox', required: said || requiredOf(b, raw) });
     });
     // Ashby-style Yes/No button groups. The outermost box that holds one pair is the field.
     document.querySelectorAll('fieldset, [class*="_yesno"], [class*="field"]').forEach(box => {
@@ -213,7 +230,7 @@
       if (btns.length !== 2 || seenButtons.has(btns[0])) return;
       seenButtons.add(btns[0]);
       const lab = box.querySelector('label, legend, [class*="label"]');
-      fields.push({ id: tag(box), label: lab ? clean(lab.innerText) : '', type: 'buttons', options: btns.map(b => clean(b.innerText)),
+      add(box, { id: tag(box), label: lab ? clean(lab.innerText) : '', type: 'buttons', options: btns.map(b => clean(b.innerText)),
         required: requiredOf(box, lab ? lab.innerText : '', lab ? [lab] : []) });
     });
     return fields;
