@@ -2005,13 +2005,10 @@ def cmd_park(a, cfg):
             store.add_to_queue({"id": job.id, "company": job.company, "role": job.role, "location": job.location,
                                 "url": job.url, "base_hint": job.base, "source": job.source, "reason": "parked"}, top=True)
         else:
-            # Only the parked job moves: one point above the best effective score, plus its own age penalty so it
-            # stays on top as it ages. (Before v9.7 this bumped every row, reversing the queue, or crashed.)
-            from .store import age_penalty
-            top = max(effective_score(x) for x in q)
+            # Only the parked job moves. (Before v9.7 this bumped every row, reversing the queue, or crashed.)
             for r in q:
                 if r["id"] == job.id:
-                    r["score"] = str(round(top + 1 + age_penalty(r), 2))
+                    store.put_on_top(r, q)
             store.save_queue(q)
     store.log("parked", id=job.id, company=job.company)
     out(f"Parked {job.company} | {job.role} at the top of the queue; its progress is kept ({job.folder}).")
@@ -2085,8 +2082,7 @@ def cmd_queue(a, cfg):
                           reason="removed from queue")
                 out(f"Removed {r['company']} | {r['role']}")
             else:
-                from .store import age_penalty
-                r["score"] = str(round(max(effective_score(x) for x in q) + 1 + age_penalty(r), 2))
+                store.put_on_top(r, q)
                 store.save_queue(q)
                 out(f"Moved to the top: {r['company']} | {r['role']}")
     push_queue(store)
