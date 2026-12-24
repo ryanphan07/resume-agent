@@ -569,6 +569,16 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.48: Greenhouse forms get your resume and cover letter again**
+- On Greenhouse's current form the resume and cover letter are attached again. Every upload there was read as
+  "Attach", so it was skipped without a yellow outline.
+- An upload with no usable name is now outlined, even when it is optional.
+- Also filled: "Country" (when your saved location is in the US), "Location (City)" (the state is spelled out for the
+  suggestion list) and the education block's end month and year (your graduation date). "Start date year" there is
+  still yours.
+- Your files: nothing in `data\` or `jobs\` changes. Update the userscript in Tampermonkey to version 1.6 while
+  kitpilot is running, and on your next Greenhouse form check that the resume's file name shows before you click Submit.
+
 **v9.47: the Sheet's email checks update the right application and lose no email**
 - A company now counts as named in the sender or subject only as whole words, or as the sender's domain
   (`@scaleai.com`, `@withpersona.com`). Before, "Intelligence" could change your Intel application, "opportunity" your

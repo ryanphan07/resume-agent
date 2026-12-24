@@ -225,3 +225,68 @@ def test_a_required_gpa_without_a_saved_one_is_left_for_ryan(cfg):
     job = make_job(cfg, "a1", "https://boards.greenhouse.io/examplecorp/jobs/1111111")
     plan = autofill.build_plan(cfg, job, [{"id": "g", "label": "GPA", "type": "text", "required": True}], None, {})
     assert plan["missing"] == ["g"] and plan["fills"] == []
+
+
+def test_greenhouse_uploads_get_the_files_and_an_unnamed_one_is_never_silent(cfg):
+    job = make_job(cfg, "a1", "https://boards.greenhouse.io/examplecorp/jobs/1111111")
+    job.cover_pdf.write_bytes(b"%PDF-1.4")
+    fields = [{"id": i, "label": label, "type": "file", "required": req} for i, label, req in (
+        ("r", "Resume/CV", True), ("c", "Cover Letter", False), ("t", "Unofficial Transcript", True),
+        ("g", "Graduate Transcript", False), ("a", "Attach", False), ("e", "", False))]
+    plan = autofill.build_plan(cfg, job, fields, None, {})
+    assert plan["fills"] == [{"id": "r", "file": "resume"}, {"id": "c", "file": "cover"}]
+    assert plan["missing"] == ["t", "a", "e"]
+
+
+@pytest.mark.parametrize("saved,typed", [("Testville, CA", "Testville, California"),
+                                         ("Testville, California", "Testville, California"),
+                                         ("Testville, ZZ", "Testville, ZZ")])
+def test_location_dropdown_gets_the_state_spelled_out(cfg, saved, typed):
+    (cfg.data_dir / "application_answers.md").write_text(f"- Location: {saved}\n", encoding="utf-8")
+    fields = [{"id": "d", "label": "Location (City)", "type": "combobox", "name": "candidate-location"},
+              {"id": "t", "label": "Location (City)", "type": "text"}]
+    fills = autofill.build_plan(cfg, None, fields, None, {})["fills"]
+    assert fills == [{"id": "d", "type_text": typed}, {"id": "t", "value": saved}]
+
+
+@pytest.mark.parametrize("location,country", [
+    ("Testville, CA", "United States"), ("Testville, New York", "United States"), ("Testville, ZZ", ""),
+    ("Testville, United Kingdom", ""), ("", "")])
+def test_country_follows_the_saved_location(cfg, location, country):
+    (cfg.data_dir / "application_answers.md").write_text(f"- Location: {location}\n", encoding="utf-8")
+    assert autofill.profile(cfg)["country"] == country
+
+
+def test_only_the_education_blocks_end_date_gets_the_graduation_date(cfg):
+    def plan(month_name, year_name):
+        fields = [{"id": "m", "label": "End date month", "type": "combobox", "name": month_name},
+                  {"id": "y", "label": "End date year", "type": "text", "name": year_name}]
+        return autofill.build_plan(cfg, None, fields, None, {})["fills"]
+
+    assert plan("end-month--0", "end-year--0") == [{"id": "m", "type_text": "May"}, {"id": "y", "value": "2027"}]
+    assert plan("end-date-month-0", "end-date-year-0") == []
+    assert plan(None, None) == []
+
+
+@needs_node
+def test_upload_label_prefers_the_groups_heading():
+    cases = [(("Attach", "Resume/CV*", "resume"), "Resume/CV*"), (("Attach", "", "cover_letter"), "cover letter"),
+             (("Transcript", "", "file-1"), "Transcript"), (("Upload file", "Attach", "cover-letter"), "cover letter"),
+             (("Drag and drop", "", ""), ""), (("", None, "resume"), "resume")]
+    got = run_userscript_rules(
+        f"console.log(JSON.stringify({json.dumps([c[0] for c in cases])}.map(c => uploadLabel(...c))));")
+    assert got == [c[1] for c in cases]
+
+
+@needs_node
+def test_best_option_on_greenhouses_country_and_location_suggestions():
+    city = "Testville, California, United States"
+    cases = [
+        (["United States +1", "United Kingdom +44"], "United States", "United States +1"),
+        ([city, "Testville, Oregon, United States"], "Testville, California", city),
+        ([city, "Testville, California, Example County, United States"], "Testville, California", None),
+    ]
+    got = run_userscript_rules(
+        f"console.log(JSON.stringify({json.dumps([c[:2] for c in cases])}.map(([opts, want]) => {{"
+        " const p = bestOption(opts.map(innerText => ({ innerText })), want); return p ? p.innerText : null; })));")
+    assert got == [c[2] for c in cases]

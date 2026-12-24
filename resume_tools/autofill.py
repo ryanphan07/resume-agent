@@ -34,6 +34,25 @@ STOP = set("a an the and or of to in for on at by with your you are is do does d
            "if any have has from as we our us it its can how".split())
 
 
+US_STATES = dict(pair.split(":") for pair in (
+    "AL:Alabama,AK:Alaska,AZ:Arizona,AR:Arkansas,CA:California,CO:Colorado,CT:Connecticut,DE:Delaware,"
+    "DC:District of Columbia,FL:Florida,GA:Georgia,HI:Hawaii,ID:Idaho,IL:Illinois,IN:Indiana,IA:Iowa,KS:Kansas,"
+    "KY:Kentucky,LA:Louisiana,ME:Maine,MD:Maryland,MA:Massachusetts,MI:Michigan,MN:Minnesota,MS:Mississippi,"
+    "MO:Missouri,MT:Montana,NE:Nebraska,NV:Nevada,NH:New Hampshire,NJ:New Jersey,NM:New Mexico,NY:New York,"
+    "NC:North Carolina,ND:North Dakota,OH:Ohio,OK:Oklahoma,OR:Oregon,PA:Pennsylvania,RI:Rhode Island,"
+    "SC:South Carolina,SD:South Dakota,TN:Tennessee,TX:Texas,UT:Utah,VT:Vermont,VA:Virginia,WA:Washington,"
+    "WV:West Virginia,WI:Wisconsin,WY:Wyoming").split(","))
+# An upload called only this (the same list as uploadLabel in the userscript) could be the resume.
+GENERIC_UPLOAD = {"", "attach", "upload", "upload file", "choose file", "browse", "select file", "drag and drop"}
+
+
+def _country(location: str) -> str:
+    """"United States" when the location ends in a state code (after a comma) or a state name, else empty."""
+    last = location.split(",")[-1].strip()
+    is_code = "," in location and last in US_STATES
+    return "United States" if is_code or re.search(rf"\b({'|'.join(US_STATES.values())})$", location) else ""
+
+
 # ------------------------------------------------------------------------------------------------ profile
 def _first(s: str) -> str:
     return re.split(r"\s+\(|;|\. (?=[A-Z])", s.strip())[0].strip().rstrip(".")
@@ -58,6 +77,7 @@ def profile(cfg: Config) -> dict:
         "phone": (re.search(r"\+?\(?\d[\d ()+.-]{8,}\d", get("phone")) or re.search(r".*", "")).group(0).strip(),
         "location": _first(location),
         "city": _first(location).split(",")[0],
+        "country": _country(_first(location)),
         "linkedin": _first(get("linkedin")),
         "github": _first(get("github")),
         "school": _first(get("school")),
@@ -136,6 +156,7 @@ RULES = [
     (r"languages? (do you |can you )?(speak|read)|languages? spoken|spoken languages?|^languages?\W*$|"
      r"languages are you fluent", "languages", ""),
     (r"^city\W*$", "city", ""),
+    (r"^country\W*$", "country", ""),
     (r"^(current |candidate )?(city|location)\b|(your|current) (city|location)\b|(city|location)[^?]{0,15}you (live|reside)|"
      r"where are you (currently )?(located|based|living)|where do you (currently )?(live|reside)", "location",
      r"prefer|\bof\b|applying|office|position|job|work"),
@@ -263,6 +284,8 @@ def _rule_value(lab: str, prof: dict, required: bool) -> str | None:
             continue
         if (key in FACTS and YES_NO.search(lab)) or (key in CONTACT and SOMEONE_ELSE.search(lab)):
             continue
+        if key == "country" and not prof.get(key):
+            continue  # no US location saved: an answer saved for "Country" still counts
         if key.startswith("literal:"):
             return key.split(":", 1)[1]
         if key in ("sponsorship", "authorized"):
@@ -312,7 +335,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                     fills.append({"id": fid, "file": "cover"})
                 else:
                     essays.append((fid, "__cover__", req))
-            elif req:
+            elif req or " ".join(_norm(lab).split()) in GENERIC_UPLOAD:
                 missing.append(fid)
             continue
         if typ == "checkbox":
@@ -325,7 +348,9 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
         if typ == "textarea" and re.search(r"cover letter", lab, re.I):
             essays.append((fid, "__cover_text__", req))
             continue
-        val = value_for(lab, prof, answers, req)
+        # The education block's end date has its own ids; work history's ("end-date-month...") is not graduation.
+        end = re.match(r"^end-(month|year)--\d+$", f.get("name") or "")
+        val = prof["grad_" + end.group(1)] if end else value_for(lab, prof, answers, req)
         if typ in ("select", "radio", "buttons", "checkboxes"):
             pick = choose(opts, val) if val else None
             if pick:
@@ -334,6 +359,9 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 missing.append(fid)
             continue
         if typ in ("combobox", "listbox"):  # listbox: Workday's "Select One" dropdown buttons
+            if val and val == prof["location"]:
+                # Suggestions spell the state out: "City, California, United States".
+                val = re.sub(r", ([A-Z]{2})$", lambda m: ", " + US_STATES.get(m.group(1), m.group(1)), val)
             if val:
                 fills.append({"id": fid, "type_text": val})
             elif req:

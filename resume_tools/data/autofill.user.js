@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.5
+// @version      1.6
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -124,16 +124,24 @@
         fields.push({ id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, rawQ) });
         continue;
       }
-      const label = labelOf(el), raw = rawLabelOf(el);
+      const label = labelOf(el), raw = rawLabelOf(el), name = el.id || el.name || '';
       if (el.getAttribute('role') === 'combobox' || /select__input|react-select/.test(el.className + ' ' + (el.id || ''))) {
-        fields.push({ id: tag(el), label, type: 'combobox', required: requiredOf(el, raw) });
+        fields.push({ id: tag(el), label, type: 'combobox', name, required: requiredOf(el, raw) });
         continue;
       }
       if (el.tagName === 'SELECT') {
-        fields.push({ id: tag(el), label, type: 'select', options: [...el.options].map(o => clean(o.text)), required: requiredOf(el, raw) });
+        fields.push({ id: tag(el), label, type: 'select', name, options: [...el.options].map(o => clean(o.text)), required: requiredOf(el, raw) });
         continue;
       }
-      fields.push({ id: tag(el), label, type: type === 'textarea' ? 'textarea' : type === 'file' ? 'file' : 'text', required: requiredOf(el, raw) });
+      if (type === 'file') {
+        const group = el.closest('[role="group"][aria-labelledby]');
+        const heading = group ? group.getAttribute('aria-labelledby').split(/\s+/).map(id => document.getElementById(id))
+          .filter(Boolean).map(n => n.innerText).join(' ') : '';
+        fields.push({ id: tag(el), label: clean(uploadLabel(raw, heading, name)), type: 'file', name,
+          required: requiredOf(el, raw) || starred(heading) || !!(group && group.getAttribute('aria-required') === 'true') });
+        continue;
+      }
+      fields.push({ id: tag(el), label, type: type === 'textarea' ? 'textarea' : 'text', name, required: requiredOf(el, raw) });
     }
     // Workday "Select One" dropdowns (buttons that open a listbox); skip the ones already answered
     document.querySelectorAll('button[aria-haspopup="listbox"]').forEach(b => {
@@ -198,6 +206,12 @@
     if (type === 'listbox') return /^(|select one)$/.test(words(s.text));
     return !s.clicked && !s.buttons.some(b => b.pressed === 'true' || b.checked === 'true' ||
       /(?<!un)selected|(?<!in)active/i.test(b.cls || ''));  // type 'buttons'
+  }
+  // What an upload is for. Its own label is often just the button's text ("Attach"), so the group's heading comes first.
+  function uploadLabel(own, group, idOrName) {
+    const label = (group || '').trim() ? group : own || '';
+    const generic = /^(|attach|upload|upload file|choose file|browse|select file|drag and drop)$/.test(words(label));
+    return generic ? (idOrName || '').replace(/[-_]+/g, ' ').trim() : label;
   }
   // [/tested]
 
