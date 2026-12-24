@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .data import Config, load_project
-from .similar import terms_in, vocabulary
+from .similar import names_term, terms_in, vocabulary
 from . import texedit
 from .store import write_atomic
 
@@ -88,11 +88,12 @@ COMMON_TERMS = ("aws", "gcp", "azure", "typescript", "node.js", "spark", "kafka"
 
 
 def _norm(text: str) -> str:
-    return " " + re.sub(r"\s+", " ", text.lower()) + " "
+    """Even out spacing but keep case and line breaks: names_term needs both to tell "Go" from "go"."""
+    return re.sub(r"[^\S\n]+", " ", text)
 
 
 def _has(posting: str, term: str) -> bool:
-    return re.search(r"(?<![\w+#])" + re.escape(term.lower().strip()) + r"(?![\w+#])", posting) is not None
+    return names_term(posting, term)
 
 
 def family_for(title: str, hint: str = "") -> str:
@@ -165,9 +166,11 @@ def reorder_skills(tex: str, posting: str) -> tuple[str, list[str]]:
 
 
 def reorder_coursework(tex: str, posting: str) -> str:
+    low = f" {' '.join(posting.split()).lower()} "  # COURSE_TERMS are lower-case pieces such as " ml "
+
     def fix(m):
         items = _split_items(m.group(2))
-        score = lambda it: -sum(1 for t in next((v for k, v in COURSE_TERMS.items() if k in it), ()) if t in posting)
+        score = lambda it: -sum(1 for t in next((v for k, v in COURSE_TERMS.items() if k in it), ()) if t in low)
         return m.group(1) + ", ".join(sorted(items, key=score)) + m.group(3)
     return re.sub(r"(\\textbf\{Coursework:\} )([^}]*)(\})", fix, tex, count=1)
 
