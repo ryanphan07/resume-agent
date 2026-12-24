@@ -3,6 +3,7 @@ so every step can be resumed after an interruption."""
 
 from __future__ import annotations
 
+import codecs
 import csv
 import hashlib
 import io
@@ -202,11 +203,40 @@ def slug(s: str, n: int = 40) -> str:
 
 
 # ------------------------------------------------------------------ csv helpers
-def _read_csv(p: Path) -> list[dict]:
+DATE_COLUMNS = ("date_applied", "date_posted", "date_added", "last_contact")
+# M/D/YYYY or M/D/YY, as Excel writes a date back, with the time it may put after it
+_SLASH_DATE = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})"
+                         r"(?: +[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?(?: *[AaPp][Mm])?)?")
+
+
+def _iso_date(value: str) -> str:
+    """A month-first slash date as YYYY-MM-DD. Anything else, impossible dates included, comes back as it was."""
+    m = _SLASH_DATE.fullmatch(value)
+    if not m:
+        return value
+    month, day, year = (int(g) for g in m.groups())
+    try:
+        return date(year + 2000 if len(m[3]) == 2 else year, month, day).isoformat()
+    except ValueError:
+        return value
+
+
+def read_csv_rows(p: Path) -> list[dict]:
+    """The rows of one of the lists in jobs/, which Excel may have saved: UTF-8 with or without its invisible
+    first mark, or else Windows' own encoding, and slash dates. Only reads; the next save writes it back clean."""
     if not p.exists():
         return []
-    with open(p, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+    raw = p.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.removeprefix(codecs.BOM_UTF8).decode("cp1252", errors="replace")
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
+    for r in rows:
+        for k in DATE_COLUMNS:
+            if r.get(k):
+                r[k] = _iso_date(r[k])
+    return rows
 
 
 def _write_csv(p: Path, fields: list[str], rows: list[dict]) -> None:
@@ -216,6 +246,17 @@ def _write_csv(p: Path, fields: list[str], rows: list[dict]) -> None:
     for r in rows:
         w.writerow({k: r.get(k, "") for k in fields})
     write_atomic(p, buf.getvalue(), newline="")
+
+
+def _applied_since(value: str | None, since: date) -> bool:
+    """Whether an application dated `value` counts in a window starting at `since`. A date that can't be read
+    counts: a job skipped by mistake costs one job, an application over a company's limit can't be taken back."""
+    if not value:
+        return False
+    try:
+        return date.fromisoformat(value[:10]) >= since
+    except ValueError:
+        return True
 
 
 # ------------------------------------------------------------------ job.json
@@ -285,10 +326,10 @@ class Store:
     # ---------------- queue
     def queue(self) -> list[dict]:
         """Queue rows, best first by effective score (score minus an age penalty, so stale jobs sink)."""
-        rows = _read_csv(self.queue_p)
+        rows = read_csv_rows(self.queue_p)
         if any(_score(r) > 50 for r in rows):
             with self.locked():
-                rows = self._rescale(_read_csv(self.queue_p))
+                rows = self._rescale(read_csv_rows(self.queue_p))
         rows.sort(key=lambda r: -effective_score(r))
         return rows
 
@@ -341,7 +382,7 @@ class Store:
 
     # ---------------- applied
     def applied(self) -> list[dict]:
-        return _read_csv(self.applied_p)
+        return read_csv_rows(self.applied_p)
 
     def is_applied(self, jid: str, url: str = "") -> bool:
         n = norm_url(url) if url else None
@@ -379,9 +420,9 @@ class Store:
             if r.kind == "block" and (r.until is None or date.today() < r.until):
                 out.append(f"BLOCKED until {r.until or 'further notice'}: {r.reason}")
             if r.kind == "limit":
-                since = (date.today() - timedelta(days=r.days or 365)).isoformat()
+                since = date.today() - timedelta(days=r.days or 365)
                 used = [a for a in self.applied() if any(same_company(a.get("company", ""), n) for n in r.names)
-                        and (a.get("date_applied") or "")[:10] >= since]
+                        and _applied_since(a.get("date_applied"), since)]
                 if len(used) >= r.max:
                     out.append(f"LIMIT REACHED ({len(used)}/{r.max} in {r.days} days): {r.reason}")
                 elif used:
