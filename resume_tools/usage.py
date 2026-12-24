@@ -1,4 +1,5 @@
-"""Token usage per stage, read from Claude Code's own session logs (~/.claude/projects/<this folder>/*.jsonl).
+"""Token usage per stage, read from Claude Code's own session logs (projects/<this folder>/*.jsonl under
+~/.claude, and under CLAUDE_CONFIG_DIR when that is set).
 
 Each assistant message in those logs carries a usage block (input, cache writes, cache reads, output) and the model.
 Sessions are grouped by what started them (tailoring, form filling, findjobs, ...), so you can see where the tokens
@@ -8,23 +9,29 @@ actually go and what one application costs.
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 KINDS = [("answers + cover letters", r"WRITE-TASK"), ("custom tailoring (calls)", r"TAILOR-TASK|FIX-TASK"),
-         ("recruiter review (call)", r"REVIEW-TASK"), ("referral / interview / strategy", r"REFERRAL-TASK|INTERVIEW-TASK|STRATEGY-TASK|THANKYOU-TASK|NEGOTIATE-TASK|LINKEDIN-TASK"),
+         ("recruiter review (call)", r"REVIEW-TASK"), ("referral / interview / strategy", r"REFERRAL-TASK|INTERVIEW-TASK|STRATEGY-TASK|THANKYOU-TASK|NEGOTIATE-TASK|LINKEDIN-TASK|STORIES-TASK"),
          ("outreach / style / github", r"OUTREACH-TASK|STYLE-TASK|GITHUB-TASK"), ("tailoring", r"/prepjob"), ("form filling", r"/nextjob|/apply"), ("findjobs", r"/findjobs"),
-         ("checkinbox", r"/checkinbox"), ("track", r"/track"), ("updateresume", r"/update-resume")]
+         ("recruiter replies (call)", r"REPLY-TASK"), ("checkinbox", r"/checkinbox"), ("track", r"/track"), ("updateresume", r"/update-resume")]
+
+
+def log_folders() -> list[Path]:
+    """Where Claude Code may have written logs. One project's sessions can be in both, depending on how it was started."""
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    bases = [Path(configured) / "projects"] if configured else []
+    return bases + [Path.home() / ".claude" / "projects"]
 
 
 def project_logs(root: Path) -> list[Path]:
-    base = Path.home() / ".claude" / "projects"
-    if not base.exists():
-        return []
     key = re.sub(r"[^A-Za-z0-9]", "-", str(root)).lower()
-    dirs = [d for d in base.iterdir() if d.is_dir() and (d.name.lower() == key or d.name.lower().endswith(("resume-agent", "resume-agent-writer")))]
-    return [f for d in dirs for f in d.rglob("*.jsonl")]
+    dirs = [d for base in log_folders() if base.is_dir() for d in base.iterdir()
+            if d.is_dir() and (d.name.lower() == key or d.name.lower().endswith(("resume-agent", "resume-agent-writer")))]
+    return list({f.resolve(): f for d in dirs for f in d.rglob("*.jsonl")}.values())
 
 
 def _text(content) -> str:
@@ -78,7 +85,8 @@ def report(root: Path, days: int, applications: int, out=print) -> None:
     since = datetime.now(timezone.utc) - timedelta(days=days)
     sessions = [s for s in (read_session(p) for p in project_logs(root)) if s and (not s["start"] or s["start"] >= since)]
     if not sessions:
-        out("No Claude Code session logs found for this folder in that period (they're in ~/.claude/projects).")
+        searched = " and ".join(dict.fromkeys(str(p) for p in log_folders()))
+        out(f"No Claude Code session logs found for this folder in that period (searched {searched}).")
         return
     rows: dict[tuple[str, str], list[int]] = {}
     count: dict[str, int] = {}
