@@ -582,6 +582,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   them by hand; the row's Notes show the subject of the email that caused the change.
 - Once, after `agentupdate`: run `updatesheet`.
 
+**v9.42: lists saved from Excel keep company limits working**
+- After Excel saved `applied.csv`, `queue.csv` or `contacts.csv`, a company limit could stop counting with no message
+  (dates rewritten as `12/20/2026`), or a command could crash ("CSV UTF-8", or an accented name saved as plain CSV).
+  All three are now read, and dates written as month/day/year are understood.
+- An application with a date that can't be read now counts toward the company's limit, so check the date in
+  `applied.csv` if a limit looks reached too early.
+- Limits: slash dates are read month first (a file saved day first would be misread), and a job id that Excel itself
+  changed (one of only digits, or like `1e5`) can't be recovered.
+- Your files: nothing to do. A list Excel already saved is read correctly, and it is written back in the normal format
+  the next time the agent saves it.
+
 **v9.41: a temporary Google error no longer loses a Sheet update**
 - When Google answered with a timeout or a used-up daily quota, the waiting update was thrown away as if the Sheet had
   refused it. Now only the refusals of the Sheet's own script count as final. After any other error the update stays
