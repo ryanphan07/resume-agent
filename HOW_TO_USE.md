@@ -468,8 +468,10 @@ How it stays in sync:
   `checkinbox` prints which account it checked.
 - When a status moves to a screen or interview, `checkinbox` suggests `interviewprep <Company>`.
 - Rows you add by hand: `python -m resume_tools sheet pull` so the agent won't apply there twice.
-- If the Sheet was unreachable, updates are saved locally and sent next time; `python -m resume_tools sheet sync`
-  sends them now.
+- If the Sheet was unreachable or Google had an error, updates are saved locally and sent next time;
+  `python -m resume_tools sheet sync` sends them now.
+- An update the Sheet refuses (for example, no such application), or that still fails after two days, is written to
+  `jobs\sheet_refused.jsonl` with the reason. Nothing sends that file again: make the change in the Sheet yourself.
 
 ---
 
@@ -550,7 +552,8 @@ data\          YOUR files: experience_bank.md, ryan_resume_SWE/data/AI.tex, arch
                company_rules.md, cover_letter_template.tex, transcript, archive\ (old tracker)
 resumes\       one folder per application (made by the agent)
 jobs\          queue.csv (job list), applied.csv, history.jsonl, current.json / prep.json (job in progress),
-               prep.log, local_llm.json (local model settings), sheet.json (Sheet connection)
+               prep.log, local_llm.json (local model settings), sheet.json (Sheet connection),
+               sheet_refused.jsonl (updates the Sheet didn't take; only there if that happened)
 guide\         how Claude works: job_procedure.md (job flow, forms, autopilot), tailoring.md (resume step),
                resume_playbook.md, cover_letters.md, application_playbook.md, sources.md (research behind it)
 google\        tracker.gs + appsscript.json (the Google Sheet script)
@@ -578,6 +581,23 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your files: nothing in `data\` or `jobs\` changes. Statuses that were changed wrongly before stay until you correct
   them by hand; the row's Notes show the subject of the email that caused the change.
 - Once, after `agentupdate`: run `updatesheet`.
+
+**v9.41: a temporary Google error no longer loses a Sheet update**
+- When Google answered with a timeout or a used-up daily quota, the waiting update was thrown away as if the Sheet had
+  refused it. Now only the refusals of the Sheet's own script count as final. After any other error the update stays
+  and is sent by a later sync.
+- An update that keeps failing is given up after at least 5 tries and 48 hours. The cost: until then it holds up the
+  updates behind it. They stay saved, and each sync says so. Being offline doesn't count as a try.
+- What is refused or given up goes to `jobs\sheet_refused.jsonl` with the time and the reason, and the message names
+  that file. The job list is not kept there: the next sync sends a new one.
+- A half-written line in the outbox (a run that was killed) no longer stops `jobstatus`, `done`, `skip` or a sync. It
+  moves to the same file and the other updates go. A damaged `jobs\sheet.json` counts as "not connected" and is named.
+- Your files: the outbox keeps its format, and `sheet_refused.jsonl` appears only when something lands in it.
+  Applications lost before this version are still in `jobs\applied.csv`; `python -m resume_tools sheet connect <web app
+  URL>` uploads all of them again.
+- Uploading an application again finds its row by Job ID, so there is no double row. Two limits: a row that was created
+  only halfway doesn't get its notes, status or follow-up date filled in later, and a repeated status update can add
+  its note twice if only its last write had failed.
 
 **v9.40: a malformed tailoring reply no longer stops the night run**
 - When Claude's reply has the wrong shape, or a step crashes halfway, the job keeps its checked fast resume and the
