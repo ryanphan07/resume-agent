@@ -135,7 +135,7 @@ guide\       how Claude tailors and fills forms: job_procedure.md, resume_playbo
 google\      tracker.gs + appsscript.json (the Google Sheet script; setup deploys it with clasp)
 .claude\     the slash commands, the recruiter-reviewer, permissions, and the safety hook
 config.toml  folders, job-search settings, forbidden terms
-tests\       pytest suite on synthetic data (CI runs it on Ubuntu with pdflatex and on Windows)
+tests\       pytest suite on synthetic data (CI runs it on Ubuntu with pdflatex, on Windows, and in Chromium)
 HOW_TO_USE.md  the full user guide
 ```
 
@@ -146,4 +146,10 @@ HOW_TO_USE.md  the full user guide
 calls. It covers fact traceability (every number and skill backed by the bank), the one-page and line-layout checks
 (real pdflatex compiles when LaTeX is installed), deal-breaker screening, the ATS posting parsers against recorded
 API responses, the per-job state machine through the CLI, token-usage accounting, and the publish check. GitHub
-Actions runs it on every push and pull request.
+Actions runs it on every pull request and on every push to main.
+
+`tests\browser\` runs the userscript itself in Chromium on four invented application pages (Greenhouse, Lever,
+Ashby, Workday), against the real local server: what gets filled, what must stay empty or keep your own answer, and
+that nothing is ever submitted. It needs Playwright, which only development uses: `pip install -r
+requirements-browser.txt`, then `python -m playwright install chromium`, then `python -m pytest -m browser`. Without
+Playwright these tests are skipped. CI runs them in their own job.
