@@ -44,7 +44,8 @@ _REGIONS = ("Alabama|Alaska|Arizona|Arkansas|Colorado|Connecticut|Delaware|Flori
             "Virginia|West Virginia|Wisconsin|Wyoming|Australia|Queensland|Costa Rica|Canada|Mexico|Ireland|India|"
             "Philippines|United Kingdom|UK|England")
 _NO_LETTER_BEFORE, _NO_LETTER_AFTER = r"(?<![^\W\d_])", r"(?![^\W\d_])"
-ELSEWHERE_AFTER = re.compile(rf"\s*[,(]\s*(?:{_CODES}|{_REGIONS}){_NO_LETTER_AFTER}")
+# One more word may belong to the name: Berkeley Heights, NJ is not Berkeley.
+ELSEWHERE_AFTER = re.compile(rf"(?:\s+[A-Z][a-z]+)?\s*[,(]\s*(?:{_CODES}|{_REGIONS}){_NO_LETTER_AFTER}")
 ELSEWHERE_BEFORE = re.compile(rf"{_NO_LETTER_BEFORE}USA?[\s,\-]+(?:{_CODES})[\s,\-]+$")
 # "CA" on its own is California, except right after a Canadian province ("Toronto, ON, CA" is Canada).
 CA_CODE = re.compile(rf"{_NO_LETTER_BEFORE}CA{_NO_LETTER_AFTER}")
@@ -138,8 +139,9 @@ def is_software(title: str, listed_as_software: bool = False) -> bool:
 
 
 def drop_misfits(store: Store, keep: str = "") -> list[str]:
-    """Take jobs off the list that an older version let through: not software, or a company name that is a piece of an
-    email's HTML (those come back under their real name). Jobs added by hand and the job `keep` stay."""
+    """Take jobs off the list that an older version let through: not software, neither in California nor remote, or a
+    company name that is a piece of an email's HTML (those come back under their real name). Jobs added by hand and the
+    job `keep` stay."""
     dropped = []
     if all(_fits(r) or r["id"] == keep for r in store.queue()):
         return dropped
@@ -150,9 +152,16 @@ def drop_misfits(store: Store, keep: str = "") -> list[str]:
     return dropped
 
 
+def _by_hand(row: dict) -> bool:
+    return bool(re.search(r"added by ryan|shortlist|hand-picked|manual", row.get("source", "") + " " + row.get("reason", ""), re.I))
+
+
 def _fits(row: dict) -> bool:
-    if re.search(r"added by ryan|shortlist|hand-picked|manual", row.get("source", "") + " " + row.get("reason", ""), re.I):
+    if _by_hand(row):
         return True
+    places = [x.strip() for x in re.split(r"[;|]", row.get("location", "")) if x.strip()]
+    if places and not _loc_score(places)[0]:
+        return False
     return "<" not in row.get("company", "") and is_software(row.get("role", ""), row.get("source", "").startswith("Simplify"))
 
 
@@ -191,6 +200,63 @@ def title_score(cfg: Config, company: str, title: str) -> float:
     return score
 
 
+# Flags from the posting's own text, and what they are worth in the ranking.
+WELCOME, ASKS_YEARS, LAST_CLASS = "new grads welcome", "asks for 2+ years", "for 2026 graduates"
+FLAG_POINTS = {WELCOME: 1.5, ASKS_YEARS: -1.5, LAST_CLASS: -1.5}
+
+
+def check_postings(cfg: Config, store: Store, keep: str = "") -> list[str]:
+    """Read the saved postings of queued jobs again when the deal-breaker scan has become better (no web, no AI).
+
+    A job the scan rules out leaves the list like any skipped one. The others get a flag and a better or worse place
+    from what their posting says. Each posting is read once per version. Jobs added by hand, `keep` and jobs whose form
+    is filled stay as they are.
+    """
+    from .screen import SCREEN_VERSION, for_new_grads, scan
+    done_p = store.dir / "screened.json"
+    try:
+        saved = json.loads(done_p.read_text(encoding="utf-8"))
+        done = set(saved["ids"]) if saved["version"] == SCREEN_VERSION else set()
+    except (OSError, ValueError, KeyError, TypeError):
+        done = set()
+    todo = {r["id"]: r for r in store.queue() if r["id"] not in done and r["id"] != keep}
+    if not todo:
+        return []
+    out, flags, known = {}, {}, len(done)
+    for meta in cfg.resumes_dir.glob("*/job.json"):
+        posting = meta.parent / "posting.md"
+        job = store.load_job(meta.parent) if posting.exists() else None
+        if not job or job.id not in todo or "application" in job.steps:
+            continue
+        text, row = posting.read_text(encoding="utf-8", errors="replace"), todo[job.id]
+        res = scan(text, job.role)
+        done.add(job.id)
+        if res.hard and cfg.auto_skip_dealbreakers and not _by_hand(row):
+            out[job.id] = (job, *res.hard[0])
+        elif any(re.match(r"([2-9]|1\d)\+ years.*mentioned", label) for label, _ in res.soft):
+            flags[job.id] = ASKS_YEARS
+        elif "2026" in job.role and "2027" not in job.role + text:
+            flags[job.id] = LAST_CLASS
+        elif for_new_grads(text) and not TITLE_NEWGRAD.search(job.role):
+            flags[job.id] = WELCOME
+    if len(done) == known:
+        return []
+    with store.edit_queue() as rows:
+        for r in [r for r in rows if r["id"] in out]:
+            rows.remove(r)
+        for r in rows:
+            flag, has = flags.get(r["id"]), (r.get("flags") or "").split("; ")
+            if flag and flag not in has:
+                r["flags"] = "; ".join([f for f in has if f] + [flag])
+                r["score"] = str(round(float(r.get("score") or 0) + FLAG_POINTS[flag], 2))
+    for job, label, _ in out.values():
+        job.status = "skipped"
+        job.save()
+        store.log("skipped", id=job.id, company=job.company, role=job.role, url=job.url, reason=f"auto-screen: {label}")
+    write_atomic(done_p, json.dumps({"version": SCREEN_VERSION, "ids": sorted(done)}))
+    return [f"{job.company} | {job.role}: {label} (\"{line[:90]}\")" for job, label, line in out.values()]
+
+
 def rescore_row(cfg: Config, row: dict) -> float:
     """Score a queue row on the same scale as findjobs (used for rows migrated from the old shortlist)."""
     loc, _ = _loc_score([x.strip() for x in re.split(r"[;|]", row.get("location", "")) if x.strip()])
@@ -199,6 +265,7 @@ def rescore_row(cfg: Config, row: dict) -> float:
         score += 1
     if re.search(r"shortlist|hand-picked|manual", (row.get("source", "") + " " + row.get("reason", "")), re.I):
         score += 1  # picked by hand: a small edge over an automatic pick
+    score += sum(FLAG_POINTS.get(f.strip(), 0) for f in (row.get("flags") or "").split(";"))
     return round(score, 2)
 
 

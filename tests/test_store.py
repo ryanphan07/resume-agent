@@ -116,6 +116,46 @@ def test_old_hand_ranked_scores_are_rescaled_once(cfg):
         assert all(float(r["score"]) < 50 for r in csv.DictReader(f))
 
 
+def _queued(n, score, flags, days_ago):
+    day = (date.today() - timedelta(days=days_ago)).isoformat()
+    return {**row(n, score), "flags": flags, "date_added": day, "date_posted": day,
+            "role": "Software Engineer, New Grad", "location": "San Francisco, CA",
+            "reason": "general SWE role, Bay Area, posted in the last few hours, score 7.0"}
+
+
+def test_the_front_spot_of_a_new_posting_wears_off(cfg):
+    st = Store(cfg)
+    st.save_queue([_queued(1, 48.8, "priority; custom", 22), _queued(2, 44.8, "fresh; no account needed", 22),
+                   _queued(3, 49.4, "fresh", 1), _queued(4, 47.0, "fresh", 2), _queued(5, 7.5, "no account needed", 0)])
+    q = st.queue()
+    assert [r["id"] for r in q] == ["id3", "id4", "id5", "id1", "id2"]
+    by_id = {r["id"]: r for r in q}
+    assert by_id["id1"]["flags"] == "custom" and by_id["id2"]["flags"] == "no account needed"
+    assert by_id["id2"]["reason"] == "general SWE role, Bay Area, score 7.0"  # it is not hours old any more
+    assert max(float(r["score"]) for r in q) < 12
+    assert st.queue() == q  # settled, and saved
+    with open(st.queue_p, newline="", encoding="utf-8") as f:
+        assert {r["id"]: r["score"] for r in csv.DictReader(f)} == {r["id"]: r["score"] for r in q}
+
+
+def test_the_newest_posting_goes_to_the_front_however_high_the_scores_have_grown(cfg):
+    st = Store(cfg)
+    st.save_queue([_queued(1, 49.8, "fresh", 1), _queued(2, 6, "", 1)])
+    assert st.add_to_queue(_queued(3, 7, "fresh", 0), top=True)  # 50.8, which used to be taken for an old shortlist score
+    assert [r["id"] for r in st.queue()] == ["id3", "id1", "id2"]
+
+
+def test_a_job_he_put_on_top_himself_stays_there(cfg):
+    st = Store(cfg)
+    st.save_queue([_queued(1, 6, "fresh; custom", 2), _queued(2, 9, "", 0)])
+    q = st.queue()
+    st.put_on_top(next(r for r in q if r["id"] == "id1"), q)
+    for r in q:
+        r["date_added"] = (date.today() - timedelta(days=40)).isoformat()
+    st.save_queue(q)
+    assert st.queue()[0]["id"] == "id1" and st.queue()[0]["flags"] == "custom"
+
+
 def test_add_to_queue_dedupes_and_skips_applied(cfg):
     st = Store(cfg)
     assert st.add_to_queue(row(1, 5))

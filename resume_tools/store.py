@@ -168,6 +168,26 @@ def _score(r: dict) -> float:
         return 0.0
 
 
+TOP_DAYS = 3  # how long a new posting keeps the front spot it got for being new
+
+
+def _front_spot(r: dict) -> set[str]:
+    """Why a row was put in front by itself: "fresh" (a strong match, hours old) or "priority" (a top-choice company)."""
+    return {f.strip() for f in (r.get("flags") or "").split(";")} & {"fresh", "priority"}
+
+
+def _front_spot_over(r: dict) -> bool:
+    try:
+        return bool(_front_spot(r)) and (date.today() - date.fromisoformat((r.get("date_added") or "")[:10])).days > TOP_DAYS
+    except ValueError:
+        return False
+
+
+def _without_front_spot(r: dict) -> None:
+    r["flags"] = "; ".join(f.strip() for f in (r.get("flags") or "").split(";") if f.strip() and f.strip() not in ("fresh", "priority"))
+    r["reason"] = re.sub(r", posted (in the last few hours|today)", "", r.get("reason") or "")
+
+
 def age_penalty(r: dict) -> float:
     """Points a queue row loses for age: counted from the posting date (or the day it was queued)."""
     d = (r.get("date_posted") or "")[:10] or (r.get("date_added") or "")[:10]
@@ -361,19 +381,28 @@ class Store:
     def queue(self) -> list[dict]:
         """Queue rows, best first by effective score (score minus an age penalty, so stale jobs sink)."""
         rows = read_csv_rows(self.queue_p)
-        if any(_score(r) > 50 for r in rows):
+        if any(_score(r) > 50 or _front_spot_over(r) for r in rows):
             with self.locked():
                 rows = self._rescale(read_csv_rows(self.queue_p))
         rows.sort(key=lambda r: -effective_score(r))
         return rows
 
     def _rescale(self, rows: list[dict]) -> list[dict]:
-        """Rows from the old hand-ranked shortlist had scores 100, 99, 98... that sat above every new find.
-        Re-score them on the findjobs scale (one time; scores stay under 50 afterwards)."""
+        """Put rows back on the findjobs scale when their high score no longer means anything: the old hand-ranked
+        shortlist (100, 99, 98...), and postings that went to the front for being new. Each of those got one point more
+        than the best row, so without this last month's "fresh" jobs stay above this week's for good."""
         from .findjobs import rescore_row
         for r in rows:
-            if _score(r) > 50:
-                r["score"] = str(rescore_row(self.cfg, r))
+            if _front_spot_over(r):
+                _without_front_spot(r)
+            elif _score(r) <= 50 or _front_spot(r):
+                continue
+            r["score"] = str(rescore_row(self.cfg, r))
+        # Those still in front keep their order there, right above the rest instead of 40 points above it.
+        front = sorted((r for r in rows if _front_spot(r) and _score(r) > 20), key=effective_score)
+        for n, r in enumerate(front):
+            best = max([effective_score(x) for x in rows if not any(x is f for f in front[n:])] + [0])
+            r["score"] = str(round(best + 1 + age_penalty(r), 2))
         self.save_queue(rows)
         return rows
 
@@ -389,6 +418,12 @@ class Store:
             rows = self.queue()
             yield rows
             self.save_queue(rows)
+
+    @staticmethod
+    def put_on_top(row: dict, rows: list[dict]) -> None:
+        """One point above the best effective score, plus the row's own age penalty. By hand, so it doesn't wear off."""
+        _without_front_spot(row)
+        row["score"] = str(round(max(effective_score(r) for r in rows) + 1 + age_penalty(row), 2))
 
     def add_to_queue(self, row: dict, top: bool = False) -> bool:
         with self.locked():
