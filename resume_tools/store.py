@@ -193,6 +193,36 @@ def norm_url(url: str) -> str:
     return f"{u.netloc.lower().removeprefix('www.')}{path}" + ("?" + "&".join(f"{k}={v[0]}" for k, v in sorted(keep.items())) if keep else "")
 
 
+def posting_key(url: str) -> str:
+    """The posting by the site's own number, or "" for any other site. Job lists write one posting with different
+    links, which norm_url keeps apart. Only known sites: some put one board or customer id in every link, so
+    "any long number in the link" would merge all their jobs. Ids are never made from this."""
+    u = urlparse((url or "").strip())
+    host = (u.hostname or "").removeprefix("www.")
+    path = u.path.rstrip("/")
+    on = lambda *sites: any(host == s or host.endswith("." + s) for s in sites)
+    gh_jid = parse_qs(u.query).get("gh_jid", [""])[0]
+    if gh_jid.isdecimal():
+        return f"greenhouse:{gh_jid}"
+    if on("greenhouse.io"):
+        m = re.search(r"/jobs/(\d+)(?=/|$)", path)
+        return f"greenhouse:{m[1]}" if m else ""
+    if on("myworkdayjobs.com"):
+        last = re.sub(r"/(apply|application)(/[^/]*)?$", "", path).rsplit("/", 1)[-1]
+        if "_" not in last:
+            return ""
+        req = re.sub(r"-\d{1,2}$", "", last.rsplit("_", 1)[1])  # -1, -2: the same requisition, another location
+        # R-12345 keeps its number: only one or two digits are a location mark. No 3 digits, no requisition number.
+        return f"workday:{host.split('.')[0]}:{req.upper()}" if re.search(r"\d{3}", req) else ""
+    if on("amazon.jobs"):
+        m = re.search(r"/jobs/(\d+)(?=/|$)", path)
+        return f"amazon:{m[1]}" if m else ""
+    if on("bytedance.com", "joinbytedance.com", "lifeattiktok.com"):
+        m = re.search(r"/(\d{15,})(?=/|$)", path)
+        return f"bytedance:{m[1]}" if m else ""
+    return ""
+
+
 def job_id(url: str = "", company: str = "", role: str = "") -> str:
     key = norm_url(url) if url else f"{company_key(company)}|{role.lower().strip()}"
     return hashlib.sha1(key.encode()).hexdigest()[:10]
@@ -313,6 +343,10 @@ class Store:
         """norm_url of every skipped link (matches a job whose id was made before norm_url kept pid=, job=, req=)."""
         return {norm_url(h["url"]) for h in self.history() if h.get("event") == "skipped" and h.get("url")}
 
+    def skipped_postings(self) -> set[str]:
+        """posting_key of every skipped link that has one."""
+        return {k for h in self.history() if h.get("event") == "skipped" and (k := posting_key(h.get("url", "")))}
+
     def stored_id(self, url: str) -> str:
         """The id this link is already stored under (queue, applied list or a job folder), or ''. Ids are never
         recomputed: a link with pid=, job= or req= saved before norm_url kept those keeps the id it got then."""
@@ -362,7 +396,9 @@ class Store:
             url = row.get("url", "")
             row.setdefault("id", job_id(url, row.get("company", ""), row.get("role", "")))
             n = norm_url(url) if url else None
-            if any(r["id"] == row["id"] or (n and r.get("url") and norm_url(r["url"]) == n) for r in rows) \
+            k = posting_key(url)
+            if any(r["id"] == row["id"] or (n and r.get("url") and norm_url(r["url"]) == n)
+                   or (k and posting_key(r.get("url", "")) == k) for r in rows) \
                     or self.is_applied(row["id"], url):
                 return False
             row.setdefault("date_added", date.today().isoformat())
@@ -386,7 +422,9 @@ class Store:
 
     def is_applied(self, jid: str, url: str = "") -> bool:
         n = norm_url(url) if url else None
-        return any(r["id"] == jid or (n and r.get("url") and norm_url(r["url"]) == n) for r in self.applied())
+        k = posting_key(url)
+        return any(r["id"] == jid or (n and r.get("url") and norm_url(r["url"]) == n)
+                   or (k and posting_key(r.get("url", "")) == k) for r in self.applied())
 
     def company_names(self) -> list[str]:
         """Every company on the job list or the applied list."""

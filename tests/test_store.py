@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from resume_tools import data
-from resume_tools.store import Job, Store, age_penalty, effective_score, job_id, norm_url, slug
+from resume_tools.store import Job, Store, age_penalty, effective_score, job_id, norm_url, posting_key, slug
 
 
 # ------------------------------------------------------------------ ids
@@ -26,6 +26,61 @@ def test_different_postings_get_different_ids():
     assert job_id("https://acme.com/careers?gh_jid=55") != job_id("https://acme.com/careers?gh_jid=56")
     assert job_id(company="Acme Inc.", role="SWE") == job_id(company="acme", role=" swe ")
     assert len(job_id("https://x.com/1")) == 10
+
+
+WD = "https://examplecorp.wd1.myworkdayjobs.com"
+TT = "7000000000000000001"
+
+
+@pytest.mark.parametrize("a,b", [
+    ("https://boards.greenhouse.io/examplecorp/jobs/1111111?gh_jid=1111111",
+     "https://job-boards.greenhouse.io/examplecorp/jobs/1111111"),
+    ("https://example.com/careers?gh_jid=1111111&utm_source=x",
+     "https://boards.greenhouse.io/examplecorp/jobs/1111111"),
+    (f"{WD}/en-US/External/job/Remote/Software-Engineer_R-12345",
+     f"{WD}/External/job/San-Jose/Software-Engineer-1_R-12345-1/apply/applyManually"),
+    (f"{WD}/External/job/Remote/Engineer_JR1234567-2", f"{WD}/Careers/job/JR1234567/Engineer_JR1234567/"),
+    ("https://www.amazon.jobs/en/jobs/2222222/software-engineer", "https://amazon.jobs/jobs/2222222"),
+    (f"https://jobs.bytedance.com/en/position/{TT}/detail", f"https://joinbytedance.com/search/{TT}"),
+    (f"https://lifeattiktok.com/search/{TT}?spread=x", f"https://careers.joinbytedance.com/search/{TT}/"),
+])
+def test_one_posting_under_two_links_has_one_key(a, b):
+    assert posting_key(a) == posting_key(b) != ""
+
+
+@pytest.mark.parametrize("a,b", [
+    ("https://boards.greenhouse.io/examplecorp/jobs/1111111", "https://boards.greenhouse.io/examplecorp/jobs/1111112"),
+    (f"{WD}/External/job/Remote/Engineer_R-12345", f"{WD}/External/job/Remote/Engineer_R-12346"),
+    (f"{WD}/External/job/Remote/Engineer_R-12345",
+     "https://othercorp.wd1.myworkdayjobs.com/External/job/Remote/Engineer_R-12345"),
+    ("https://amazon.jobs/en/jobs/2222222/engineer", "https://amazon.jobs/en/jobs/2222223/engineer"),
+])
+def test_different_postings_have_different_keys(a, b):
+    assert posting_key(a) and posting_key(b) and posting_key(a) != posting_key(b)
+
+
+@pytest.mark.parametrize("url", [
+    "https://jobs.example.com/0b0b0b0b-1111-2222-3333-444444444444/job/1",  # only a board uuid
+    "https://jobs.example.com/0b0b0b0b-1111-2222-3333-444444444444/job/2",
+    "https://example.com/jobs/1111111",  # not a known site
+    "https://notgreenhouse.io/examplecorp/jobs/1111111",
+    "https://jobs.bytedance.com/en/position/123",
+    f"{WD}/External/job/Remote/Engineer",
+    "",
+])
+def test_other_links_have_no_key(url):
+    assert posting_key(url) == ""
+
+
+def test_queue_and_applied_list_know_a_second_link_form(cfg):
+    st = Store(cfg)
+    base = "https://boards.greenhouse.io/examplecorp/jobs/"
+    assert st.add_to_queue({"id": "a", "url": base + "1111111?gh_jid=1111111"})
+    assert not st.add_to_queue({"id": "b", "url": base + "1111111"})
+    st.add_applied({"id": "c", "url": base + "3333333?gh_jid=3333333"})
+    assert st.is_applied("d", base + "3333333")
+    assert not st.add_to_queue({"id": "d", "url": base + "3333333"})
+    assert not st.is_applied("e", base + "4444444")
 
 
 def test_slug():

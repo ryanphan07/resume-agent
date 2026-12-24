@@ -59,7 +59,7 @@ from .data import company_key, same_company, BASE_FILES, ROOT, Config, load_conf
 from .oneshot import UsageLimit
 from .fetch import FetchError, fetch_posting
 from .sheet import Sheet, SheetError
-from .store import STEPS, Job, Store, effective_score, job_id, locked, replace_file, write_atomic
+from .store import STEPS, Job, Store, effective_score, job_id, locked, posting_key, replace_file, write_atomic
 
 STEP_HELP = {
     "posting": ("1/4 posting", "The posting couldn't be fetched automatically. Open the link in Chrome, read the full "
@@ -1992,6 +1992,10 @@ def cmd_park(a, cfg):
     with store.locked():
         q = store.queue()
         if not any(r["id"] == job.id for r in q):
+            # The same posting queued under another link gives way to the parked job, which has the work done on it.
+            if key := posting_key(job.url):
+                for r in [r for r in q if posting_key(r.get("url", "")) == key]:
+                    store.remove_from_queue(r["id"])
             store.add_to_queue({"id": job.id, "company": job.company, "role": job.role, "location": job.location,
                                 "url": job.url, "base_hint": job.base, "source": job.source, "reason": "parked"}, top=True)
         else:
@@ -2071,7 +2075,8 @@ def cmd_queue(a, cfg):
                 sys.exit("Give the job's number from `queue list`.")
             if a.action == "remove":
                 store.remove_from_queue(r["id"])
-                store.log("skipped", id=r["id"], company=r["company"], reason="removed from queue")
+                store.log("skipped", id=r["id"], company=r["company"], role=r["role"], url=r.get("url", ""),
+                          reason="removed from queue")
                 out(f"Removed {r['company']} | {r['role']}")
             else:
                 from .store import age_penalty
