@@ -127,7 +127,8 @@ It takes seconds. Its `notes.md` lists the posting terms you have that this resu
 - Anything under a "preferred / nice to have" heading, or softened ("or equivalent", "including internships", "a
   bachelor's degree or N years"), is only a warning. Years in a posting titled new grad / early career / "I" are also only a warning.
 - Check one yourself: `python -m resume_tools screen` (current job) or `screen <company>`.
-- Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, or the page says so),
+- Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, the page says so, or the link now goes
+  to a job list),
   companies at a **limit** (yours in `data\company_rules.md`, plus known ones shipped in
   `resume_tools\data\company_limits.md`: OpenAI 5 per 180 days, Cognition 1 per 90 days...), and new roles at a
   company where you're **already interviewing** (`skip_while_interviewing`).
@@ -692,6 +693,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - One new generated file, `jobs\research_system.md`, with nothing personal in it. Guides you already have stay. Worth
   a quick look once: search your old `referral.md` files and `data\story_bank.md` for "API Error" or "[timed out]",
   and run `referral` or `stories` again where you find it.
+
+**v9.35: A link that now goes to a job list counts as closed**
+- Some boards don't say a job is gone: they send its link to the company's job list, a search page or the front page.
+  When the job's ID is also gone from the address, the night job, `kitpilot` and `autopilot` now skip it as closed.
+  Other redirects (a new title in the address, a sign-in page) are left alone. `check_open = false` turns the whole
+  check off.
+- Your `data\` and `jobs\` files are unchanged. Queued jobs get the new check the next time it runs for them.
 
 **v9.23: The posting scan stops skipping jobs that fit**
 - Years are only a warning when a bachelor's degree is offered instead ("bachelor's or 4+ years"). They still skip
