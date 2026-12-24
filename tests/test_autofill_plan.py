@@ -120,7 +120,7 @@ def test_another_jobs_page_gets_no_plan(cfg, monkeypatch):
 
 def run_userscript_rules(script: str) -> object:
     """Run the userscript's "// [tested]" blocks plus `script` (which prints JSON) in node."""
-    source = USERSCRIPT.read_text(encoding="utf-8")
+    source = autofill.with_decline(USERSCRIPT.read_text(encoding="utf-8"))
     blocks = [part.split("// [/tested]")[0] for part in source.split("// [tested]")[1:]]
     assert len(blocks) == 2
     code = "".join("// " + b for b in blocks) + script

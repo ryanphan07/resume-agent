@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.0
+// @version      2.1
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -208,12 +208,20 @@
   const words = s => (s || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   // A phone's country list adds the dialing code to each name: "United States +1".
   const optionWords = s => words((s || '').replace(/\s*\+\d[\d\s()-]*$/, ''));
-  // The exact option, or the only one that starts with these whole words. Anything looser can pick the wrong answer.
+  // "I don't wish to answer", "Prefer not to say"...: the server writes its own list of wordings in here.
+  const DECLINE_RE = new RegExp('__DECLINE__');
+  const declines = s => DECLINE_RE.test(words(s));
+  // The exact option, or the only one that declines when the answer does, or that starts with these whole words.
+  // Anything looser can pick the wrong answer.
   function bestOption(opts, text) {
     const want = words(text);
     if (!want) return undefined;
     const exact = opts.find(o => optionWords(o.innerText) === want);
     if (exact) return exact;
+    if (declines(want)) {
+      const no = opts.filter(o => declines(o.innerText));
+      return no.length === 1 ? no[0] : undefined;
+    }
     const starts = opts.filter(o => words(o.innerText).startsWith(want + ' '));
     return starts.length === 1 ? starts[0] : undefined;
   }
@@ -221,7 +229,8 @@
   // campus with " - " where the saved name has a comma, or find it only by its last part.
   function searchTerms(kind, text) {
     if (kind === 'location') return [...new Set([text.split(',')[0].trim(), text])];
-    if (kind !== 'school') return [text];
+    // Typing a way of declining filters out the form's own wording: the empty box lists them all.
+    if (kind !== 'school') return declines(text) ? [text, ''] : [text];
     const parts = text.split(/,|\s[-–—]\s/).map(p => p.trim()).filter(Boolean);
     return [...new Set([text, text.replace(/\s*,\s*/g, ' - '), parts[parts.length - 1]])];
   }
@@ -258,15 +267,39 @@
   }
   // [/tested]
 
-  async function pickListbox(el, text) {
+  // The options of this button's own list: the list it names, else those its click brought up, nearest the button first.
+  // A list that was already open belongs to something else.
+  function listboxOptions(el, before) {
+    const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+    const named = id && document.getElementById(id);
+    if (named) return [...named.querySelectorAll('[role="option"]')].filter(visible);
+    const fresh = [...document.querySelectorAll('[role="option"]')].filter(o => visible(o) && !before.has(o));
+    for (let node = el.parentElement, i = 0; node && i < 4; i++, node = node.parentElement) {
+      const near = fresh.filter(o => node.contains(o));
+      if (near.length) return near;
+    }
+    return fresh;
+  }
+
+  // Which choice holds the graduation month ("May - August 2027"): the server decides, and says why when none does.
+  async function graduation(opts, notes, q) {
+    const names = opts.map(o => o.innerText);
+    let r;
+    try { r = await post('/choose', { options: names }, 10000); } catch (e) { return null; }
+    if (r.note) notes.push(`${(q || '').slice(0, 70)}: ${r.note}`);
+    return opts.find(o => o.isConnected && o.innerText === r.pick) || null;
+  }
+
+  async function pickListbox(el, f, notes) {
+    const before = new Set([...document.querySelectorAll('[role="option"]')].filter(visible));
     el.click();
     for (let i = 0; i < 12; i++) {
       await sleep(250);
-      const opts = [...document.querySelectorAll('[role="option"]')].filter(visible);
+      const opts = listboxOptions(el, before);
       if (opts.length) {
-        const pick = bestOption(opts, text);
+        const pick = (f.kind === 'grad' && await graduation(opts, notes, f.q)) || bestOption(opts, f.type_text);
         if (pick) { pick.click(); return true; }
-        document.activeElement && document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
         return false;
       }
     }
@@ -359,7 +392,7 @@
     return words(el.value) === words(text) && el.getAttribute('aria-expanded') !== 'true' && !optionsOf(el, before).length;
   }
 
-  async function chooseIn(el, f) {
+  async function chooseIn(el, f, notes) {
     const text = f.type_text, before = new Set(document.querySelectorAll(OPTIONS));
     const take = async option => {
       const name = option.innerText, flag = flagOf(option);
@@ -371,9 +404,15 @@
     let pick = null;
     openMenu(el);
     // Most lists are complete as soon as they open: an entry that is exactly the answer needs no typing.
-    if (isReactSelect(el) && f.kind !== 'location')
-      pick = await suggestion(el, opts => opts.find(o => optionWords(o.innerText) === words(text)), before, 1);
-    for (const term of pick ? [] : searchTerms(f.kind, text)) {
+    let listed = false;
+    if (f.kind === 'grad') {  // a graduation list is read whole: typing "May 2027" would hide "Spring 2027"
+      const all = await suggestion(el, opts => opts.length ? opts : null, before, 1);
+      listed = !!all;
+      if (all) pick = await graduation(all, notes, f.q);
+    } else if (isReactSelect(el) && f.kind !== 'location') {
+      pick = await suggestion(el, opts => declines(text) ? bestOption(opts, text) : opts.find(o => optionWords(o.innerText) === words(text)), before, 1);
+    }
+    for (const term of pick || listed ? [] : searchTerms(f.kind, text)) {
       openMenu(el);
       typeInto(el, term);
       pick = await suggestion(el, opts => pickOption(opts, text, f.kind, f.state), before, 6);
@@ -437,7 +476,7 @@
 
   async function apply(plan) {
     const byId = id => document.querySelector(`[data-ra-id="${id}"]`);
-    let ok = 0, chosen = 0, missed = [];
+    let ok = 0, chosen = 0, missed = [], notes = [];
     for (const f of plan.fills) {
       const el = byId(f.id);
       if (!el) continue;
@@ -470,7 +509,7 @@
             if (b) { b.click(); el.dataset.raClicked = '1'; ok++; } else missed.push(el);
           }
         } else if (f.type_text !== undefined) {
-          const done = el.tagName === 'BUTTON' ? await pickListbox(el, f.type_text) : await chooseIn(el, f);
+          const done = el.tagName === 'BUTTON' ? await pickListbox(el, f, notes) : await chooseIn(el, f, notes);
           // Should a box keep our text anyway, it is not an answer: the next fill tries again and outlines it.
           if (!done && el.tagName !== 'BUTTON') el.dataset.raTyped = el.value;
           if (done) chosen++;
@@ -490,7 +529,7 @@
       else missed.push(el);
     });
     missed.forEach(mark);
-    return { ok, chosen, missed: missed.length };
+    return { ok, chosen, notes, missed: missed.length };
   }
 
   // ---------------------------------------------------------------- main
@@ -531,7 +570,7 @@
       r.ok += next.ok;
       r.missed += next.missed;
       r.chosen = next.chosen;
-      notes.push(...(plan.notes || []));
+      notes.push(...(plan.notes || []), ...next.notes);
     }
   }
 
@@ -548,7 +587,7 @@
     }
     if (!plan.ok) { say([plan.error || 'The agent had a problem.'], '#f44336'); return; }
     filledHere = true;
-    const r = await apply(plan), notes = [...(plan.notes || [])];
+    const r = await apply(plan), notes = [...(plan.notes || []), ...r.notes];
     await fillRevealed(fields, r, notes);
     const lines = [`${plan.job}`, `Filled ${r.ok} field(s).`];
     if (r.missed) lines.push(`${r.missed} need you (outlined in yellow).`);

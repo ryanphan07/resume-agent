@@ -60,6 +60,7 @@ CONTACT = """- Name: Jordan Quinn Rivera (first: Jordan, last: Rivera)
 - Authorized to work in the US: Yes
 - Sponsorship required: No
 - Languages: English
+- How did you hear about us?: Job board
 """
 SELF_ID = """- Gender: Female
 - Race: Asian (Hispanic or Latino: No)
@@ -260,7 +261,7 @@ ONLY = {
     "greenhouse": {**NAMES, "sponsor": "No", "country": "United States +1",
                    "candidate-location": "Testville, California, United States",
                    "school": "Example State University - Testville", "degree": "Bachelor's Degree", "eligible": "Yes",
-                   "visa": "No", "graduating": "", "hispanic_ethnicity": "No", "race_detail": "Asian"},
+                   "visa": "No", "graduating": "May - Aug 2027", "hispanic_ethnicity": "No", "race_detail": "Asian"},
     "lever": {**FULL_NAME, "location": "Testville, CA, USA", "sponsor": "No"},
     "ashby": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No", "weekends": ""},
     "workday": {**NAMES, "country": "United States", "source": "Job board", "sponsor": "No"},
@@ -280,8 +281,7 @@ def expected(site: str) -> dict:
 
 
 def unanswered(site: str) -> set[str]:
-    # "When do you graduate?" offers ranges, none of which is the saved month: left for him.
-    return UNANSWERED | {"ashby": {"weekends"}, "greenhouse": {"graduating"}}.get(site, set())
+    return UNANSWERED | {"ashby": {"weekends"}}.get(site, set())
 
 
 def check(form: Form, want: dict, marked: set[str]) -> None:
@@ -423,10 +423,73 @@ def test_a_dropdown_without_a_clear_match_is_emptied_and_marked(open_form, agent
                   .replace("Testville, CA", "Testville, TX"))
     form = open_form("greenhouse")
     form.filled()
-    for key in ("candidate-location", "school", "graduating"):
+    for key in ("candidate-location", "school"):
         assert form.state()[key] == "", key
         assert form.page.input_value(f"#{key}") == "", f"{key}: typed text left looking like a choice"
         assert key in form.marked()
+
+
+def add_dropdown(form: Form, key: str, label: str, options: list[str]) -> None:
+    """One more of Greenhouse's typed dropdowns, in place of the one with the same id if the page has it."""
+    form.page.evaluate("""([key, label, options]) => {
+        const old = document.getElementById(key);
+        if (old) { old.closest('.select__container').remove(); delete window.state[key]; }
+        const box = document.createElement('div');
+        box.className = 'select__container';
+        box.innerHTML = `<label class="select__label" for="${key}">${label}</label><div data-rs>
+          <div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+          <div class="select__input-container"><input class="select__input" id="${key}" role="combobox" type="text"
+          aria-required="true"></div></div></div></div>`;
+        document.querySelector('button[type="submit"]').before(box);
+        const root = box.querySelector('[data-rs]');
+        root.dataset.options = options.join('|');
+        reactSelect(root);
+    }""", [key, label, options])
+
+
+@pytest.mark.parametrize("wording", ["I don't wish to answer", "Prefer not to say", "I do not want to answer"])
+def test_a_saved_decline_picks_the_forms_own_way_of_saying_it(open_form, agent, wording):
+    agent.answers((CONTACT + SELF_ID).replace("Gender: Female", "Gender: Decline to self-identify"))
+    form = open_form("greenhouse", before=lambda f: add_dropdown(
+        f, "gender_identity", "Gender identity*", ["Man", "Woman", wording]))
+    form.filled()
+    assert form.state()["gender_identity"] == wording
+
+
+@pytest.mark.parametrize("options,picked", [
+    (["Fall 2026", "Spring 2027", "Fall 2027"], "Spring 2027"),
+    (["December 2026", "June 2027"], ""),
+    (["May 2028", "May 2026"], ""),
+])
+def test_the_graduation_choice_is_the_one_that_holds_the_month(open_form, options, picked):
+    form = open_form("greenhouse", before=lambda f: add_dropdown(f, "graduating", "When do you graduate?*", options))
+    form.filled()
+    assert form.state()["graduating"] == picked
+    assert ("graduating" in form.marked()) == (not picked)
+    if not picked:
+        assert form.page.input_value("#graduating") == ""
+        form.panel("no choice includes May 2027; the nearest was")
+
+
+@pytest.mark.parametrize("site", ["workday"])  # the parameter tells `agent` which job is current
+def test_a_list_that_is_already_open_is_not_the_fields_own(open_form, site):
+    def stray(form: Form) -> None:
+        form.page.evaluate("""() => {
+            const old = document.getElementById('source'), own = old.cloneNode(true);  // unwired, with other options
+            own.dataset.lb = 'Friend|Other';
+            old.replaceWith(own);
+            listbox(own);
+            const list = document.createElement('ul');
+            list.setAttribute('role', 'listbox');
+            list.innerHTML = '<li role="option">Job board</li>';
+            list.onclick = () => { window.strayClicked = true; };
+            document.body.prepend(list);
+        }""")
+
+    form = open_form(site, before=stray)
+    form.filled()
+    assert not form.page.evaluate("window.strayClicked || false")
+    assert form.state()["source"] == "" and "source" in form.marked()
 
 
 def test_a_question_a_dropdown_reveals_is_filled_as_part_of_the_same_fill(open_form):

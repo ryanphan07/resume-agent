@@ -38,6 +38,7 @@ ANSWERS = """# Application answers (made-up applicant)
 - Experience with R: Yes (saved 2026-01-05)
 - Signature: I'll do it myself (saved 2026-01-05)
 - Pronouns: leave blank (saved 2026-01-05)
+- How did you hear about us?: Job board (saved 2026-01-05)
 """
 
 NAME, FIRST, LAST = "Jordan Quinn Rivera", "Jordan", "Rivera"
@@ -166,7 +167,8 @@ WORDINGS: list[tuple[str, str | None]] = [
     ("Level of degree", DEGREE), ("Most recent degree obtained", LEFT), ("School city", LEFT), ("School year", LEFT),
     ("What date are you available to begin employment?", START), ("Start date at your current job", LEFT),
     ("Desired annual salary", "100000"), ("Have you worked for Acme before?", "No"),
-    ("How did you first hear about this opportunity?", "Job board"), ("Where do you currently reside?", CITY),
+    ("How did you first hear about this opportunity?", "Job board"), ("Please tell us how you heard about this opportunity.", "Job board"),
+    ("Where do you currently reside?", CITY),
     ("Are you eligible to work in the US without the need for employer sponsorship?", "Yes"),
     ("Can you provide proof of eligibility to work in the US?", "Yes"),
     ("Are you authorized to work in Toronto?", LEFT), ("Is your work authorization temporary?", LEFT),

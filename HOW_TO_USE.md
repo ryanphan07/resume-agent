@@ -400,6 +400,11 @@ availability, demographics, and a **Learned answers** section.
 - On a form's searchable dropdowns (most of Greenhouse's) the script opens the menu, picks, and checks that the page
   kept the choice (v9.62). Your town is taken only with your state, a school only under its own name ("University of
   California - Berkeley" counts). Without a clear match the box is emptied and outlined.
+- A saved "Decline to self-identify" also picks "I don't wish to answer", "Prefer not to say" and similar wording.
+- Graduation choices given as ranges, terms or months: the one that contains May 2027 is picked. If none does, the
+  question stays open and you are told the nearest one (v9.61).
+- "How did you hear about us?" and "In which language can you interview?" are filled only from your saved answer;
+  one saved line covers the usual wordings.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -409,7 +414,9 @@ with what it can fill. Other sites, Ashby included, show "form not readable with
   kit and `jobstatus` show "2 questions to answer". A form is read again after 7 days.
 - `formcheck` lists the open questions over all jobs and prints the lines to add to `application_answers.md`.
   `formcheck --answer` asks them one by one and adds what you type. One saved answer fixes that question on
-  every later form that words it the same way.
+  every later form that words it the same way. A question over 160 characters is saved as its beginning plus a short
+  code ("... (ref ...)"); leave the code as it is. Except for legal, pay and self-identification questions, that line
+  still matches when the company changes its last words.
 - Questions about race, gender, veteran status, disability, pay, and legal declarations are listed as yours and
   never guessed. A salary or citizenship text box is never sent to the writer.
 - It is a prediction: a form can add questions on the page that the public data doesn't list.
@@ -616,6 +623,17 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.61: the last known gaps in filling a form**
+- A saved "Decline to self-identify" now picks a form's own wording of it ("I don't wish to answer", "Prefer not to
+  say"), in `formcheck` and in the userscript (version 2.1).
+- A dropdown looks only at its own list of options, so another list left open on the page no longer stops it.
+- A question over 160 characters can now be saved and reused.
+- A graduation range or term that contains May 2027 is picked. If none does, the question stays open with the nearest.
+- "How did you hear about us?" is no longer answered "Job board" by itself. Save the line once (`formcheck --answer`
+  asks it). It and the interview-language question are listed once, with the forms' options.
+- Your files: nothing in `data\` or `jobs\` changes format. Long questions you save get a "(ref ...)" code at the end
+  of the line. Install the new userscript with `autofillinstall`.
 
 **v9.62: Greenhouse dropdowns fill on the real page**
 - The userscript (version 2.0) fills the dropdowns it used to leave empty: country, town, school, degree, work

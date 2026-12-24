@@ -16,6 +16,8 @@ It never clicks Submit, never creates accounts or signs in, and never touches CA
 from __future__ import annotations
 
 import base64
+import hashlib
+import html
 import json
 import queue
 import re
@@ -25,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .data import Config, load_project
+from .gradchoice import choose_graduation
 from .store import write_atomic
 
 PORT = 8765
@@ -62,7 +65,9 @@ def _first(s: str) -> str:
 def profile(cfg: Config, answers: list[tuple[str, str]] | None = None) -> dict:
     """Your standard answers, cleaned into plain values (from data/application_answers.md, or the given lines)."""
     from .cli import saved_answers
-    raw = {k.lower(): v for k, v in (saved_answers(cfg) if answers is None else answers)}
+    lines = saved_answers(cfg) if answers is None else answers
+    # A shortened long question is an answer to that question only: its words must not count as "gender" or "name".
+    raw = {k.lower(): v for k, v in lines if not SHORT_REF.search(k)}
     get = lambda *keys: next((raw[k] for k in raw for key in keys if key in k), "")
     name = get("name")
     location = next((v for k, v in raw.items() if re.search(r"\blocation", k)), "")  # not "relocation"
@@ -93,7 +98,7 @@ def profile(cfg: Config, answers: list[tuple[str, str]] | None = None) -> dict:
         "hispanic": "No" if re.search(r"hispanic or latino:\s*no", get("race"), re.I) else "",
         "veteran": _first(get("veteran")),
         "disability": get("disability").strip(),
-        "heard": "Job board",
+        "heard": _topic_answer("heard", lines),
         "sms": _first(get("sms")) or "No",
         "previously": _first(get("previously")) or "No",
         "gpa": re.search(r"\d\.\d+", get("gpa")).group(0) if re.search(r"\d\.\d+", get("gpa")) else "",
@@ -114,6 +119,7 @@ RULES = [
      r"current or former .{0,30}employee|worked (for|at) [^?]{1,40}\bbefore\b", "previously",
      r"\b(for|at|in) an? |government|military|applied"),
     (r"how did you (first )?(hear|(learn|find out) (about|of)|find (this|us|our|out about))|how were you referred|"
+     r"how you (first )?(heard|learned|found out) (about|of)|"
      r"where did you (first )?(hear|find|see|learn about)|^(referral |application |candidate )?source\b", "heard", r"\bcode\b"),
     (r"first (and|&) last", "full_name", ""),
     (r"\bfirst name|given name|legal first", "first_name", ""),
@@ -209,8 +215,13 @@ OWN_WORDS = re.compile(r"\bsalary\b|(current|expected|desired) (\w+ )?compensati
 def his_to_write(label: str) -> bool:
     return bool(OWN_WORDS.search(label)) and not ESSAY_LEAD.search(label)
 
-# A dropdown answer, or option, that declines to answer (after _norm, so "don't" reads "don t").
-DECLINE = re.compile(r"\bdecline|\bprefer not\b|\b(do not|don ?t) (wish|want)\b|\bchoose not\b|\bnot to (say|answer|disclose)\b")
+# The wordings of "I decline to answer", for a saved answer and for a form's option. The one list: the userscript gets it
+# from userscript(). Matched after punctuation is dropped, so "don't" reads "don t" here and "dont" there.
+DECLINE_WORDINGS = (
+    r"\bdecline", r"\bprefer(red)? not\b", r"\b(do not|don ?t) (wish|want|care)\b", r"\b(wish|choose|chose|rather) not\b",
+    r"\bnot to (say|answer|disclose|specify|identify|self identify)\b",
+)
+DECLINE = re.compile("|".join(DECLINE_WORDINGS))
 NEGATION_DROPPED = re.compile(r"\b(not|no|never|non|cannot|without)\b|n t\b")
 
 
@@ -282,12 +293,80 @@ def _question_words(s: str) -> set[str]:
 
 def _saved(lab: str, answers: list[tuple[str, str]]) -> str:
     """The answer saved for this same question. One shared word is not enough: every word that matters must agree."""
+    long = long_saved(lab, answers)
+    if long:
+        return long
     q = _question_words(lab)
-    hits = {v for k, v in answers if q and _question_words(k) == q}
+    hits = {v for k, v in answers if q and not SHORT_REF.search(k) and _question_words(k) == q}
     return _first(hits.pop()) if len(hits) == 1 else ""
 
 
-def _rule_value(lab: str, prof: dict, required: bool) -> str | None:
+# Questions worded many ways that one saved line answers, whatever the wording.
+TOPICS = {
+    "heard": re.compile(next(pat for pat, key, _ in RULES if key == "heard"), re.I),
+    "interview_language": re.compile(
+        r"\b(which|what)\b[^?.]{0,40}\b(programming |coding )?languages?\b[^?.]{0,60}\binterview|"
+        r"\blanguages?\b[^?.]{0,30}\b(for|during|in) (your |the |a )?(coding |technical )?interview", re.I),
+}
+
+
+def topic_of(label: str) -> str:
+    return next((name for name, pat in TOPICS.items() if pat.search(label or "")), "")
+
+
+def _topic_answer(topic: str, answers: list[tuple[str, str]]) -> str:
+    """The answer saved for any wording of this topic; "" when the saved lines disagree."""
+    hits = {_first(v) for k, v in answers if not SHORT_REF.search(k) and topic_of(k) == topic}
+    return hits.pop() if len(hits) == 1 else ""
+
+
+# A question too long to be the key of a line (over 160 characters) is saved as its beginning and two fingerprints:
+# of all its words but the last two, and of all of them. Legal, pay and self-identification questions need all of them.
+KEY_MAX = 160
+HEAD_MAX = 125
+LONG = 120  # a company may cut a long question to under KEY_MAX: it still matches
+SHORT_REF = re.compile(r"\.\.\. \(ref ([0-9a-f]{8})-([0-9a-f]{8})\)$")
+# Ryan's own to decide: never guessed, and listed apart.
+HIS = re.compile(r"\brace\b|ethnic|hispanic|latin[oax]\b|gender|\bsex\b|sexual|pronoun|lgbt|veteran|disab|salary|"
+                 r"compensation|\bpay\b|sponsor|\bvisa\b|authori[sz]|citizen|clearance|export control|criminal|felon|"
+                 r"convicted|background (check|investigation)|drug|arbitrat|non-?compete|non-?solicit|acknowledg|"
+                 r"certif|attest|consent|\bagree|\bconfirm", re.I)
+
+
+def _long_words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", re.sub(r"['’]", "", html.unescape(text or "").lower()))
+
+
+def _print_of(words: list[str]) -> str:
+    return hashlib.sha1(" ".join(words).encode("utf-8")).hexdigest()[:8]
+
+
+def answer_key(label: str) -> str:
+    """The question as the key of a line in application_answers.md, or "" when saved_answers couldn't read it back."""
+    key = " ".join(html.unescape(label).replace(":", " ").split()).lstrip("- ")
+    if len(key) > KEY_MAX:
+        words = _long_words(label)
+        head = key[:HEAD_MAX + 1].rsplit(" ", 1)[0][:HEAD_MAX]
+        key = f"{head}... (ref {_print_of(words[:-2])}-{_print_of(words)})"
+    return key if 3 <= len(key) <= KEY_MAX else ""
+
+
+def long_saved(label: str, answers: list[tuple[str, str]]) -> str:
+    """The answer saved for this long question, or "". Its exact words first; else, unless it is Ryan's to decide,
+    one that differs only in its last words. Two saved answers that both fit and disagree leave it open."""
+    words = _long_words(label)
+    if len(" ".join(words)) <= LONG:
+        return ""
+    saved = [(m, _first(v)) for k, v in answers if (m := SHORT_REF.search(k))]
+    exact = _print_of(words)
+    hits = {v for m, v in saved if m[2] == exact}
+    if not hits and not (HIS.search(label) or LEGAL.search(label)):
+        stems = {_print_of(words[:-n]) for n in (1, 2, 3)}
+        hits = {v for m, v in saved if m[1] in stems}
+    return hits.pop() if len(hits) == 1 else ""
+
+
+def _rule_value(lab: str, prof: dict, required: bool, answers: list[tuple[str, str]]) -> str | None:
     """What the rules say; None when none of them knows the question."""
     if ESSAY_LEAD.search(lab):
         return None
@@ -302,6 +381,8 @@ def _rule_value(lab: str, prof: dict, required: bool) -> str | None:
             return key.split(":", 1)[1]
         if key in ("sponsorship", "authorized"):
             return _work_rights(lab, key, prof)
+        if key == "heard":
+            return _saved(lab, answers) or prof["heard"]
         if key == "gpa" and not required:
             return ""
         return prof.get(key, "")
@@ -310,9 +391,9 @@ def _rule_value(lab: str, prof: dict, required: bool) -> str | None:
 
 def value_for(label: str, prof: dict, answers: list[tuple[str, str]], required: bool) -> str:
     lab = (label or "").strip()
-    val = _rule_value(lab, prof, required)
+    val = _rule_value(lab, prof, required, answers)
     if val is None:
-        val = _saved(lab, answers)
+        val = _saved(lab, answers) or (_topic_answer(t, answers) if (t := topic_of(lab)) else "")
     return "" if NOT_AN_ANSWER.search(val) else val
 
 
@@ -368,7 +449,11 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
         end = re.match(r"^end-(month|year)--\d+$", f.get("name") or "")
         val = prof["grad_" + end.group(1)] if end else value_for(lab, prof, answers, req)
         if typ in ("select", "radio", "buttons", "checkboxes"):
-            pick = choose(opts, val) if val else None
+            pick, why = choose_graduation(opts, val) if val and val == prof["grad"] else (None, "")
+            if why:
+                notes.append(f"{lab[:70]}: {why}")
+            elif not pick:
+                pick = choose(opts, val) if val else None
             if pick:
                 fills.append({"id": fid, "option": pick})
             elif req or val:
@@ -384,6 +469,8 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 how = {"kind": "location", "state": code}
             elif val and val == prof["school"]:
                 how = {"kind": "school"}
+            elif val and val == prof["grad"]:  # the script sends the list's choices to /choose
+                how = {"kind": "grad", "q": lab}
             if val:
                 fills.append({"id": fid, "type_text": val, **how})
             elif req:
@@ -571,6 +658,12 @@ class Handler(BaseHTTPRequestHandler):
             if not req.get("more"):  # questions a dropdown revealed: the same fill, so it is announced once
                 EVENTS.put({"type": "filled", "url": req.get("url"), "missing": len(plan["missing"])})
             return self._send(200, plan)
+        if self.path.startswith("/choose"):
+            # A typed dropdown's choices are only on the page: which one holds the graduation month.
+            options = req.get("options")
+            options = [str(o)[:200] for o in options[:200]] if isinstance(options, list) else []
+            pick, why = choose_graduation(options, profile(STATE.cfg, [])["grad"])
+            return self._send(200, {"ok": True, "pick": pick, "note": why})
         if self.path.startswith("/handshake"):
             # Job cards and job pages Ryan looked at on Handshake (resume_tools/handshake.py); no job needs to be open.
             from .handshake import ingest
@@ -638,7 +731,12 @@ def _template() -> str:
     return (Path(__file__).parent / "data" / "autofill.user.js").read_text(encoding="utf-8")
 
 
+def with_decline(script: str) -> str:
+    """The script with DECLINE_WORDINGS written into its pattern."""
+    return script.replace("__DECLINE__", "|".join(DECLINE_WORDINGS).replace("\\", "\\\\"))
+
+
 def userscript() -> str:
     tmpl = _template().replace("__VERSION__", script_version())
     port = (STATE.cfg.autofill_port if STATE.cfg else 0) or PORT
-    return tmpl.replace("__TOKEN__", STATE.token).replace("__PORT__", str(port))
+    return with_decline(tmpl).replace("__TOKEN__", STATE.token).replace("__PORT__", str(port))

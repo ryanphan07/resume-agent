@@ -3583,9 +3583,13 @@ def saved_answers(cfg) -> list[tuple[str, str]]:
 
 def match_answer(question: str, answers: list[tuple[str, str]]) -> str:
     """Best saved answer for a form question by word overlap (no Claude). '' when nothing is close."""
+    from .autofill import SHORT_REF, long_saved
     q = _words(re.sub(r"\((short text|long text|choose one|choose many|file).*$", "", question))
+    long = long_saved(question, answers)
+    if long:
+        return long
     best, score = "", 0.0
-    for k, v in answers:
+    for k, v in ((k, v) for k, v in answers if not SHORT_REF.search(k)):
         kw = _words(k)
         if not kw or not q:
             continue
