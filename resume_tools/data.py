@@ -73,7 +73,8 @@ class Config:
     daily_goal: int = 15           # kitpilot shows today's count against this (0 = off)
     reuse_custom: bool = True      # reuse a custom resume made for a near-identical posting (no Claude)
     reuse_min_overlap: float = 0.8
-    night_custom: int = 10         # custom resumes the night job tailors per run (the rest happen at apply time)  # fast resume misses this many of your skills the posting asks for -> upgrade to custom
+    night_custom: int = 10         # custom resumes the night job tailors per run (the rest happen at apply time)
+    night_ahead: int = 15          # the night job uses Claude only for this many jobs at the front of the list (0 = all)
     # screening: skip postings with a hard disqualifier (2+ years required, MS/PhD required, clearance) before tailoring
     auto_skip_dealbreakers: bool = True
     check_open: bool = True             # skip postings that have closed (checked before any work)

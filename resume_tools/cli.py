@@ -2958,6 +2958,17 @@ def _prep(a, cfg):
     out(f"Pass 1 (no Claude): {ready} fast resume(s) ready, {len(needs)} need custom tailoring, "
         f"{skipped} skipped (deal-breakers, closed postings, company limits), {unreadable} posting(s) to paste at apply time.")
 
+    # Claude works only for the jobs he would reach next. Without this, 40 of the first 44 custom resumes were made for
+    # jobs that never came up. A number he gives himself (`prepjobs 15`) counts for the whole list.
+    if cfg.night_ahead and a.count is None and not a.all:
+        front = {r["id"] for r in Store(cfg).queue()[: cfg.night_ahead]}
+        behind = [jid for jid, _ in needs if jid not in front]
+        needs = [(jid, reason) for jid, reason in needs if jid in front]
+        to_write = [jid for jid in to_write if jid in front]
+        if behind:
+            out(f"{len(behind)} job(s) further down the list get their custom resume when they come up "
+                f"(night_ahead = {cfg.night_ahead}).")
+
     # ---- Written answers + cover letters for ready jobs (one short Claude call each, only when the form needs them).
     if claude and not a.no_write:
         for jid in to_write:
