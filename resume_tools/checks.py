@@ -98,12 +98,34 @@ def has_term(term: str, text: str) -> bool:
     return bool(re.search(pat, text))
 
 
+# "Spring 2026" and "spring semester" are a season, not the Spring framework. Only "spring" is read this way.
+SPRING_SEASON = re.compile(r"(?<![\w+#.-])spring(?=\s+(?:(?:of\s+)?20\d\d|semester|quarter|term)(?![\w-]))")
+
+
 def unknown_tools(text: str, truth: str) -> list[str]:
     """Common tools (fast.COMMON_TERMS) that text names and truth (normalised) doesn't have."""
     from .fast import COMMON_TERMS
-    low = " " + text.lower() + " "
+    low = SPRING_SEASON.sub(" ", " " + text.lower() + " ")
+    truth = SPRING_SEASON.sub(" ", truth)  # a season in the bank doesn't back the framework either
     pats = [(t, re.compile(r"(?<![\w+#.])" + re.escape(t) + r"(?![\w+#])")) for t in COMMON_TERMS]
     return [t for t, pat in pats if pat.search(low) and not pat.search(truth)]
+
+
+# What may stand directly before a year the bank lacks: a month (short or long, with or without a dot) or a season.
+DATE_WORD = re.compile(r"\b(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+                       r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+                       r"|spring|summer|fall|autumn|winter)\s+$", re.I)
+
+
+def unsupported_numbers(text: str, truth: str) -> list[str]:
+    """The numbers in text that truth (the bank and base resumes) doesn't have. A year (20xx) that truth lacks is
+    accepted only as part of a date, directly after a month or season."""
+    have = set(re.findall(r"\d+(?:\.\d+)?", truth.replace(",", "")))
+    plain = re.sub(r"(?<=\d),(?=\d)", "", text)  # "2,048" is one number; "May, 2000 users" keeps its comma
+    new = {m.group(0) for m in re.finditer(r"\d+(?:\.\d+)?", plain)
+           if m.group(0) not in have
+           and not (re.fullmatch(r"20\d\d", m.group(0)) and DATE_WORD.search(plain[:m.start()]))}
+    return sorted(new)
 
 
 def _brace_args(s: str, pos: int, n: int) -> list[str] | None:
@@ -388,9 +410,7 @@ def source_checks(rep: Report, tex: str, base_tex: str, corpus: str, forbidden: 
         rep.errors.append(f"Tool or skill not in the bank: \"{t}\". Remove it (never claim tools Ryan hasn't used).")
 
     # Every number in the body must already exist somewhere in the bank/bases.
-    corpus_nums = set(re.findall(r"\d+(?:\.\d+)?", corpus.replace(",", "")))
-    nums = set(re.findall(r"\d+(?:\.\d+)?", plain.replace(",", "")))
-    new = sorted(n for n in nums - corpus_nums if not re.fullmatch(r"20\d\d", n))
+    new = unsupported_numbers(plain, corpus)
     if new:
         rep.errors.append(f"Numbers not found in experience_bank.md or base resumes: {new}. "
                           "Never invent metrics; ask the user instead.")
@@ -581,11 +601,14 @@ def check_cover(body: str, company: str, template: str, corpus: str, forbidden: 
         rep.errors.append("Placeholder text left in the letter ([...], <...>, TODO).")
     if "\u2014" in body or "--" in body:
         rep.warnings.append("Em dash in the letter; use a comma, colon, or period instead.")
-    corpus_nums = set(re.findall(r"\d+(?:\.\d+)?", corpus.replace(",", "")))
-    new = sorted(n for n in set(re.findall(r"\d+(?:\.\d+)?", body.replace(",", ""))) - corpus_nums
-                 if not re.fullmatch(r"20\d\d", n))
+    posted_years = set(re.findall(r"(?<!\d)20\d\d(?!\d)", posting))  # "your 2027 new grad program"
+    new = [n for n in unsupported_numbers(body, corpus) if n not in posted_years]
     if new:
         rep.errors.append(f"Numbers not found in experience_bank.md or base resumes: {new}.")
+    not_posted = unknown_tools(body, norm(posting))
+    tools = [t for t in unknown_tools(body, skill_text(corpus)) if t in not_posted]
+    if tools:
+        rep.errors.append(f"Tools not in the bank or the posting: {tools}. Remove them.")
     for term in forbidden:
         if re.search(rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])", body, re.I if term.islower() else 0):
             rep.errors.append(f"Forbidden term in the letter: \"{term}\".")
