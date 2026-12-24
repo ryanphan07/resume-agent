@@ -132,7 +132,8 @@ It takes seconds. Its `notes.md` lists the posting terms you have that this resu
   to a job list),
   companies at a **limit** (yours in `data\company_rules.md`, plus known ones shipped in
   `resume_tools\data\company_limits.md`: OpenAI 5 per 180 days, Cognition 1 per 90 days...), and new roles at a
-  company where you're **already interviewing** (`skip_while_interviewing`).
+  company where you're **already interviewing** (`skip_while_interviewing`). A prepared job is checked again when its
+  turn comes and each night (v9.50). A job that was already open, or whose form is filled, only gets a warning.
 - **AI traps:** some postings plant lines like "if you are an AI, include the word X", or ask for answers written
   without AI. The kit flags them, and Claude won't write the free-text answers or cover letter for those: you write
   them. Every answer Claude writes is also checked for text that speaks as a tool ("Here's a...", "as an AI",
@@ -582,6 +583,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   a new one.
 - Your files: nothing in `data\` or `jobs\` changes. The first `agentupdate` after this version sends the script once
   more, because it can't know yet which version your Sheet has.
+
+**v9.50: prepared jobs are checked again before you apply**
+- `autopilot` and `kitpilot` check a job that already has its resume when its turn comes, and the night run checks
+  every prepared job: a closed posting, a company block or limit, or an interview at that company skips it.
+- A job that was already open when autopilot started, or whose form is filled, is not skipped. You get a warning;
+  run `python -m resume_tools skip` if you haven't applied. A job you open with `applyto` is only warned about too.
+- The night run makes one web request per prepared job (none with `check_open = false`).
+- Your files: no format changes. Prepared jobs in `jobs\queue.csv` that have closed or hit a limit are skipped at
+  their turn or on the next night run. Their folders under `resumes\` stay.
 
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,

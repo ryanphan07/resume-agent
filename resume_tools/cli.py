@@ -2906,6 +2906,22 @@ def _prep(a, cfg):
             continue
         j = store.find_job(r["id"])
         if j and "resume" in j.steps:
+            # Prepared earlier: it may have closed or hit a company limit since.
+            why = "" if "application" in j.steps else pre_apply_skip(cfg, Store(cfg), j)
+            if why:
+                with locked(cfg.jobs_dir):
+                    j = Store(cfg).find_job(r["id"])
+                    if (not j or ryans(j.id) or j.status in ("applied", "skipped") or "application" in j.steps
+                            or not any(x["id"] == j.id for x in Store(cfg).queue())):
+                        continue
+                    j.status = "in_progress"
+                    j.save()
+                    use_prep_pointer(Store(cfg).set_current, j)
+                out(f"Skipped {j.company} | {j.role}: {why}")
+                _cli("skip", "--reason", f"auto: {why}", env=env)
+                skipped += 1
+                let_go()
+                continue
             if j.retailor:
                 needs.append((r["id"], INTERRUPTED))
             elif "+custom" not in (j.mode or "") and (a.all or custom_reason(cfg, store, row=r)):
@@ -3771,6 +3787,7 @@ def cmd_autopilot(a, cfg):
     while count is None or finished < count:
         store = Store(cfg)
         job = store.current()
+        from_list = not job  # this pass takes it from the list
         if not job and len(store.queue()) < cfg.queue_low:
             out(f"Job list is low ({len(store.queue())}). Refilling locally (no Claude usage)...")
             out("   " + local_refill(cfg, env))
@@ -3782,9 +3799,12 @@ def cmd_autopilot(a, cfg):
                 break
         out(f"\n=== {job.company} | {job.role}  (next step: {job.next_step})")
         # 0. Before any work (no Claude): still open? company limits? already interviewing there?
-        if job.next_step in ("posting", "resume"):
-            why = pre_apply_skip(cfg, Store(cfg), job)
-            if why:
+        why = pre_apply_skip(cfg, Store(cfg), job)
+        if why:
+            # A job that was already open may have been submitted without being recorded: never skip it for him.
+            if job.next_step not in ("posting", "resume") and not (from_list and "application" not in job.steps):
+                out(f"Warning: {why}. If you haven't applied, run: python -m resume_tools skip")
+            else:
                 out(f"Skipping: {why}.")
                 _cli("skip", "--reason", f"auto: {why}", env=env)
                 cur = Store(cfg).current()
