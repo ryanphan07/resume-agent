@@ -283,6 +283,10 @@ const RULES = [   // first match wins; tested on subject + body, lowercased
   ['Technical Interview', /technical (interview|screen)|coding interview|interview loop|pair programming interview/],
   ['Recruiter Screen', /phone screen|recruiter (call|screen|chat)|introductory call|intro call|calendly\.com|goodtime\.io|share your availability|invited? you to (a |an )?(interview|call|chat|conversation)|interview (invitation|request)|schedule (an |a |your )?(interview|call|chat|phone|time)/],
 ];
+// The Rejected words that leave no doubt (the ones above without a bare "unfortunately", and "will not move forward"),
+// unless the same sentence puts one of the UNSURE words before them.
+const DEFINITE = /not (be )?moving forward|decided (not )?to (move|pursue|proceed)[^.]{0,40}(other|different) candidates|other candidates|not been selected|not selected|will not be (proceeding|moving)|position has been filled|no longer (under consideration|considering)|regret to inform|(\bnot|n['\u2019]t|\bcannot|\bunable to) ((be|to) )?(mov(e|ing)|proceed(ing)?|advanc(e|ing)|continu(e|ing))\b/;
+const UNSURE = /\b(if|should you|in case|whether)\b/;
 const CONFIRM = /(thank you|thanks) for (applying|your application|your interest|submitting)|application (has been )?(received|submitted)|we('ve| have) received your application/;
 
 function setupInbox() {
@@ -374,16 +378,26 @@ function scanInboxDaily() {
 
 const NO_OFFER = /\b(unable to|not able to|cannot|can not|can['\u2019]t|won['\u2019]t)\b/;
 
-// An offer phrase counts unless its own sentence says before it that there can't be one.
-function offered_(text, phrase) {
-  return text.split(/(?<=[.!?])\s+/).some(s => { const m = s.match(phrase); return !!m && !NO_OFFER.test(s.slice(0, m.index)); });
+// Is phrase in a sentence that doesn't say one of the unless words before it?
+function said_(text, phrase, unless) {
+  return text.split(/(?<=[.!?])\s+/).some(s => { const m = s.match(phrase); return !!m && !unless.test(s.slice(0, m.index)); });
 }
+
+// An offer phrase counts unless its own sentence says before it that there can't be one.
+function offered_(text, phrase) { return said_(text, phrase, NO_OFFER); }
 
 // What one email (subject + body, lowercased) says, without any Google call so the tests can run it: the status it
 // points to ('' for none) and what to do with it. 'apply' still needs one clear application (see scanInbox_).
 function classify_(text) {
-  const rule = RULES.find(r => r[0] === 'Offer' ? offered_(text, r[1]) : r[1].test(text));
-  const status = rule ? rule[0] : '';
+  const matches = r => r[0] === 'Offer' ? offered_(text, r[1]) : r[1].test(text);
+  const first = RULES.findIndex(matches);
+  let status = first < 0 ? '' : RULES[first][0];
+  // "Unfortunately we need to reschedule your interview" and "if you are not selected" are not rejections. When the
+  // email also reads like a later rule, Ryan looks at it: a false alert costs less than a hidden interview.
+  if (status === 'Rejected' && !said_(text, DEFINITE, UNSURE)) {
+    const later = RULES.slice(first + 1).find(matches);
+    if (later) return {status: later[0], action: 'review'};
+  }
   const confirm = CONFIRM.test(text);
   // A "we got your application" mail that also matches a rule is not clear enough to act on.
   return {status: status, action: confirm ? (status ? 'review' : 'ignore') : (status ? 'apply' : 'review')};
@@ -393,6 +407,37 @@ function key_(s) {
   return String(s || '').toLowerCase().replace(/\(.*?\)/g, '')
     .replace(/\b(the|inc|llc|corp|corporation|co|ltd|technologies|technology|labs|systems|group|holdings)\b\.?/g, '')
     .replace(/[^a-z0-9]/g, '');
+}
+
+// Additions a company's mail domain often has (the same lists as resume_tools/outreach.py).
+const NAME_STARTS = ['get', 'with', 'join', 'try', 'use', 'go'];
+const NAME_ENDINGS = ['ai', 'hq', 'inc', 'app', 'labs', 'tech', 'corp', 'group', 'io'];
+
+// Is the company with this key_ named by the sender or the subject? Whole words and whole domain labels only, so
+// "Intel" is not in "Intelligence" and Box is not dropbox.com.
+function namedIn_(key, from, subject) {
+  const sender = String(from || '');
+  const parts = sender.match(/^(.*?)<([^<>]*)>[^<>]*$/) || (sender.indexOf('@') < 0 ? ['', sender, ''] : ['', '', sender]);
+  const at = parts[2].lastIndexOf('@');
+  const local = at < 0 ? '' : parts[2].slice(0, at), domain = at < 0 ? '' : parts[2].slice(at + 1);
+  const inWords = text => {
+    // The hyphen of "T-Mobile" is inside a word: split there, "at T-Mobile" would name AT&T.
+    const words = String(text || '').toLowerCase().replace(/\b([a-z0-9])-(?=[a-z0-9])/g, '$1')
+      .split(/[^a-z0-9]+/).filter(w => w);
+    return words.some((w, i) => {
+      for (let j = i + 1; j <= words.length; j++) {
+        const run = key_(words.slice(i, j).join(' '));   // "door dash" is DoorDash, "the trade desk" The Trade Desk
+        if (run === key) return true;
+        if (run.length > key.length) return false;
+      }
+      return false;
+    });
+  };
+  if ([subject, parts[1], local].some(inWords)) return true;
+  const names = [key].concat(NAME_STARTS.map(s => s + key), NAME_ENDINGS.map(e => key + e));
+  const labels = domain.toLowerCase().split('.').map(label => label.replace(/[^a-z0-9]/g, ''));
+  // The last two together are a company named after its domain ("Blockchain.com").
+  return labels.slice(0, -1).some(label => names.indexOf(label) >= 0) || labels.slice(-2).join('') === key;
 }
 
 function bodyText_(payload) {
@@ -424,9 +469,21 @@ function decode_(data) {
   }
 }
 
-// INBOX_LAST after a check that began reading at windowStart and has handled everything up to reached (all in
-// seconds). The minute of overlap catches emails that arrive out of order. It never moves back, and a check that
-// began after the old value leaves it alone: the emails in between are still unread.
+const QUOTA = /quota|rate limit|429/i;
+
+// One Gmail call, tried again after a short wait when it hits the quota.
+function withRetry_(fn) {
+  for (let i = 0; i < 3; i++) {
+    try { return fn(); } catch (e) {
+      if (!QUOTA.test(String(e)) || i === 2) throw e;
+      Utilities.sleep(20000 * (i + 1));   // Gmail's per-minute quota resets quickly
+    }
+  }
+}
+
+// INBOX_LAST or ALERTS_LAST after a check that began reading at windowStart and has handled everything up to reached
+// (all in seconds). The minute of overlap catches emails that arrive out of order. It never moves back, and a check
+// that began after the old value leaves it alone: the emails in between are still unread.
 function nextCursor_(old, windowStart, reached) {
   return old && windowStart > old ? old : Math.max(old, reached - 60);
 }
@@ -469,20 +526,12 @@ function scanInbox_(ss, days) {
   const q = `after:${after} -from:me -category:promotions -category:social ` +
     '{application applying applied interview assessment offer unfortunately "next steps" recruiter recruiting ' +
     'hackerrank codesignal candidacy "moving forward" "your candidacy" position}';
-  const withRetry = fn => {
-    for (let i = 0; i < 3; i++) {
-      try { return fn(); } catch (e) {
-        if (!/quota|rate limit|429/i.test(String(e)) || i === 2) throw e;
-        Utilities.sleep(20000 * (i + 1));   // Gmail's per-minute quota resets quickly
-      }
-    }
-  };
   // Gmail lists newest first, so every id is listed before the first email is read. A list that breaks off is
   // missing the oldest emails: nothing is read then, and the next check starts over from the same place.
   let messages = [];
   do {
     let res;
-    try { res = withRetry(() => Gmail.Users.Messages.list('me', {q: q, maxResults: 500, pageToken: pageToken})); }
+    try { res = withRetry_(() => Gmail.Users.Messages.list('me', {q: q, maxResults: 500, pageToken: pageToken})); }
     catch (e) { stopped = String(e).slice(0, 200); messages = []; break; }
     messages.push(...(res.messages || []));
     pageToken = res.nextPageToken;
@@ -492,9 +541,9 @@ function scanInbox_(ss, days) {
     if (tried >= 150) { stopped = 'read 150 emails; the rest are read on the next check'; break; }
     if (unsaved >= 25) save();   // Google cuts a long check off without warning
     let msg;
-    try { msg = withRetry(() => Gmail.Users.Messages.get('me', m.id, {format: 'full'})); }
+    try { msg = withRetry_(() => Gmail.Users.Messages.get('me', m.id, {format: 'full'})); }
     catch (e) {
-      if (/quota|rate limit|429/i.test(String(e))) { stopped = String(e).slice(0, 200); break; }
+      if (QUOTA.test(String(e))) { stopped = String(e).slice(0, 200); break; }
       tried++;
       handled(m.id);
       if (!/\b404\b|not found/i.test(String(e))) {   // a deleted email needs no look
@@ -514,8 +563,7 @@ function scanInbox_(ss, days) {
     let body = '';
     try { body = bodyText_(msg.payload); } catch (e) { body = msg.snippet || ''; }
     const text = (subj + ' ' + (body || msg.snippet || '')).toLowerCase();
-    const head = key_(from + ' ' + subj);
-    const strong = keys.filter(x => head.indexOf(x.k) >= 0);   // company in the sender or subject
+    const strong = keys.filter(x => namedIn_(x.k, from, subj));   // company in the sender or subject
     const words = ' ' + text.slice(0, 3000).replace(/[^a-z0-9]+/g, ' ') + ' ';
     const weak = keys.filter(x => {
       const name = ' ' + String(x.a['Company']).toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
@@ -677,23 +725,31 @@ function guessCompanyLoc_(context, title) {
 
 function scanAlerts_(ss, days) {
   const props = PropertiesService.getScriptProperties();
+  const start = Math.floor(Date.now() / 1000);
   const last = Number(props.getProperty('ALERTS_LAST') || 0);
-  const after = days ? Math.floor(Date.now() / 1000) - days * 86400 : (last || Math.floor(Date.now() / 1000) - 7 * 86400);
+  const after = days ? start - days * 86400 : (last || start - 7 * 86400);
   const sh = alertSheet_(ss);
   const n0 = sh.getLastRow() - 1;
   const have = new Set(n0 > 0 ? sh.getRange(2, 7, n0, 1).getValues().map(r => String(r[0])) : []);
   const doneMsgs = new Set(n0 > 0 ? sh.getRange(2, 1, n0, 1).getValues().map(r => String(r[0])) : []);
-  let pageToken, read = 0, added = 0, stopped = '';
+  let pageToken, read = 0, added = 0, stopped = '', unread = false;
   do {
     let res;
-    try { res = Gmail.Users.Messages.list('me', {q: `after:${after} ${ALERT_QUERY}`, maxResults: 50, pageToken: pageToken}); }
+    try {
+      res = withRetry_(() => Gmail.Users.Messages.list('me', {q: `after:${after} ${ALERT_QUERY}`, maxResults: 50, pageToken: pageToken}));
+    }
     catch (e) { stopped = String(e).slice(0, 200); break; }
     pageToken = res.nextPageToken;
     for (const m of (res.messages || [])) {
       if (doneMsgs.has(m.id)) continue;
       if (read >= 60) { stopped = 'read 60 alert emails; the rest are read on the next check'; break; }
       let msg;
-      try { msg = Gmail.Users.Messages.get('me', m.id, {format: 'full'}); } catch (e) { continue; }
+      try { msg = withRetry_(() => Gmail.Users.Messages.get('me', m.id, {format: 'full'})); }
+      catch (e) {
+        if (QUOTA.test(String(e))) { stopped = String(e).slice(0, 200); break; }
+        if (!/\b404\b|not found/i.test(String(e))) unread = true;   // a deleted email needs no second try
+        continue;
+      }
       Utilities.sleep(150);
       read++;
       const h = {};
@@ -717,7 +773,9 @@ function scanAlerts_(ss, days) {
     }
     if (stopped) break;
   } while (pageToken);
-  if (!stopped) props.setProperty('ALERTS_LAST', String(Math.floor(Date.now() / 1000)));
+  // An email that couldn't be read holds ALERTS_LAST back, for at most the 7 days a first check looks at. An alert
+  // that arrived during this check is for the next one.
+  if (!stopped) props.setProperty('ALERTS_LAST', String(nextCursor_(last, after, unread ? start - 7 * 86400 : start)));
   return {alerts_read: read, jobs_found: added, stopped: stopped};
 }
 
