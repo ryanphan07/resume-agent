@@ -15,7 +15,7 @@ SCORES = {
           "Oakland, New York", "NYC | Palo Alto", ["Newark, NJ", "San Jose, CA"]],
     1.5: ["LA", "NYC / LA", "Los Angeles, CA", "USA-CA-San Diego", "California", "California, USA", "Truckee, CA"],
     0.5: ["Remote, US", ["Newark, NJ", "Remote in USA"]],
-    0.0: ["Newark, NJ", "Fremont, NE", "Oakland, MI", "Belmont, MA", "San Jose, Costa Rica", "Brisbane, Australia",
+    0.0: ["Newark, NJ", "Berkeley Heights, NJ", "Fremont, NE", "Oakland, MI", "Belmont, MA", "San Jose, Costa Rica", "Brisbane, Australia",
           "US, NJ, Newark", "New Orleans, LA", "Pasadena, TX", "Vancouver, BC, CA", "California, MD", "LATAM",
           "ATLANTA", "Brisbane, Queensland", "Roseville, MN", "Davis, WV", "Toronto, ON, CA", "Lafayette, LA, USA",
           "US-NJ-Newark", "Newark, New Jersey", "Newark (NJ)", "Dublin, OH", "Dublin, Ireland", "Cambridge, MA",
@@ -100,3 +100,48 @@ def test_park_replaces_a_queued_copy_under_another_link(workspace, cfg):
     st.add_to_queue({"id": "copy", "company": "Examplecorp", "role": "Software Engineer 1", "url": GH})
     cli.main(["park"])
     assert [r["id"] for r in st.queue()] == ["mine"]
+
+
+def _prepared(cfg, st, jid, posting, role="Software Engineer", steps=("posting", "resume"), **row):
+    st.add_to_queue({"id": jid, "company": f"Co {jid}", "role": role, "url": f"https://x.com/{jid}", "score": "6",
+                     "location": "San Jose, CA", **row})
+    folder = cfg.resumes_dir / jid
+    folder.mkdir(parents=True)
+    folder.joinpath("posting.md").write_text(f"Source: x\n\n{role}\nCompany: x\n\nAbout\n\nWhat you bring\n- {posting}", encoding="utf-8")
+    Job(id=jid, company=f"Co {jid}", role=role, folder=folder, url=f"https://x.com/{jid}", steps=dict.fromkeys(steps, "x"),
+        status="parked").save()
+
+
+def test_prepared_jobs_are_read_again_when_the_scan_gets_better(cfg):
+    st = Store(cfg)
+    years = "5+ years of software engineering experience, including on-call"
+    _prepared(cfg, st, "senior", years)
+    _prepared(cfg, st, "current", years)
+    _prepared(cfg, st, "byhand", years, source="added by Ryan")
+    _prepared(cfg, st, "filled", years, steps=("posting", "resume", "application"))
+    _prepared(cfg, st, "welcome", "0-2 years of experience")
+    _prepared(cfg, st, "asks", "2+ years of experience, or equivalent practical experience")
+    _prepared(cfg, st, "last", "Python", role="Software Engineer, New College Grad 2026")
+
+    gone = findjobs.check_postings(cfg, st, keep="current")
+
+    assert len(gone) == 1 and "Co senior" in gone[0] and "5+ years" in gone[0]
+    rows = {r["id"]: r for r in st.queue()}
+    assert set(rows) == {"current", "byhand", "filled", "welcome", "asks", "last"}
+    assert (rows["welcome"]["flags"], rows["welcome"]["score"]) == ("new grads welcome", "7.5")
+    assert (rows["asks"]["flags"], rows["asks"]["score"]) == ("asks for 2+ years", "4.5")
+    assert rows["last"]["flags"] == "for 2026 graduates"
+    assert st.find_job("senior").status == "skipped"  # so that a refill doesn't bring it back
+    assert [h["reason"] for h in st.history() if h["event"] == "skipped"] == ["auto-screen: 5+ years of experience required"]
+
+    before = cfg.jobs_dir.joinpath("queue.csv").read_text(encoding="utf-8")
+    assert findjobs.check_postings(cfg, st, keep="current") == []  # read once
+    assert cfg.jobs_dir.joinpath("queue.csv").read_text(encoding="utf-8") == before
+
+
+def test_an_old_row_outside_california_leaves_the_list(cfg):
+    st = Store(cfg)
+    st.add_to_queue({"id": "nj", "company": "Bank", "role": "Software Developer", "url": "https://x.com/1", "location": "Berkeley Heights, NJ"})
+    st.add_to_queue({"id": "ca", "company": "Shop", "role": "Software Developer", "url": "https://x.com/2", "location": "Berkeley, CA; New York, NY"})
+    st.add_to_queue({"id": "none", "company": "Inn", "role": "Software Developer", "url": "https://x.com/3"})
+    assert findjobs.drop_misfits(st) == ["Bank | Software Developer"]
