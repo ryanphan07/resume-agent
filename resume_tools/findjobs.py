@@ -69,6 +69,24 @@ TITLE_STRENGTH = re.compile(r"backend|back-end|platform|infrastructure|distribut
 TITLE_WEAK = re.compile(r"ios|android|mobile|embedded|robotics|game|graphics|frontend|front-end|ui\b|test|qa\b|"
                         r"automation engineer|salesforce|sap\b|servicenow developer|mainframe|cobol", re.I)
 
+# "Engineer" alone says nothing about software: company boards list aerodynamics, propulsion and quality engineers too.
+SOFTWARE = re.compile(
+    r"\b(software|sw|swe|sde|sdet|developer|programmer|full[- ]?stack|back[- ]?end|front[- ]?end|web|data(?! ?cent(er|re))|"
+    r"database|analytics|business intelligence|bi|etl|sql|machine learning|deep learning|ml|mlops|ai|genai|llms?|nlp|"
+    r"agent(s|ic)?|computer vision|inference|devops|devsecops|sre|site reliability|cloud|kubernetes|apis?|compilers?|"
+    r"quant|python|java(script)?|typescript|golang|react|ruby|rust|scala|salesforce|servicenow)\b", re.I)
+# Software at a software company, something else at a rocket company: these need a title without a PHYSICAL word.
+MAYBE_SOFTWARE = re.compile(
+    r"\b(platform|infrastructure|systems?|security|applications?|products?|founding|deploy(ed|ment)?|network(ing)?|"
+    r"automation|performance|distributed|solutions?|research|kernels?|models?|perception|release|gtm|growth|identity|iam|privacy|payments|"
+    r"observability|search|implementation|integrations|customer|qa|ios|android|mobile)\b", re.I)
+PHYSICAL = re.compile(
+    r"\b(aero\w*|air(frame|craft)\w*|avionics?|propulsion|structur(es|al)|thermal|payloads?|missions?|radar|antennas?|"
+    r"satellites?|spacecraft|launch|flight|vehicles?|battery|power|rtl|signal|photonics?|optic(s|al)|lasers?|"
+    r"materials?|welding|machining|mechatronics?|hydraulics?|hvac|plant|facilit(y|ies)|construction|industrial|quality|"
+    r"hitl?|pcb|circuits?|soc|cad|gnc|controls?|assembly|supply chain|sourcing|fluids?|space|ground|sigint|cabin|"
+    r"energetics|robotics?|product design)\b", re.I)
+
 CATEGORIES = {"Software", "AI/ML/Data", "Software Engineering", "Data Science, AI & Machine Learning"}
 
 
@@ -110,6 +128,32 @@ def _place_score(place: str) -> float:
     if any(not CANADA_BEFORE.search(place[:m.start()]) for m in CA_CODE.finditer(place)):
         return 1.5
     return 0.0
+
+
+def is_software(title: str, listed_as_software: bool = False) -> bool:
+    """Whether a title names software, data or AI work. A bare "Engineer I" counts only on a list sorted by category."""
+    if SOFTWARE.search(title):
+        return True
+    return (listed_as_software or bool(MAYBE_SOFTWARE.search(title))) and not PHYSICAL.search(title)
+
+
+def drop_misfits(store: Store, keep: str = "") -> list[str]:
+    """Take jobs off the list that an older version let through: not software, or a company name that is a piece of an
+    email's HTML (those come back under their real name). Jobs added by hand and the job `keep` stay."""
+    dropped = []
+    if all(_fits(r) or r["id"] == keep for r in store.queue()):
+        return dropped
+    with store.edit_queue() as rows:
+        for r in [r for r in rows if not _fits(r) and r["id"] != keep]:
+            rows.remove(r)
+            dropped.append(f"{r['company'] if '<' not in r['company'] else '(no company name)'} | {r['role']}")
+    return dropped
+
+
+def _fits(row: dict) -> bool:
+    if re.search(r"added by ryan|shortlist|hand-picked|manual", row.get("source", "") + " " + row.get("reason", ""), re.I):
+        return True
+    return "<" not in row.get("company", "") and is_software(row.get("role", ""), row.get("source", "").startswith("Simplify"))
 
 
 def _loc_score(locs: list[str]) -> tuple[float, str]:
@@ -292,6 +336,8 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
             continue
         if not url or not TITLE_OK.search(title) or not TITLE_ROLE.search(title) or TITLE_BAD.search(title):
             continue
+        if not is_software(title, bool(x.get("category"))):
+            continue
         degrees = set(x.get("degrees") or [])
         if degrees and "Bachelor's" not in degrees:
             continue  # PhD- or Master's-only
@@ -381,20 +427,18 @@ BAY = re.compile(r"san francisco|bay area|oakland|berkeley|emeryville|palo alto|
                  r"sunnyvale|san jose|santa clara|redwood city|san mateo|foster city|cupertino|fremont|south san", re.I)
 
 
-def why_line(c: dict, now: float | None = None) -> str:
-    """One plain line on why a job made the list, when the local model gave no reason."""
+def why_line(c: dict) -> str:
+    """One plain line on why a job made the list, when the local model gave no reason. It is saved with the job and
+    read days later, so it gives the posting's date, not its age."""
     if c.get("fit_reason"):
         return str(c["fit_reason"])
-    import time as _t
     parts = [{"SWE": "general SWE", "Data": "data engineering", "AI": "AI engineering"}.get(c.get("base_hint", ""),
                                                                                          c.get("base_hint", "")) + " role"]
     loc = c.get("location", "")
     parts.append("Bay Area" if BAY.search(loc) else ("remote" if re.search(r"remote", loc, re.I) else "California"))
     ts = c.get("posted_ts") or 0
     if ts:
-        h = ((now or _t.time()) - ts) / 3600
-        parts.append("posted in the last few hours" if h < 6 else "posted today" if h < 24 else
-                     f"posted {int(h // 24)} day(s) ago")
+        parts.append(f"posted {datetime.fromtimestamp(ts):%b %d}")
     good = [f for f in c.get("flags") or [] if re.search(r"new grad|priority|bachelor|2027", f, re.I)]
     if good:
         parts.append(good[0])
