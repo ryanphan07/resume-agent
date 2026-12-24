@@ -1280,6 +1280,18 @@ def cmd_stories(a, cfg):
         "Interview briefs, thank-you notes, and reply drafts use it from now on.)")
 
 
+def drop_misfits(cfg) -> None:
+    """Say which jobs an older version had let onto the list and that are gone now (findjobs.drop_misfits)."""
+    from .findjobs import drop_misfits as drop
+    store = Store(cfg)
+    job = store.current()
+    gone = drop(store, keep=job.id if job else "")
+    if gone:
+        store.log("misfits_dropped", count=len(gone))
+        out(f"Took {len(gone)} job(s) off your list that aren't software jobs or have no company name:")
+        out("\n".join(f"   {line}" for line in gone))
+
+
 def cmd_fresh(a, cfg):
     """Hourly (no Claude except reply drafts): sweep when due, move fresh strong matches to the front and ping your
     phone, build their fast resumes, find startup boards weekly, and draft replies to recruiter emails."""
@@ -1287,6 +1299,7 @@ def cmd_fresh(a, cfg):
     from .findjobs import candidates, fetch_listings, gate, why_line
     from .localllm import apply_fit
     store, pf = ctx(cfg)
+    drop_misfits(cfg)
     if (store.dir / "prep.json").exists() and time.time() - (store.dir / "prep.json").stat().st_mtime < 3 * 3600:
         out("The night job is running; skipping this hour.")
         return
@@ -1326,7 +1339,7 @@ def cmd_fresh(a, cfg):
         if per_co.get(k, 0) >= 2:
             continue
         per_co[k] = per_co.get(k, 0) + 1
-        why = why_line(c, now)
+        why = why_line(c)
         row = {"id": c["id"], "score": str(c["score"]), "company": c["company"], "role": c["role"],
                "location": c["location"], "url": resolve_url(c["url"]), "base_hint": c["base_hint"],
                "source": c["source"], "date_posted": c["posted"], "flags": "; ".join(["fresh"] + c["flags"]),
@@ -2921,7 +2934,14 @@ def _prep(a, cfg):
                 continue
             j = Store(cfg).find_job(jid)
             trace(f"answers/cover letter: {j.company if j else jid}")
-            if j and write_for_job(cfg, claude, j, env, model="sonnet").get("status") == "limit":
+            if not j:
+                continue
+            try:
+                written = write_for_job(cfg, claude, j, env, model="sonnet")
+            except Exception as e:  # noqa: BLE001 - one bad job never stops the night run
+                out(f"{j.company}: written answers failed ({type(e).__name__}: {' '.join(str(e).split())}).")
+                continue
+            if written.get("status") == "limit":
                 out("Stopping: Claude Code reports a usage limit. Custom tailoring happens at apply time or next prep.")
                 overnight(cfg, "Stopped at a Claude usage limit while writing answers; no custom resumes tailored")
                 return
@@ -2945,7 +2965,17 @@ def _prep(a, cfg):
             job.save()
             use_prep_pointer(Store(cfg).set_current, job)
         out(f"[{prepared + 1}/{min(a.count, len(needs))}] {job.company} | {job.role}: {reason}")
-        status = run_custom(cfg, claude, job, env, why, a.model, None, False, True)
+        try:
+            status = run_custom(cfg, claude, job, env, why, a.model, None, False, True)
+        except Exception as e:  # noqa: BLE001 - the rebuild failed too; one bad job never stops the night run
+            out(f"{job.company}: custom tailoring failed ({type(e).__name__}: {' '.join(str(e).split())}).")
+            with locked(cfg.jobs_dir):
+                j = Store(cfg).find_job(job.id)
+                if j and j.status == "in_progress":
+                    park(j)  # its steps stay as they are now: the PDF may be the draft's
+                let_go()
+            Store(cfg).log("prep_failed", id=job.id, company=job.company)
+            continue
         ok = status == "ok"
         with locked(cfg.jobs_dir):
             j = Store(cfg).find_job(job.id)
@@ -3580,8 +3610,12 @@ def run_custom(cfg, claude, job, env, why="", model=None, effort=None, deep=Fals
         return "ok"
     reopen_for_custom(store, job, why)
     out(f"Custom tailoring: {model} plans the edits, this PC checks them" + (f", {review_model} reviews." if review else "."))
-    status = tailor(cfg, claude, job, env, run_check, model, review_model, "high" if deep else effort, deep, review,
-                    why, log=out)
+    try:
+        status = tailor(cfg, claude, job, env, run_check, model, review_model, "high" if deep else effort, deep,
+                        review, why, log=out)
+    except Exception as e:  # noqa: BLE001 - the checked fast resume is the way out; Ctrl+C still stops the run
+        out(f"   Custom tailoring hit an error ({type(e).__name__}: {' '.join(str(e).split())}).")
+        status = "failed"
     if status == "ok":
         job.retailor = ""
         job.mark("resume")
@@ -3665,6 +3699,7 @@ def cmd_autopilot(a, cfg):
             out(f"(Autofill couldn't start: port {cfg.autofill_port} is busy. Forms won't fill themselves this run.)")
     pull_sheet(Store(cfg))  # statuses changed in the Sheet (interviews, rejections) inform the checks below
     migrate(cfg)
+    drop_misfits(cfg)
     show_overnight(cfg)
     from .priority import show as show_priority
     show_priority(cfg, out)

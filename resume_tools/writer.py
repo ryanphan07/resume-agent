@@ -4,7 +4,7 @@ Cheap by design: one `claude -p` turn with no tools and a replaced system prompt
 kept identical between calls so it can be cached). The job-specific part (posting, the resume as sent, the questions)
 goes in on stdin. Roughly 15-20k input tokens and 1-2k output per job, versus millions for a browser session.
 Every answer and letter is checked on this PC (numbers must exist in the bank, no "Do not claim" terms, no cliches)
-and retried once with the problems listed.
+and retried once with the problems listed. The retry asks only for what failed; what passed is kept.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 from . import checks
 from .data import Config, load_project
 from .oneshot import limit_message
-from .store import Store
+from .store import Store, write_atomic
 
 MARK = "WRITE-TASK"  # first words of every request, so `jobusage` can count this stage
 ESSAY = re.compile(r"^why\b|\b(describe|tell us|tell me|explain|why (do|are|would|this|our|us|the|you)|what (interests|excites|draws|"
@@ -119,13 +119,15 @@ def _resume_text(job) -> str:
         return "\n".join((pg.extract_text() or "") for pg in pdf.pages)
 
 
-def _task(job, questions: list[str], cover: bool, fix: str = "") -> str:
+def _task(job, questions: list[str], cover: bool, fix: str = "", numbers: list[int] | None = None) -> str:
+    """numbers: which questions to ask for (1-based, each keeps its number); None = all."""
     post = (job.folder / "posting.md").read_text(encoding="utf-8", errors="replace") if (job.folder / "posting.md").exists() else ""
     parts = [f"{MARK} for {job.company} | {job.role}", "", "=== POSTING ===", post[:9000], "",
              "=== RESUME AS SENT (stay consistent with it) ===", _resume_text(job), ""]
-    if questions:
+    asked = [(i, q) for i, q in enumerate(questions, 1) if numbers is None or i in numbers]
+    if asked:
         parts.append("=== QUESTIONS (answer each) ===")
-        parts += [f"{i}. {q}" for i, q in enumerate(questions, 1)]
+        parts += [f"{i}. {q}" for i, q in asked]
     else:
         parts.append("=== QUESTIONS === none")
     parts.append("\n=== COVER LETTER === " + ("yes, write one" if cover else "no"))
@@ -210,9 +212,40 @@ def claim_problems(text: str, corpus: str, posting: str) -> list[str]:
     return [f"{what}: {sorted(x)}" for what, x in found.items()]
 
 
+_NUM = r"(?:\d[\d,]*\s*(?:-|–|to)\s*)?(\d[\d,]*)"  # "150", or a range whose upper number counts
+_UNIT = r"[\s-]*(word|char(?:acter)?)s?\b"
+LIMITS = [re.compile(p, re.I) for p in [
+    # "max 150 words", "up to 500 characters", "limit: 200 words"
+    r"\b(?:max(?:imum)?\.?(?:\s+of)?|up\s+to|no\s+(?:more|longer)\s+than|not\s+(?:to\s+)?exceed(?:ing)?|at\s+most|"
+    r"(?:fewer|less)\s+than|under|within|limit(?:ed)?(?:\s+(?:of|to|is))?)\s*:?\s*" + _NUM + _UNIT,
+    # "150 words or less", "(500 character limit)", "200 words max"
+    _NUM + _UNIT + r"[\s,]*\(?(?:or\s+(?:less|fewer|under)|max(?:imum)?|limit)\b",
+    # "100-150 words", "between 100 and 150 words"
+    r"(?:\d\s*[-–]\s*|\bbetween\s+\d[\d,]*\s+and\s+)(\d[\d,]*)" + _UNIT]]
+# "word limit: 150", "maximum characters: 500" (the unit comes first)
+LIMIT_UNIT_FIRST = re.compile(r"\b(?:(word|char(?:acter)?)\s+(?:limit|max(?:imum)?)(?:\s+(?:of|is))?|"
+                              r"max(?:imum)?\s+(word|char(?:acter)?)(?:s|\s+count)?)\s*[:=-]?\s*(\d[\d,]*)", re.I)
+
+
+def length_limit(question: str) -> tuple[str, int] | None:
+    """("words" or "characters", the most allowed) when the question states a limit, else None. Sentence limits are
+    left out: counting sentences is unreliable."""
+    found = []
+    for pattern in LIMITS:
+        for m in pattern.finditer(question):
+            found.append((m.start(1), m.group(2), m.group(1)))
+    for m in LIMIT_UNIT_FIRST.finditer(question):
+        found.append((m.start(3), m.group(1) or m.group(2), m.group(3)))
+    if not found:
+        return None
+    _, unit, n = min(found)  # the first one the question states
+    return "words" if unit.lower() == "word" else "characters", int(n.replace(",", ""))
+
+
 def check_answer(text: str, corpus: str, forbidden: list[str], canaries: list[str] | None = None,
-                 posting: str = "") -> list[str]:
-    """corpus = bank + base resumes (what is true for Ryan); posting = the job posting's text."""
+                 posting: str = "", question: str = "") -> list[str]:
+    """corpus = bank + base resumes (what is true for Ryan); posting = the job posting's text; question = what the
+    form asked, for its length limit."""
     problems = claim_problems(text, corpus, posting)
     for term in forbidden:
         if re.search(rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])", text, re.I if term.islower() else 0):
@@ -229,6 +262,14 @@ def check_answer(text: str, corpus: str, forbidden: list[str], canaries: list[st
     for w in canaries or []:
         if re.search(rf"\b{re.escape(w)}\b", text, re.I):
             problems.append(f'contains "{w}", a word the posting planted to catch AI-written answers')
+    limit = length_limit(question)
+    if limit:
+        unit, most = limit
+        size = len(text.split()) if unit == "words" else len(text.strip())
+        if size > most:
+            problems.append(f"{size} {unit}; the question's limit is {most}")
+    if re.search(r"\bGPA\b", text, re.I) and not re.search(r"\bGPA\b", question, re.I):
+        problems.append("mentions GPA")
     if not text.strip():
         problems.append("empty")
     return problems
@@ -248,33 +289,51 @@ def write(cfg: Config, claude: str, job, questions: list[str], cover: bool, env:
     posting = post.read_text(encoding="utf-8", errors="replace") if post.exists() else ""
     others = Store(cfg).company_names() if cover else []
     system = _system_file(cfg)
-    fix, answers, letter, problems = "", [], "", []
+    fix, answers, letter, problems = "", [""] * len(questions), "", []
+    asked, ask_cover = list(range(1, len(questions) + 1)), cover  # what this attempt asks for
+    found: dict[int | str, list[str]] = {}  # question number or "cover" -> problems of its latest draft
     for attempt in range(2):
-        text = _call(claude, system, _task(job, questions, cover, fix), model, effort, env)
+        text = _call(claude, system, _task(job, questions, ask_cover, fix, asked), model, effort, env)
         msg = limit_message(text)
-        if msg:
+        if msg and attempt == 0:
             return {"answers": [], "cover": "", "problems": [msg], "limit": True}
-        answers, letter = parse(text, len(questions))
-        problems = []
-        for i, a in enumerate(answers):
-            problems += [f"answer {i + 1}: {p}" for p in check_answer(a, pf.corpus, cfg.forbidden_terms, canaries, posting)]
-        if cover:
+        if msg:
+            # The caller stops on a limit without saving anything, so save what passed here.
+            kept = [(q, "" if found[i] else a) for i, (q, a) in enumerate(zip(questions, answers), 1)]
+            save_answers(job, kept)
+            good = letter if cover and not found["cover"] else ""
+            if good:
+                write_atomic(job.folder / "cover_letter_draft.txt", good + "\n")
+            if good or any(a for _, a in kept):
+                log("   What passed its checks is saved (answers in notes.md, a letter in cover_letter_draft.txt).")
+            return {"answers": kept, "cover": good, "problems": [msg] + problems, "limit": True}
+        if attempt and (getattr(text, "failed", False) or text.strip() in ("", "[timed out]")):
+            log("   The retry got no usable reply; keeping the first draft.")
+            break
+        new_answers, new_letter = parse(text, len(questions))
+        for i in asked:  # anything not asked again keeps what it had
+            answers[i - 1] = new_answers[i - 1]
+            found[i] = check_answer(answers[i - 1], pf.corpus, cfg.forbidden_terms, canaries, posting,
+                                    questions[i - 1])
+        if ask_cover:
+            letter = new_letter
             cp = check_answer(letter, pf.corpus, cfg.forbidden_terms, canaries, posting)
             if letter:
                 cp += checks.company_problems(letter, job.company, posting, others, pf.corpus)
             words = len(re.findall(r"[A-Za-z0-9'’-]+", letter))
             if words > 200:
                 cp.append(f"{words} words; keep it under 200")
-            problems += [f"cover letter: {p}" for p in cp]
+            found["cover"] = cp
+        problems = [f"{'cover letter' if k == 'cover' else f'answer {k}'}: {p}" for k, ps in found.items() for p in ps]
         if not problems:
             break
+        asked, ask_cover = [i for i in asked if found[i]], bool(found.get("cover"))
         fix = "\n".join(f"- {p}" for p in problems)
         if attempt == 0:
             log(f"   Fixing: {'; '.join(problems)[:200]}")
-    failed = {q: "; ".join(p.split(": ", 1)[1] for p in problems if p.startswith(f"answer {i}: "))
-              for i, q in enumerate(questions, 1)}
+    failed = {q: "; ".join(found[i]) for i, q in enumerate(questions, 1) if found[i]}
     return {"answers": list(zip(questions, answers)), "cover": letter, "problems": problems, "limit": False,
-            "policy": False, "failed": {q: why for q, why in failed.items() if why}}
+            "policy": False, "failed": failed}
 
 
 def save_answers(job, pairs: list[tuple[str, str]]) -> None:

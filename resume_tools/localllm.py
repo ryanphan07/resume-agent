@@ -125,9 +125,10 @@ full-time experience (internships only).
 Strengths: backend services in Python/FastAPI (REST APIs, MCP tools for LLM assistants, OAuth2/Okta, reliability,
 OpenTelemetry), SQL and Snowflake (recursive CTEs, RBAC/data governance), data engineering (PostgreSQL, dbt, Airflow,
 ELT, data quality tests), LLM applications and local inference (llama.cpp, quantized Qwen models, structured outputs,
-LLM evaluation), Docker, Kubernetes, Helm, Terraform, GitHub Actions CI/CD, pytest. Some React. Go, Java, C.
+LLM evaluation), Docker, Kubernetes, Helm, Terraform, GitHub Actions CI/CD, pytest. Go. Some React, Java, C. From one
+project each: AWS (ECS Fargate, S3, Lambda, IAM), PySpark on one machine, Kafka on one local broker.
 Not a fit for: senior roles, 2+ years required, PhD/MS required, hardware/embedded/mobile/graphics specialists,
-pure research scientist roles, security clearance roles. Lacks Spark, Kafka, TypeScript, AWS services."""
+pure research scientist roles, security clearance roles. Lacks TypeScript, C++, Scala, Flink."""
 
 
 def config_path(store: Store) -> Path:
