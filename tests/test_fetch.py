@@ -24,13 +24,15 @@ def load(name: str):
 
 
 def client(routes: dict[str, object], seen: list[str] | None = None) -> httpx.Client:
-    """routes: URL prefix -> JSON body, HTML string, or an int status code. Unknown URLs get 404."""
+    """routes: URL prefix -> JSON body, HTML string, int status code, or a Response. Unknown URLs get 404."""
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if seen is not None:
             seen.append(url)
         for prefix, body in routes.items():
             if url.startswith(prefix):
+                if isinstance(body, httpx.Response):
+                    return body
                 if isinstance(body, int):
                     return httpx.Response(body)
                 if isinstance(body, str):
@@ -264,6 +266,57 @@ def test_check_open_ashby_and_page_text(no_network):
     assert fetch.check_open("https://careers.example.com/job/1")[0] == "closed"
     no_network({"https://careers.example.com/": 410})
     assert fetch.check_open("https://careers.example.com/job/1") == ("closed", "the page returns 410")
+
+
+def moved(to: str) -> httpx.Response:
+    return httpx.Response(302, headers={"Location": to})
+
+
+@pytest.mark.parametrize("url, final", [
+    # Greenhouse: the embedded form, and a company's own site that names the job in gh_jid
+    ("https://boards.greenhouse.io/embed/job_app?for=examplecorp&token=4012345",
+     "https://job-boards.greenhouse.io/examplecorp?error=true"),
+    ("https://careers.example.com/jobs/listing?gh_jid=4012345", "https://careers.example.com/careers"),
+    ("https://careers.example.com/open-roles/4012345", "https://job-boards.greenhouse.io/examplecorp"),
+    # Amazon Jobs
+    ("https://www.amazon.jobs/en/jobs/2801234/software-development-engineer", "https://www.amazon.jobs/en/search"),
+    ("https://www.amazon.jobs/en/jobs/2801234/software-development-engineer", "https://www.amazon.jobs/en/"),
+])
+def test_a_redirect_to_a_job_list_means_closed(no_network, url, final):
+    no_network({url: moved(final), final: "<title>Search jobs</title><p>All openings</p>"})
+    state, why = fetch.check_open(url)
+    assert state == "closed" and final in why
+
+
+@pytest.mark.parametrize("final, html", [
+    ("https://www.amazon.jobs/en/jobs/2801234/new-title", "<p>Build things.</p>"),        # same ID, new slug
+    ("https://www.amazon.jobs/en/jobs/software-engineer", "<p>Build things.</p>"),        # no ID, but not a list
+    ("https://careers.example.com/jobs?jobId=9990001", "<p>Build things.</p>"),           # moved to a new ID
+    ("https://www.amazon.jobs/en/login?next=%2Fjobs%2F2801234", "<p>Sign in</p>"),
+    ("https://www.amazon.jobs/", "<h1>Sign in</h1><form><input type='password'></form>"),
+    ("https://careers.example.com/careers",
+     '<script type="application/ld+json">{"@type": "JobPosting", "title": "Engineer", "description": "'
+     + "Design and build APIs. " * 40 + '"}</script>'),
+])
+def test_other_redirects_stay_open(no_network, final, html):
+    url = "https://www.amazon.jobs/en/jobs/2801234/software-development-engineer"
+    no_network({url: moved(final), final: html})
+    assert fetch.check_open(url) == ("open", "page")
+
+
+def test_a_list_page_that_was_not_redirected_to_is_not_closed(no_network):
+    no_network({"https://careers.example.com/careers": "<p>All openings</p>"})
+    assert fetch.check_open("https://careers.example.com/careers?gh_jid=4012345") == ("open", "page")
+
+
+@pytest.mark.parametrize("url, ids", [
+    ("https://x.wd5.myworkdayjobs.com/Site/job/Austin/Engineer_R0012345", {"r0012345"}),
+    ("https://jobs.example.com/job/987654-engineer", {"987654"}),
+    ("https://example.com/2027/new-grad", set()),
+    ("https://example.com/apply?token=abc12345", set()),
+])
+def test_job_ids(url, ids):
+    assert fetch.job_ids(url) == ids
 
 
 # ------------------------------------------------------------------ text helpers

@@ -94,6 +94,37 @@ def _task(kind: str, job, tex: str, extra: str = "") -> str:
                       "", extra])
 
 
+def _as_list(value) -> list:
+    if isinstance(value, str):
+        return [value]
+    return value if isinstance(value, list) else []
+
+
+def clean_plan(plan) -> dict | None:
+    """A parsed reply made safe to use, or None ("unparsable") when what would edit the resume has the wrong shape.
+    Wrong shapes in what only feeds Ryan's notes are repaired."""
+    if not isinstance(plan, dict):
+        return None
+    plan = dict(plan)
+    for key in ("entries", "skills"):
+        if plan.get(key) is None:
+            plan[key] = {}
+        elif not isinstance(plan[key], dict):
+            return None
+    if "keywords" in plan:  # a missing key stays missing: tailor() fills it in on a review
+        terms = plan["keywords"]
+        if isinstance(terms, str):
+            plan["keywords"] = [t.strip() for t in terms.split(",") if t.strip()]
+        elif not isinstance(terms, list):
+            del plan["keywords"]
+    notes = dict(plan["notes"]) if isinstance(plan.get("notes"), dict) else {}
+    for key in ("changes", "gaps", "talking_points", "questions"):
+        notes[key] = _as_list(notes.get(key))
+    plan["notes"] = notes
+    plan["comments"] = _as_list(plan.get("comments"))
+    return plan
+
+
 def apply_plan(tex: str, plan: dict) -> tuple[str, list[str]]:
     problems = []
     if plan.get("entries"):
@@ -121,7 +152,8 @@ def _bullet_lengths(tex: str) -> str:
 
 def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "sonnet", review_model: str = "sonnet",
            effort: str | None = None, deep: bool = False, review: bool = True, reason: str = "", log=print) -> str:
-    """Returns 'ok', 'limit', or 'failed'. job.tex must hold the checked fast resume (it's restored on failure)."""
+    """Returns 'ok', 'limit', or 'failed'. job.tex must hold the checked fast resume: it's restored on failure, and
+    when anything raises (Ctrl+C too), before the exception goes on."""
     system = system_file(cfg)
     fast_tex = job.tex.read_text(encoding="utf-8")
     style = ("DEEP: rewrite boldly around this role (lead with the most relevant work, rewrite bullets in the posting's "
@@ -136,8 +168,8 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
         if msg:
             log(f"   Claude Code says: {msg}")
             return None, "limit"
-        plan = oneshot.json_from(text)
-        return plan, ("ok" if isinstance(plan, dict) else "unparsable")
+        plan = clean_plan(oneshot.json_from(text))
+        return plan, ("ok" if plan is not None else "unparsable")
 
     def settle(tex, plan, mdl, eff, label):
         """Apply a plan, check, and fix up to twice. Returns (tex, report, keywords) or (None, None, msg)."""
@@ -167,42 +199,46 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
                     "keywords": fixed.get("keywords") or plan.get("keywords")}
         return None, None, "failed"
 
-    log(f"   Tailoring ({model}, one call)...")
-    plan, status = run("TAILOR-TASK", fast_tex, style + "\n" + why, model, effort)
-    if status != "ok":
+    try:
+        log(f"   Tailoring ({model}, one call)...")
+        plan, status = run("TAILOR-TASK", fast_tex, style + "\n" + why, model, effort)
+        if status != "ok":
+            write_atomic(job.tex, fast_tex)
+            return "limit" if status == "limit" else "failed"
+        tex, rep, keywords = settle(fast_tex, plan, model, effort, "tailor")
+        if tex is None:
+            write_atomic(job.tex, fast_tex)
+            run_check(cfg, job.tex, None)
+            return "limit" if keywords == "limit" else "failed"
+        notes = plan["notes"]
+        verdict = {}
+        if review:
+            log(f"   Recruiter review ({review_model}, one call)...")
+            rplan, rstatus = run("REVIEW-TASK", tex, "Review this resume for this posting as a university tech recruiter "
+                                 "(6-second scan of the top third) and then the team's hiring manager (30-60 seconds on "
+                                 "the bullets: does each one show why it mattered, not just the tools?). Return the plan "
+                                 "JSON with verdict, six_second, comments, and only the fixes worth making.\n=== RESUME AS AN ATS READS IT ===\n" + (rep.text or ""),
+                                 review_model, None)
+            if rstatus == "ok" and (rplan.get("entries") or rplan.get("skills")):
+                rplan.setdefault("keywords", keywords)
+                t2, rep2, _ = settle(tex, rplan, model, effort, "review fixes")
+                if t2 is not None:
+                    tex, rep = t2, rep2
+                    notes["changes"].append("Applied recruiter-review fixes")
+                else:
+                    write_atomic(job.tex, tex)
+                    rep = run_check(cfg, job.tex, keywords)
+            if rstatus == "ok":
+                verdict = {k: rplan.get(k) for k in ("verdict", "six_second", "comments")}
+            elif rstatus == "limit":
+                log("   Usage limit during review: keeping the tailored resume without review.")
+        write_atomic(job.tex, tex)
+        write_atomic(job.folder / "keywords.json", json.dumps(keywords or []))
+        write_notes(job, rep, keywords, notes, verdict, model, review_model if review else "")
+        return "ok"
+    except BaseException:  # never leave an unchecked draft behind
         write_atomic(job.tex, fast_tex)
-        return "limit" if status == "limit" else "failed"
-    tex, rep, keywords = settle(fast_tex, plan, model, effort, "tailor")
-    if tex is None:
-        write_atomic(job.tex, fast_tex)
-        run_check(cfg, job.tex, None)
-        return "limit" if keywords == "limit" else "failed"
-    notes = plan.get("notes") or {}
-    verdict = {}
-    if review:
-        log(f"   Recruiter review ({review_model}, one call)...")
-        rplan, rstatus = run("REVIEW-TASK", tex, "Review this resume for this posting as a university tech recruiter "
-                             "(6-second scan of the top third) and then the team's hiring manager (30-60 seconds on "
-                             "the bullets: does each one show why it mattered, not just the tools?). Return the plan "
-                             "JSON with verdict, six_second, comments, and only the fixes worth making.\n=== RESUME AS AN ATS READS IT ===\n" + (rep.text or ""),
-                             review_model, None)
-        if rstatus == "ok" and (rplan.get("entries") or rplan.get("skills")):
-            rplan.setdefault("keywords", keywords)
-            t2, rep2, _ = settle(tex, rplan, model, effort, "review fixes")
-            if t2 is not None:
-                tex, rep = t2, rep2
-                notes.setdefault("changes", []).append("Applied recruiter-review fixes")
-            else:
-                write_atomic(job.tex, tex)
-                rep = run_check(cfg, job.tex, keywords)
-        if rstatus == "ok":
-            verdict = {k: rplan.get(k) for k in ("verdict", "six_second", "comments")}
-        elif rstatus == "limit":
-            log("   Usage limit during review: keeping the tailored resume without review.")
-    write_atomic(job.tex, tex)
-    write_atomic(job.folder / "keywords.json", json.dumps(keywords or []))
-    write_notes(job, rep, keywords, notes, verdict, model, review_model if review else "")
-    return "ok"
+        raise
 
 
 def write_notes(job, rep, keywords, notes: dict, verdict: dict, model: str, review_model: str) -> None:

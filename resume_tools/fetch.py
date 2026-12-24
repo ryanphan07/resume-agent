@@ -13,7 +13,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -413,6 +413,53 @@ def closed_phrase(page: str) -> str:
     return ""
 
 
+# Where a job board sends a link whose posting is gone: its list of jobs, a search page, or the site's front page.
+LIST_PAGES = {"", "jobs", "careers", "search", "search-results", "results", "openings", "positions", "opportunities",
+              "job-search", "jobsearch"}
+ID_PARAMS = {"gh_jid", "jid", "id", "pid", "job", "req", "jobid", "reqid", "requisitionid"}
+PATH_ID = re.compile(r"^(\d{5,})(?:-|$)|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|"
+                     r"_((?:[a-z]+-?)?\d{4,}(?:-\d+)?)$", re.I)
+
+
+def job_ids(url: str) -> set[str]:
+    """The IDs a URL names a posting by (empty = it names none)."""
+    u = urlparse(url)
+    params = ID_PARAMS | ({"token"} if u.netloc.lower().endswith("greenhouse.io") else set())
+    ids = {v.lower() for k, vs in parse_qs(u.query).items() if k.lower() in params
+           for v in vs if len(v) >= 4 and any(ch.isdigit() for ch in v)}
+    for part in u.path.split("/"):
+        m = PATH_ID.search(part)
+        if m:
+            ids.add(next(g for g in m.groups() if g).lower())
+    return ids
+
+
+def is_list_page(url: str) -> bool:
+    """A job-board, search or front page, going by its address."""
+    u = urlparse(url)
+    if parse_qs(u.query).get("error") == ["true"]:  # Greenhouse's "that job is gone"
+        return True
+    if job_ids(url):
+        return False
+    parts = [p.lower() for p in u.path.split("/") if p]
+    if parts and re.fullmatch(r"[a-z]{2}(-[a-z]{2})?", parts[0]):  # /en/, /en-US/
+        parts = parts[1:]
+    host = u.netloc.lower()
+    if host.startswith(("boards.", "job-boards.")) and host.endswith("greenhouse.io") and len(parts) == 1:
+        return True  # a company's board: job-boards.greenhouse.io/<company>
+    return (parts[-1] if parts else "") in LIST_PAGES
+
+
+def redirected_to_list(url: str, r: httpx.Response) -> bool:
+    """Was a link to one posting sent on to a list of jobs? Only when the posting's ID is gone from the final URL and
+    that page is neither a sign-in page nor a posting itself. A redirect anywhere else doesn't count: skipping an open
+    job costs more than opening a closed one."""
+    ids, final = job_ids(url), str(r.url)
+    if not r.history or not ids or any(i in unquote(final).lower() for i in ids):
+        return False
+    return is_list_page(final) and not asks_sign_in(r.text) and not _jsonld_posting(final, r.text)
+
+
 def check_open(url: str) -> tuple[str, str]:
     """Is the posting still open? ('open' | 'closed' | 'unknown', why). Job-board APIs where possible, else the page."""
     try:
@@ -446,6 +493,8 @@ def check_open(url: str) -> tuple[str, str]:
                 return "closed", f"the page returns {r.status_code}"
             if r.status_code >= 400:
                 return "unknown", f"HTTP {r.status_code}"
+            if redirected_to_list(url, r):
+                return "closed", f"the link now goes to a job list ({str(r.url)[:100]})"
             said = closed_phrase(r.text)
             return ("closed", f'the page says "{said}"') if said else ("open", "page")
     except (httpx.HTTPError, ValueError) as e:
