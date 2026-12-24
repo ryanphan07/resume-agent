@@ -58,10 +58,10 @@ def _first(s: str) -> str:
     return re.split(r"\s+\(|;|\. (?=[A-Z])", s.strip())[0].strip().rstrip(".")
 
 
-def profile(cfg: Config) -> dict:
-    """Your standard answers, cleaned into plain values (from data/application_answers.md)."""
+def profile(cfg: Config, answers: list[tuple[str, str]] | None = None) -> dict:
+    """Your standard answers, cleaned into plain values (from data/application_answers.md, or the given lines)."""
     from .cli import saved_answers
-    raw = {k.lower(): v for k, v in saved_answers(cfg)}
+    raw = {k.lower(): v for k, v in (saved_answers(cfg) if answers is None else answers)}
     get = lambda *keys: next((raw[k] for k in raw for key in keys if key in k), "")
     name = get("name")
     location = next((v for k, v in raw.items() if re.search(r"\blocation", k)), "")  # not "relocation"
@@ -120,7 +120,8 @@ RULES = [
     (r"preferred (first )?name", "first_name", r"pronunc"),
     (r"^(full )?name\b(?! of)|your name|legal name", "full_name", r"pronunc"),
     (r"e-?mail", "email", r"experience|marketing"),
-    (r"\bphone\b|telephone|\bmobile (number|phone)|^mobile\W*$", "phone", r"^country|^phone (country|code)|phone code|extension|device|type|screen|interview"),
+    (r"\bphone\b|telephone|\bmobile (number|phone)|^mobile\W*$", "phone", r"^country|^phone (country|code)|phone code|extension|device|type|screen|interview|"
+     r"(consent|agree|opt[ -]?in|would you like|may we)\b.{0,80}(\bsms\b|text messag|\btexts?\b)"),
     (r"linkedin", "linkedin", r"experience|years"),
     (r"github", "github", r"experience|years|actions|copilot"),
     (r"website|portfolio|personal (site|url)|other (url|link)", "website", r"experience|years|password"),
@@ -138,7 +139,8 @@ RULES = [
      r"high school|major|degree|gpa|graduation|start|end date|school year|city|location|state|country|address"),
     (r"^(highest |current )?degree\b|(your|highest|current) (\w+ )?degree\b|(what|which) degree\b|type of degree|"
      r"degree (type|level|pursued|earned|program|name)|level of (education|degree)|education level", "degree",
-     r"^to what|degree in\b|major|discipline|high school|obtained|completed"),
+     r"^to what|degree in\b|major|discipline|high school|obtained|completed|subject|field of study|"
+     r"graduation (date|month|year)|date of graduation"),
     (r"^(academic |college |university )?(major|discipline)s?\b|field of study|area of study|did you major|"
      r"(your|declared|college|academic|university|undergraduate|intended) (major|discipline)\b|"
      r"degree (major|discipline)|major ?/ ?(minor|field)|your degree in\b", "discipline",
@@ -146,7 +148,8 @@ RULES = [
     (r"graduation month(?! ?(and|&|/))|month of graduation", "grad_month", r"high school"),
     (r"graduation year|year of graduation|class of|what year.*graduat", "grad_year", r"high school"),
     (r"\bgraduation\b|\bgraduat(e|ing)\b|expected (completion|grad)|\bgrad (date|year|month)", "grad",
-     r"high school|\bgraduate (student|degree|school|program|course|research|studies)"),
+     r"high school|\bgraduate (student|degree|school|program|course|research|studies)|"
+     r"post-?\s?graduat|years of[^?]{0,60}experience"),
     (r"^((your|desired|preferred|earliest|anticipated|expected|available|potential|target|possible) )*start date\b|"
      r"earliest .{0,20}(start|available)|when (can|could|would|will) you (be (able|available) to )?(start|begin|join)|"
      r"when are you (able|available) to (start|begin|join)|date .{0,20}(available|can you) (to )?(start|begin)|"
@@ -171,7 +174,8 @@ SOMEONE_ELSE = re.compile(r"\breferr|\breference|emergency|recruiter|\bmanager|s
 ESSAY_LEAD = re.compile(r"^(please )?(describe|why|explain|walk|tell us (about|why)|(give|share) (us )?an example)\b", re.I)
 # Work authorization and sponsorship: the saved answers are about the US.
 ABROAD = re.compile(r"\b(canada|canadian|united kingdom|uk|u\.k\.|europe|european|eu|india|germany|ireland|australia|"
-                    r"singapore|mexico|japan|china|brazil|france|netherlands|israel|poland|"
+                    r"singapore|mexico|japan|china|brazil|france|netherlands|israel|poland|korea|taiwan|hong kong|spain|italy|"
+                    r"sweden|switzerland|portugal|lisbon|seoul|tokyo|philippines|vietnam|indonesia|argentina|colombia|"
                     r"ontario|toronto|vancouver|london|dublin|berlin|bangalore|bengaluru)\b", re.I)
 WITHOUT = re.compile(r"(without|with no|(not|don['’]t) (require|need|requiring|needing|in need of)|no need for)\b[^.?!]{0,40}?(sponsor\w*|restrictions?|visa)"
                      r"(\W+sponsor\w*)?", re.I)
@@ -189,13 +193,20 @@ NOT_AN_ANSWER = re.compile(r"^\s*(leave (it |this )?(blank|empty)|i(['’]ll| wi
 FILLER = set("s what please provide enter indicate role position job annual desired expected expectation optional required".split())
 # Agreements Ryan decides himself; the ordinary privacy and terms boxes are ticked.
 LEGAL = re.compile(r"arbitrat|non-?compete|non-?solicit|background (check|investigation|screen)|drug|\bsms\b|text messag|"
-                   r"marketing|future (opportunit|role|opening|position)|talent (community|pool|network)|waiv|relocat|"
-                   r"sponsor|\bvisa\b|clearance|citizen", re.I)
+                   r"marketing|future (\w+ )?(opportunit|role|opening|position)|talent (community|pool|network)|waiv|relocat|"
+                   r"(additional|further) (\d+|one|two|three|five) (more )?(year|month)|sponsor|\bvisa\b|clearance|citizen", re.I)
 CONSENT = re.compile(r"privacy|consent|acknowledg|data (processing|protection)|i (have read|understand|agree)|terms", re.I)
 ESSAY = re.compile(r"why|describe|tell us|explain|what (interests|excites|draws|motivates|makes)|share|walk us|example|"
                    r"how would you|how have you|a time|project|challenge|proud|interest|anything else|additional information|"
                    r"cover letter|summary|about yourself", re.I)
 NOT_ESSAY = re.compile(r"salary|compensation|pronoun|url|link|website|address|phone|email|name", re.I)
+# Pay and legal declarations in a text box: the answer he saved, or he types it. Never written for him.
+OWN_WORDS = re.compile(r"\bsalary\b|(current|expected|desired) (\w+ )?compensation|compensation (expectation|requirement)|"
+                       r"export control|citizenship|citizen of\b", re.I)
+
+
+def his_to_write(label: str) -> bool:
+    return bool(OWN_WORDS.search(label)) and not ESSAY_LEAD.search(label)
 
 # A dropdown answer, or option, that declines to answer (after _norm, so "don't" reads "don t").
 DECLINE = re.compile(r"\bdecline|\bprefer not\b|\b(do not|don ?t) (wish|want)\b|\bchoose not\b|\bnot to (say|answer|disclose)\b")
@@ -338,6 +349,10 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             elif req or " ".join(_norm(lab).split()) in GENERIC_UPLOAD:
                 missing.append(fid)
             continue
+        if re.search(r"signature", f.get("name") or "", re.I):  # Lever's is labelled only "Name": Ryan signs himself
+            if req:
+                missing.append(fid)
+            continue
         if typ == "checkbox":
             if CONSENT.search(lab) and not LEGAL.search(lab):
                 fills.append({"id": fid, "check": True})
@@ -367,7 +382,8 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             elif req:
                 missing.append(fid)
             continue
-        long = typ == "textarea" or (ESSAY.search(lab) and not NOT_ESSAY.search(lab) and len(lab) > 25)
+        long = not his_to_write(lab) and (
+            typ == "textarea" or (ESSAY.search(lab) and not NOT_ESSAY.search(lab) and len(lab) > 25))
         if long and not (val and re.search(r"\b(hear|source)\b", lab, re.I)):
             d = draft_for(lab)
             if d:

@@ -43,6 +43,7 @@ jobs get Claude tailoring on top. See HOW_TO_USE.md for details.
 |---|---|
 | `kitpilot` | The main command: a fast resume per job built on your PC (no Claude; Claude tailors top choices), opens the form and a kit; you fill, submit, press Enter. |
 | `kitpilot` | The main command: a fast resume per job built on your PC (no Claude; Claude tailors top choices), opens the form and a kit; you fill, submit, press Enter. |
+| `formcheck` | Which required questions your saved answers don't cover yet, for every prepared job (no Claude). `formcheck --answer` asks them in the terminal and saves what you type. |
 | `autopilot` | Applies job after job: tailors and fills the form, then waits. Click Submit, type `done` in a second PowerShell window, and it starts the next job. `autopilot 3` stops after 3. Press Esc to stop. |
 | `nextjob` | One job: tailor + fill, then stops. Also resumes a job left halfway. `nextjob deep` for a top-choice company. |
 | `applyto <link>` | Same for a job you found yourself. |

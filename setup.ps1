@@ -218,6 +218,7 @@ function laterjob     { Set-Location `$ResumeDir; python -m resume_tools skip --
 function jobstatus    { Set-Location `$ResumeDir; python -m resume_tools status }
 function joblist      { Set-Location `$ResumeDir; python -m resume_tools queue }
 function findjobs     { Set-Location `$ResumeDir; claude --model sonnet --effort low --settings .claude\runner-settings.json "/findjobs `$args" }
+function formcheck    { Set-Location `$ResumeDir; python -m resume_tools formcheck @args }
 function prepjobs     { Set-Location `$ResumeDir; if (`$args.Count) { python -m resume_tools prep --count `$args[0] --refill } else { python -m resume_tools prep --refill } }
 function checkinbox   { Set-Location `$ResumeDir; python -m resume_tools inbox @args }
 function track        { Set-Location `$ResumeDir; python -m resume_tools track @args }
@@ -262,7 +263,7 @@ $current = Get-Content $PROFILE -Raw -ErrorAction SilentlyContinue
 if ($null -eq $current) { $current = "" }
 $current = [regex]::Replace($current, '(?s)\r?\n?# >>> resume-agent >>>.*?# <<< resume-agent <<<\r?\n?', '')
 Set-Content $PROFILE ($current.TrimEnd() + "`r`n`r`n" + $block)
-Write-Host "   added: autopilot, kitpilot, jobusage, nextjob, applyto, done, skipjob, laterjob, jobstatus, joblist, findjobs, prepjobs,"
+Write-Host "   added: autopilot, kitpilot, jobusage, nextjob, applyto, done, skipjob, laterjob, jobstatus, joblist, findjobs, formcheck, prepjobs,"
 Write-Host "          checkinbox, track, referral, interviewprep, jobstrategy, updatesheet, jobsweep, followups, jobweek, skillgaps, thankyou, negotiate, contact, linkedinprofile, mockinterview, autofillinstall, jobsheet, jobstats, updateresume, jobagent,"
 Write-Host "          outreach, writingstyle, jobpriority, githubreview, pushsetup, replies, jobfresh, stories, discover, handshake, agentupdate,"
 Write-Host "          interviews, interview, interviewprep, debrief, questions, practice, mock"

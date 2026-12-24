@@ -234,6 +234,7 @@ only when you'd rather not fill a long form yourself.
 | `skipjob <reason>` | Drops the current job. |
 | `laterjob <reason>` | Moves the current job to the end of the list. |
 | `findjobs` | Refills the job list with new-grad SWE / Data / AI roles in California. `findjobs 40` for more. |
+| `formcheck` | No Claude. One line per prepared job ("ready" or "2 open"), then the required questions your saved answers don't cover, the most frequent first. `formcheck --answer` asks them one by one (an empty reply skips). `formcheck --all` also reads the next 30 jobs that have no resume yet. |
 | `python -m resume_tools write --clipboard` | Claude answers the question you copied (or `--question "..."`; `--cover` for a cover letter) for the current job, and puts the answer on your clipboard. |
 | `prepjobs 5` | The night job, now: fast resumes for every queued job (no Claude), then Claude custom-tailors up to 5 that need it. |
 | `checkinbox` | No Claude. Runs the Sheet's inbox check now (it also runs every morning by itself), lets the local model sort unclear emails, and lists what's left for you. `checkinbox --days 30` looks back 30 days. |
@@ -285,6 +286,8 @@ What autopilot decides on its own:
 4. **With Claude:** custom-tailors the best-ranked jobs that need it (big tech, or fast resumes missing 3+ of your
    skills), up to `night_custom` (default 10) per night. The rest are custom-tailored when autopilot reaches them.
    Steps 3 and 4 look only at the first `night_ahead` jobs of the list (default 15), the ones you would reach next.
+5. **No Claude:** checks the form of each prepared job (`formcheck`), so you see in the morning which questions
+   are still open.
 
 Next day, `kitpilot` / `autopilot` opens ready jobs immediately. Postings that couldn't be read unattended wait for
 you to paste them at apply time.
@@ -394,6 +397,18 @@ availability, demographics, and a **Learned answers** section.
   one that just adds or drops detail ("Bachelor's" to "Bachelor's Degree"). A look-alike ("University of California,
   Davis" for Berkeley) is outlined for you. Save the form's exact wording to have it filled next time.
 - Note: the application email is the one in `data\application_answers.md`.
+
+**Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
+agent reads them (public pages only: it never submits, signs in, or sends one of your answers) and compares them
+with what it can fill. Other sites, Ashby included, show "form not readable without opening it".
+- The night run does it for the jobs it prepared. The result is in the job's folder (`form_check.json`), and the
+  kit and `jobstatus` show "2 questions to answer". A form is read again after 7 days.
+- `formcheck` lists the open questions over all jobs and prints the lines to add to `application_answers.md`.
+  `formcheck --answer` asks them one by one and adds what you type. One saved answer fixes that question on
+  every later form that words it the same way.
+- Questions about race, gender, veteran status, disability, pay, and legal declarations are listed as yours and
+  never guessed. A salary or citizenship text box is never sent to the writer.
+- It is a prediction: a form can add questions on the page that the public data doesn't list.
 
 **MyGreenhouse (recommended).** A free account at my.greenhouse.io, made with your application email and signed in
 in Edge, lets the agent click "Autofill with Greenhouse" on Greenhouse forms that offer it. That fills contact,
@@ -576,6 +591,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.57: every prepared job's form is checked before you open it**
+- New command `formcheck`: which required questions your saved answers don't cover, per job and grouped over all
+  jobs. `formcheck --answer` asks them in the terminal. The night run checks the jobs it prepared.
+- Fixed, found on real forms: a text-message consent question got your phone number; a "graduation date" or
+  "degree subject" question got "Bachelor's"; "years of post-graduate experience" got "May 2027"; sponsorship
+  in Korea and some other countries got your US answer; a Lever dropdown's label included its options; a
+  signature box could get your name; salary and citizenship text boxes went to the writer.
+- Your files: each prepared job's folder gets `form_check.json`. `application_answers.md` changes only when you
+  run `formcheck --answer`. Update the userscript in Tampermonkey to version 1.7 while
+  kitpilot is running.
 
 **v9.56: a resume made before your last update is made again**
 - A prepared job kept its old resume when the experience bank and the bases were updated, so an application could go

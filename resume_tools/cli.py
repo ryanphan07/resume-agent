@@ -35,6 +35,7 @@ Other:
   autopilot [N] [deep] [quick]   apply job after job, one fresh Claude session per job (what `autopilot` runs)
   prep [--count N]               night job: fast resumes for every queued job (no Claude), then N custom resumes (Claude)
   apps [--all]                   list applications (for /checkinbox)   answers add "Q" "A"   wait --seconds N
+  formcheck [--all] [--answer]   questions on prepared jobs' forms that can't be answered yet (no Claude)
   localllm detect|status|test|use  optional local model: screens job fit (findjobs) and sorts unclear emails (inbox)
 """
 
@@ -2030,6 +2031,12 @@ def cmd_status(a, cfg):
         out(f"QUEUE: {len(q)} job(s)" + (" (LOW: run /findjobs)" if len(q) < cfg.queue_low else ""))
         for i, r in enumerate(q[:5], 1):
             out(f"  {i}. {r['company']} | {r['role']} | {r.get('location', '')}")
+    from . import formcheck
+    waiting = [(j, n) for j in formcheck.prepared(store) if (n := formcheck.note(cfg, j))]
+    if waiting:
+        out("FORMS (the questions: python -m resume_tools formcheck)")
+        for j, n in waiting:
+            out(f"  {j.company} | {j.role}: {n}")
     applied = store.applied()
     out(f"APPLIED: {len(applied)} total, {sum(1 for r in applied if r.get('date_applied', '') >= date.today().isoformat())} today")
     sh = Sheet(store)
@@ -2700,15 +2707,30 @@ def cmd_wait(a, cfg):
         f"otherwise run this wait again.")
 
 
-def cmd_answers(a, cfg):
+def save_answer(cfg, question: str, answer: str) -> str:
+    """Add (or replace) the line for this question in data/application_answers.md; returns the line."""
     p = cfg.data_dir / "application_answers.md"
     with locked(cfg.jobs_dir):
         text = p.read_text(encoding="utf-8")
-        line = f"- {a.question.strip()}: {a.answer.strip()} (saved {date.today().isoformat()})"
-        key = a.question.strip().lower()
+        line = f"- {question.strip()}: {answer.strip()} (saved {date.today().isoformat()})"
+        key = question.strip().lower()
         lines = [l for l in text.splitlines() if not l.lower().startswith(f"- {key}:")]
         write_atomic(p, "\n".join(lines).rstrip() + "\n" + line + "\n")
-    out(f"Saved: {line}")
+    return line
+
+
+def cmd_answers(a, cfg):
+    out(f"Saved: {save_answer(cfg, a.question, a.answer)}")
+
+
+def cmd_formcheck(a, cfg):
+    from . import formcheck
+    results = formcheck.run(cfg, a.all)
+    out("\n".join(formcheck.report(results, how_to=not a.answer)))
+    if a.answer:
+        n = formcheck.answer(results, input, lambda q, v: f"Saved: {save_answer(cfg, q, v)}", out)
+        if n:
+            out(f"\n{n} answer(s) saved to data/application_answers.md; every later form uses them.")
 
 
 def cmd_apps(a, cfg):
@@ -2847,7 +2869,24 @@ def cmd_prep(a, cfg):
         raise
     finally:
         (Store(cfg).dir / "prep.json").unlink(missing_ok=True)  # never leave a job held by the night job
+    _prep_forms(cfg)
     _prep_extras(cfg)
+
+
+def _prep_forms(cfg) -> None:
+    """Night job, after tailoring: which questions on the prepared jobs' forms can't be answered yet (no Claude)."""
+    try:
+        from . import formcheck
+        results = formcheck.run(cfg)
+        if not results:
+            return
+        out("Forms of the prepared jobs:")
+        out("\n".join("   " + line for line in formcheck.report(results, how_to=False)))
+        waiting = sum(bool(r["result"].get("open")) for r in results)
+        if waiting:
+            overnight(cfg, f"{waiting} prepared job(s) have form questions to answer (formcheck --answer)")
+    except Exception as e:  # noqa: BLE001 - the check is a bonus; never stop the night job
+        out(f"(Form check skipped: {e})")
 
 
 def _alerts_and_priority(cfg, store) -> tuple[str, list]:
@@ -3598,6 +3637,12 @@ def write_kit(cfg, job, copied: bool = True) -> Path:
              f"- Resume: {job.pdf}" + ("  (this path is on your clipboard: paste it into the file dialog)" if copied else "")]
     if job.cover_pdf.exists():
         lines.append(f"- Cover letter: {job.cover_pdf}")
+    from . import formcheck
+    waiting = formcheck.note(cfg, job)
+    if waiting:
+        lines += ["", f"## {waiting[0].upper() + waiting[1:]} (no saved answer covers them)"]
+        lines += [f"- {i['q']}" for i in formcheck.current(cfg, job)["open"]]
+        lines += ["", "Save an answer for every later form: python -m resume_tools formcheck --answer"]
     qs = job.folder / "form_questions.md"
     if qs.exists():
         answers = saved_answers(cfg)
@@ -4300,6 +4345,11 @@ def main(argv=None):
     an.add_argument("question")
     an.add_argument("answer")
     an.set_defaults(fn=cmd_answers)
+
+    fc = sub.add_parser("formcheck", help="questions on prepared jobs' forms that can't be answered yet")
+    fc.add_argument("--all", action="store_true", help="also read the next 30 jobs that have no resume yet")
+    fc.add_argument("--answer", action="store_true", help="ask the open questions one by one and save what you type")
+    fc.set_defaults(fn=cmd_formcheck)
 
     ap = sub.add_parser("apps")
     ap.add_argument("--all", action="store_true")
