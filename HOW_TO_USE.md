@@ -575,6 +575,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.55: a long list no longer keeps better jobs out**
+- The night run used to look for more jobs only when fewer than 5 were left. With a long list, good new-grad jobs that
+  were not caught within a day of being posted never got in. Now it adds up to 10 a night, only ones that would stand
+  among the first 25 of your list (`queue_target`). `findjobs --better 10` does the same right away.
+- Your files: `jobs\queue.csv` gets those jobs added. No Claude.
+
 **v9.54: jobs that ask for years of experience leave the list, and new-grad jobs move up**
 - Postings that demand 2 or more years are now recognized in the ways companies really write it: "5+ years of
   experience, including ...", "4+ years building ...", "3+ years in ...", and under headings like "The ideal candidate

@@ -1,5 +1,6 @@
 """Which job locations count as California, and as the Bay Area."""
 
+import json
 import time
 
 import pytest
@@ -100,6 +101,33 @@ def test_park_replaces_a_queued_copy_under_another_link(workspace, cfg):
     st.add_to_queue({"id": "copy", "company": "Examplecorp", "role": "Software Engineer 1", "url": GH})
     cli.main(["park"])
     assert [r["id"] for r in st.queue()] == ["mine"]
+
+
+def test_a_long_list_still_lets_better_jobs_in(cfg, workspace, capsys):
+    with open(workspace / "config.toml", "a", encoding="utf-8") as f:
+        f.write("queue_target = 2\n")
+    st = Store(cfg)
+    for jid, score in (("a", "8"), ("b", "6"), ("c", "3"), ("d", "2")):
+        st.add_to_queue({"id": jid, "company": jid, "role": "Software Engineer", "url": f"https://x.com/{jid}", "score": score})
+    one = {"location": "San Jose, CA", "posted": "", "flags": [], "base_hint": "SWE", "source": "list"}
+    cands = [{**one, "id": f"n{n}", "company": company, "role": "Software Engineer, New Grad", "url": f"https://y.com/{n}", "score": score, **more}
+             for n, (company, score, more) in enumerate([("Good", 9.9, {}), ("Weak fit", 9.5, {"fit": 2}), ("Same", 6.0, {}), ("Next", 6.1, {}),
+                                                          # 7.0 on paper, 4.0 on the list after its age
+                                                          ("Old", 7.0, {"posted": "2020-01-01"})])]
+    st.dir.joinpath("candidates.json").write_text(json.dumps(cands), encoding="utf-8")
+
+    cli.main(["findjobs", "--better", "10"])
+
+    assert "Added 2 job(s)" in capsys.readouterr().out
+    assert [r["company"] for r in Store(cfg).queue()] == ["Good", "a", "Next", "b", "c", "d"]
+
+
+def test_the_night_run_looks_for_better_jobs_also_when_the_list_is_long(cfg, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "_cli", lambda *a, env=None: calls.append(a) or "ok")
+    cli.local_refill(cfg, better=True)
+    cli.local_refill(cfg)
+    assert [c[:2] for c in calls if c[1] != "--show"] == [("findjobs", "--better"), ("findjobs", "--auto")]
 
 
 def _prepared(cfg, st, jid, posting, role="Software Engineer", steps=("posting", "resume"), **row):
