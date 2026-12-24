@@ -563,6 +563,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.39: only software jobs, with the real company name**
+- A title with only "Engineer" in it no longer counts as software. "Aerodynamics Engineer", "Quality Engineer I" or
+  "Propulsion Engineer" stay off your list. Titles such as "Systems Engineer" or "Platform Engineer" stay on it unless
+  they also name hardware. A few odd software titles can be missed; `/apply <link>` always works.
+- LinkedIn job alerts show the real company. Most of them had a piece of the email's HTML in its place, so doubles
+  weren't noticed and company limits didn't work.
+- "Why this one" gives the date a job was posted. "Posted in the last few hours" was still shown weeks later.
+- The local model's description of you no longer says that you lack AWS, Spark and Kafka.
+- Your files: the next `kitpilot` or hourly check takes the wrong jobs off `jobs\queue.csv` and lists them. Jobs you
+  added yourself and the job you're on stay. Alerts in `jobs\alert_listings.json` are repaired when they are read.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.
