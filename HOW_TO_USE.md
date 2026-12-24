@@ -562,6 +562,17 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.42: lists saved from Excel keep company limits working**
+- After Excel saved `applied.csv`, `queue.csv` or `contacts.csv`, a company limit could stop counting with no message
+  (dates rewritten as `12/20/2026`), or a command could crash ("CSV UTF-8", or an accented name saved as plain CSV).
+  All three are now read, and dates written as month/day/year are understood.
+- An application with a date that can't be read now counts toward the company's limit, so check the date in
+  `applied.csv` if a limit looks reached too early.
+- Limits: slash dates are read month first (a file saved day first would be misread), and a job id that Excel itself
+  changed (one of only digits, or like `1e5`) can't be recovered.
+- Your files: nothing to do. A list Excel already saved is read correctly, and it is written back in the normal format
+  the next time the agent saves it.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.
