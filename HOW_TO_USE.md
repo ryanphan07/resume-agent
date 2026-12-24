@@ -282,6 +282,7 @@ What autopilot decides on its own:
    (one short call each; `prep --no-write` to skip).
 4. **With Claude:** custom-tailors the best-ranked jobs that need it (big tech, or fast resumes missing 3+ of your
    skills), up to `night_custom` (default 10) per night. The rest are custom-tailored when autopilot reaches them.
+   Steps 3 and 4 look only at the first `night_ahead` jobs of the list (default 15), the ones you would reach next.
 
 Next day, `kitpilot` / `autopilot` opens ready jobs immediately. Postings that couldn't be read unattended wait for
 you to paste them at apply time.
@@ -574,6 +575,27 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.54: jobs that ask for years of experience leave the list, and new-grad jobs move up**
+- Postings that demand 2 or more years are now recognized in the ways companies really write it: "5+ years of
+  experience, including ...", "4+ years building ...", "3+ years in ...", and under headings like "The ideal candidate
+  will have". So is "graduating December 2028 and beyond". Before, one word like "including" let them through.
+- Jobs that are already prepared are checked again, once, from the posting saved on your PC. The hourly check and
+  kitpilot say which ones left the list and quote the line. Jobs you added yourself, the one you have open and jobs
+  whose form is filled stay.
+- A posting that says it is for new grads moves up, also when its title doesn't. One that mentions 2+ years, or whose
+  title says 2026 graduates, moves down. The reason stands in the flags.
+- "Berkeley Heights, NJ" no longer counts as Berkeley, and old rows outside California leave the list.
+- Your files: `jobs\queue.csv` changes as described, the jobs that leave are recorded as skipped so they don't come
+  back, and `jobs\screened.json` remembers what was read. No web request and no Claude.
+
+**v9.53: the night job uses Claude only for the jobs you reach next**
+- Custom resumes and written answers are made at night for the first 15 jobs of the list (`night_ahead` in
+  `config.toml`, 0 = the whole list). Before, they were made for any job, and most of them never came up.
+- The fast resumes (no Claude) are still made for every job. A job further down gets its custom resume when it moves
+  up, or when kitpilot reaches it.
+- `prepjobs 15` still tailors 15 from the whole list.
+- Your files: nothing changes in `data\` or `jobs\`. Custom resumes that are there already are used as before.
+
 **v9.52: this week's jobs come before last month's**
 - A strong new posting still jumps to the front of the list, but only for 3 days. Before, each one got a point more
   than the last and kept it, so jobs from weeks ago stayed above every new one.
@@ -589,19 +611,6 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - The night run makes one web request per prepared job (none with `check_open = false`).
 - Your files: no format changes. Prepared jobs in `jobs\queue.csv` that have closed or hit a limit are skipped at
   their turn or on the next night run. Their folders under `resumes\` stay.
-
-**v9.54: jobs that ask for years of experience leave the list, and new-grad jobs move up**
-- Postings that demand 2 or more years are now recognized in the ways companies really write it: "5+ years of
-  experience, including ...", "4+ years building ...", "3+ years in ...", and under headings like "The ideal candidate
-  will have". So is "graduating December 2028 and beyond". Before, one word like "including" let them through.
-- Jobs that are already prepared are checked again, once, from the posting saved on your PC. The hourly check and
-  kitpilot say which ones left the list and quote the line. Jobs you added yourself, the one you have open and jobs
-  whose form is filled stay.
-- A posting that says it is for new grads moves up, also when its title doesn't. One that mentions 2+ years, or whose
-  title says 2026 graduates, moves down. The reason stands in the flags.
-- "Berkeley Heights, NJ" no longer counts as Berkeley, and old rows outside California leave the list.
-- Your files: `jobs\queue.csv` changes as described, the jobs that leave are recorded as skipped so they don't come
-  back, and `jobs\screened.json` remembers what was read. No web request and no Claude.
 
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,
