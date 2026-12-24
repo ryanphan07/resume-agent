@@ -582,6 +582,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   them by hand; the row's Notes show the subject of the email that caused the change.
 - Once, after `agentupdate`: run `updatesheet`.
 
+**v9.43: a single job is no longer mistaken for autopilot**
+- After filling a form for `/nextjob` or `/apply`, Claude can end its turn. Before, reading its own job guide made it
+  look like autopilot, so it kept waiting for your Submit (up to about 1.5 hours) and was then told to start the next
+  job.
+- Only a command you typed counts, and the last `/nextjob` or `/apply` decides. Autopilot is still noticed late in a
+  long session.
+- A damaged `jobs\.hook_state.json` no longer raises an error at every stop; the count starts again.
+- Your files: nothing in `data\` or `jobs\` changes.
+
 **v9.42: lists saved from Excel keep company limits working**
 - After Excel saved `applied.csv`, `queue.csv` or `contacts.csv`, a company limit could stop counting with no message
   (dates rewritten as `12/20/2026`), or a command could crash ("CSV UTF-8", or an accented name saved as plain CSV).
