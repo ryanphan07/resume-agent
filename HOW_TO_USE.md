@@ -583,6 +583,19 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your files: no format changes. Prepared jobs in `jobs\queue.csv` that have closed or hit a limit are skipped at
   their turn or on the next night run. Their folders under `resumes\` stay.
 
+**v9.54: jobs that ask for years of experience leave the list, and new-grad jobs move up**
+- Postings that demand 2 or more years are now recognized in the ways companies really write it: "5+ years of
+  experience, including ...", "4+ years building ...", "3+ years in ...", and under headings like "The ideal candidate
+  will have". So is "graduating December 2028 and beyond". Before, one word like "including" let them through.
+- Jobs that are already prepared are checked again, once, from the posting saved on your PC. The hourly check and
+  kitpilot say which ones left the list and quote the line. Jobs you added yourself, the one you have open and jobs
+  whose form is filled stay.
+- A posting that says it is for new grads moves up, also when its title doesn't. One that mentions 2+ years, or whose
+  title says 2026 graduates, moves down. The reason stands in the flags.
+- "Berkeley Heights, NJ" no longer counts as Berkeley, and old rows outside California leave the list.
+- Your files: `jobs\queue.csv` changes as described, the jobs that leave are recorded as skipped so they don't come
+  back, and `jobs\screened.json` remembers what was read. No web request and no Claude.
+
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,
   even when another list gives a different link and title. A refill no longer adds the same posting twice.

@@ -19,10 +19,22 @@ WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "sev
 NUM = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
 YEARS = re.compile(rf"(?<![\d.$])(?:minimum of |at least |min\.? )?{NUM}\s*(?:\+|\s*plus\b)?\s*(?:\(\d+\)\s*)?"
                    rf"(?:(?:-|–|to)\s*{NUM}\s*\+?\s*)?(?:years?|yrs?)\b(?=([^.;\n]{{0,90}}))", re.I)
-EXPERIENCE = re.compile(r"experience|industry|professional|working|work\b|hands-on", re.I)
-SOFTENER = re.compile(r"prefer|nice[- ]to[- ]have|bonus|\ba plus\b|\bis a plus|ideal|desir|equivalent|intern|"
-                      r"academic|coursework|school|universit|research|project|including|\bor (a |an )?"
-                      r"(master|m\.?s\b|phd|advanced|graduate)|(master|m\.s\.|ph\.?d|graduate degree)[^.]{0,40}\bor\b", re.I)
+EXPERIENCE = re.compile(r"experience|industry|professional|working|worked|work\b|hands-on", re.I)
+# "5+ years in data engineering", "2+ years building APIs": years without the word "experience". They count in a list or
+# under a requirements heading, where a company doesn't talk about itself.
+DOING = re.compile(r"^\s*(?:of |spent )?(?:in|as an?|with|on|across|doing|\w+ing)\b", re.I)
+# Years that studying, internships or own projects can stand in for.
+STUDY = re.compile(r"\bintern(ship)?s?\b|academic|coursework|(high|grad(uate)?) school|in lieu of (a |the )?degree|substitut|"
+                   r"(personal|side|own|school|class|course|academic|university|open[- ]source) projects?|\bor (a |an )?"
+                   r"(master|m\.?s\b|phd|advanced|graduate)|(master|m\.s\.|ph\.?d|graduate degree)[^.]{0,40}\bor\b", re.I)
+BOTH_DEGREES = re.compile(r"\b(?:bachelor|B\.?S|B\.?A)[.'’s]*(?: degree)?\s*(?:,|/|or|and/or)+\s*(?:a )?(?:master|M\.?S|graduate)[.'’s]*", re.I)
+FOR_OTHERS = re.compile(r"^\W*(for )?(experienced|senior|mid[- ]level) (hires|candidates|professionals)", re.I)
+NO_STUDY = re.compile(r"\b(excluding|excludes?|exclusive of|not (including|counting)|do(es)? not (include|count)|beyond|outside( of)?|"
+                      r"other than|post|after|non)[- ]+(your |any |of )?(intern|academic|coursework|graduat|school)", re.I)
+WISH = re.compile(r"prefer|nice[- ]to[- ]have|bonus|\ba plus\b|\bideally\b|desir", re.I)
+SCREEN_VERSION = 2  # raise it when scan() changes what it skips: saved postings are then read again (findjobs.check_postings)
+NEW_GRAD_TEXT = re.compile(r"new[- ]?(college )?grad|recent(ly)? grad|university grad|graduating|class of 20|early[- ]career|entry[- ]level|"
+                           r"\b0\s*(-|–|to)\s*[1-3]\+? years", re.I)
 # Numbers that aren't a requirement: a maximum, the length of a degree, someone else's experience, time at the company.
 MAXIMUM = re.compile(r"\b(up to|less than|fewer than|under|no more than|at most|maximum( of)?|within)\s+$", re.I)
 DEGREE_LENGTH = re.compile(r"^\s*(college |university |bachelor'?s )?degree\b", re.I)
@@ -36,12 +48,13 @@ OR_DEGREE = re.compile(rf"\bor\s+(?:(?:a|an|the|relevant|related)\s+)*{BACH}", r
 # "a BA or BS", "a master's or bachelor's": that "or" picks between degrees, not between a degree and the years.
 DEGREE_END = re.compile(rf"(?:{BACH}|\bmaster(?:'?s)?|\bM\.?S\.?|\bph\.?d\.?)(?: degree)?[,\s]*$", re.I)
 OWN_YEARS = re.compile(rf"\b{NUM}\s*\+?\s*(?:years?|yrs?)\b(?!\s+(?:college |university )?degree)", re.I)
+COMPANY = re.compile(r"\b(since|founded|history|our|we|we've|we have|vest(s|ed|ing)?)\b.{0,60}$", re.I)
 NOT_REQUIREMENT = re.compile(r"\b(over|more than|for|since|founded|history|our|we've|we have)\b.{0,25}$", re.I)
 
 ADV_DEGREE = re.compile(r"master'?s|\bM\.S\.|\bMS (degree|in)\b|\bMS ?/ ?Ph\.?D|\bMS or Ph\.?D|\bPh\.? ?D\b|doctora", re.I)
 BACHELOR = re.compile(r"bachelor|\bB\.?S\b|\bB\.S\.|\bB\.?A\b|\bBS/|undergrad|or equivalent", re.I)
 REQUIRED_WORD = re.compile(r"\brequire|\bmust\b|\bminimum\b|\bneed\b", re.I)
-DEGREE_SOFT = re.compile(r"prefer|\bplus\b|bonus|nice|ideal|desir|or equivalent|or related experience", re.I)
+DEGREE_SOFT = re.compile(r"encourag|welcome|prefer|\bplus\b|bonus|nice|ideal|desir|or equivalent|or related experience", re.I)
 
 CLEARANCE = re.compile(r"TS/SCI|top secret|secret clearance|security clearance|\bpolygraph|clearance (is )?required", re.I)
 CLEAR_OBTAIN = re.compile(r"(able|ability) to (obtain|get|acquire)|eligib|obtain and maintain|be granted", re.I)
@@ -63,7 +76,7 @@ YEAR = re.compile(r"\b20(2[4-9])\b")
 MONTH = (r"(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|"
          r"nov(ember)?|dec(ember)?|spring|summer|fall|winter|autumn)")
 MONTH_NUM = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
-             "nov": 11, "dec": 12, "spr": 3, "sum": 6, "fal": 9, "aut": 9, "win": 1}
+             "nov": 11, "dec": 12, "spr": 5, "sum": 6, "fal": 9, "aut": 9, "win": 1}
 MONTH_YEAR = re.compile(rf"\b{MONTH}\.?\s*(?:of\s*)?'?(20)?(2[4-9])\b", re.I)
 OFFICE = re.compile(r"(5|five) days (a|per|each) week|fully (on-?site|in[- ]office|in[- ]person)|100% (on-?site|in[- ]office)|"
                     r"in[- ]office (5|five) days|no remote", re.I)
@@ -103,6 +116,8 @@ def ai_flags(text: str) -> tuple[bool, bool, list[str]]:
 
 PREFERRED_HEAD = re.compile(r"prefer|nice[- ]to[- ]have|bonus|plus|ideal|desired|stand out|extra credit|"
                             r"would be great|it'?s great if|we'?d love", re.I)
+# "The ideal candidate will have:", "We'd love to hear from you if you have:" are how some companies write "Requirements".
+IDEAL_HEAD = re.compile(r"ideal candidate|love to hear from you if|(might|may|will|you'?ll) (thrive|be a (good|great|strong) fit|do well)", re.I)
 REQUIRED_HEAD = re.compile(r"minimum|basic|required|requirement|qualification|what you('ll)? (need|bring)|"
                            r"must[- ]have|you have|about you|who you are|you should have|what we('re)? look", re.I)
 
@@ -129,7 +144,7 @@ def _num(s: str | None) -> int | None:
 
 
 def _sections(text: str):
-    """Yield (section, sentence). section: 'required', 'preferred', or 'other' (from the nearest heading)."""
+    """Yield (section, sentence, in a list). section: 'required', 'preferred', or 'other' (from the nearest heading)."""
     section = "other"
     for raw in text.splitlines():
         line = raw.strip().strip("*#:-•· ").strip()
@@ -138,23 +153,40 @@ def _sections(text: str):
         words = line.split()
         bullet = raw.strip()[:1] in "-*•·–"
         if not bullet and len(line) <= 70 and len(words) <= 9 and not line.endswith((".", ",")):
-            if PREFERRED_HEAD.search(line):
+            if IDEAL_HEAD.search(line):
+                section = "required"
+            elif PREFERRED_HEAD.search(line):
                 section = "preferred"
             elif REQUIRED_HEAD.search(line):
                 section = "required"
             elif len(words) <= 5 and line[:1].isupper() and not re.search(r"\d", line):
                 section = "other"  # e.g. "Benefits", "About us", "What you'll do"
         for sent in re.split(r"(?<=[.;!?])(?<![A-Z]\.)(?<!e\.g\.)(?<!i\.e\.)(?<!etc\.)\s+", line):
-            yield section, sent
+            yield section, sent, bullet
 
 
 def _month(m: re.Match) -> tuple[int, int]:
     return 2000 + int(m.group(m.lastindex)), MONTH_NUM.get(m.group(1)[:3].lower(), 6)
 
 
-def _not_a_requirement(before: str, tail: str) -> bool:
-    return bool(NOT_REQUIREMENT.search(before) or MAXIMUM.search(before) or SOMEONE_ELSE.search(before)
+def _not_a_requirement(before: str, tail: str, asked: bool = False) -> bool:
+    """asked: the line stands in a list or under a requirements heading, so "more than 3 years" is a demand there."""
+    company = COMPANY.search(before) if asked else NOT_REQUIREMENT.search(before)
+    return bool(company or MAXIMUM.search(before) or SOMEONE_ELSE.search(before)
                 or DEGREE_LENGTH.search(tail) or (AFTER.search(before) and AT_COMPANY.search(tail)))
+
+
+def _wish(before: str, after: str) -> bool:
+    """These years themselves are only wished for: not "2+ years of experience, with 5 years preferred"."""
+    own = re.split(r"[,;(]", after, maxsplit=1)
+    rest = re.match(r"\s*(?:strongly |highly )?(?:preferred|desired|ideally|a plus|nice)", own[1], re.I) if len(own) > 1 else None
+    return bool(WISH.search(re.split(r"[,;]", before)[-1]) or WISH.search(own[0]) or rest)
+
+
+def _can_apply_anyway(lo: int, before: str, after: str, sent: str) -> bool:
+    """Something a new grad has counts instead of these years, or they are only a wish."""
+    study = STUDY.search(BOTH_DEGREES.sub("a bachelor's", sent)) and not NO_STUDY.search(sent)
+    return bool(study or _wish(before, after) or _degree_instead(before, after) or (lo <= 2 and "equivalent" in after.lower()))
 
 
 def _degree_instead(before: str, after: str) -> bool:
@@ -166,25 +198,34 @@ def _degree_instead(before: str, after: str) -> bool:
                for m in OR_DEGREE.finditer(after))
 
 
+def for_new_grads(text: str) -> bool:
+    """The posting itself speaks to new grads. Its first lines are left out: they hold the title from the job list."""
+    body = re.split(r"\n\s*\n", text.strip(), maxsplit=2)[-1]
+    return bool(NEW_GRAD_TEXT.search(body))
+
+
 def scan(text: str, title: str = "") -> Screen:
     s = Screen()
     new_grad = bool(NEW_GRAD_TITLE.search(title or ""))
-    for section, sent in _sections(text):
+    said_so = bool(NEW_GRAD_TEXT.search(text))  # job lists put "New Grad" on titles whose posting asks for years
+    for section, sent, bullet in _sections(text):
         preferred = section == "preferred"
         # Years of experience
         for m in YEARS.finditer(sent):
             lo, tail = _num(m.group(1)), m.group(3) or ""
-            if lo is None or lo == 0 or lo > 12 or not EXPERIENCE.search(tail + sent[: m.start()][-30:]):
+            before, after = sent[: m.start()], sent[m.end():]
+            asked = section == "required" or bullet or bool(re.search(r"\byou(['’]ve| have| are|['’]re)\b", before, re.I))
+            if lo is None or lo == 0 or lo > 12 or not (EXPERIENCE.search(tail + before[-60 if asked else -30:]) or (asked and DOING.search(tail))):
                 continue
-            if _not_a_requirement(sent[: m.start()], m.group(3) or ""):
+            if _not_a_requirement(before, tail, asked) or FOR_OTHERS.search(sent):
                 continue
             label = f"{lo}+ years of experience"
-            optional = SOFTENER.search(sent) or _degree_instead(sent[: m.start()], sent[m.end():])
-            if lo >= 2 and not preferred and not optional and not new_grad:
+            optional = _can_apply_anyway(lo, before, after, sent)
+            if lo >= 2 and not preferred and not optional and not (new_grad and (lo == 2 or said_so)):
                 s.add("hard", f"{label} required", sent)
             elif lo >= 2:
                 s.add("soft", f"{label} ({'preferred' if preferred else 'mentioned'})", sent)
-            elif not preferred and not SOFTENER.search(sent):
+            elif not preferred and not optional:
                 s.add("soft", f"{label} (internships usually count)", sent)
         # Advanced degree and clearance, minus anything the sentence says is not needed
         needed = NOT_NEEDED.sub(" ", sent)
@@ -213,7 +254,7 @@ def scan(text: str, title: str = "") -> Screen:
                 if latest < (2027, 5):
                     s.add("soft", "graduation window may end before May 2027", sent)
                 elif years[0] > 2027:
-                    s.add("soft", "graduation window starts after 2027", sent)
+                    s.add("hard", "only for students who graduate after 2027", sent)
         if OFFICE.search(sent):
             s.add("soft", "fully in-office", sent)
         if RELOCATE.search(sent):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from resume_tools.screen import ai_flags, pay_range, scan
+from resume_tools.screen import ai_flags, for_new_grads, pay_range, scan
 
 
 def labels(text: str, title: str = "Software Engineer") -> tuple[list[str], list[str]]:
@@ -214,3 +214,63 @@ def test_no_ai_policy():
 ])
 def test_pay_range(text, expected):
     assert pay_range(text) == expected
+
+
+# ------------------------------------------------------------------ wording from real postings (2026-12-23)
+@pytest.mark.parametrize("line", [
+    "5+ years of experience in Machine Learning, including ownership of projects from prototype through production",
+    "At least 4 years building databases, data infrastructure, or distributed data systems",
+    "3+ years in a customer-facing technical role (Solutions Engineering, pre-sales, or technical consulting)",
+    "3–5+ years in security operations, IT security or a SOC/analyst role.",
+    "At least 2 years of software development experience, with approximately 5 years preferred.",
+    "7+ years of professional engineering experience (excluding internships) in relevant roles",
+    "You have 2+ years of building and running production software.",
+    "You’ve worked on a core engineering team for 5+ years and have shipped major projects end to end.",
+    "Bachelor's or Master's in Computer Science or a related field, or equivalent experience, plus 3+ years of professional work",
+    "Typically 4+ years in ML engineering or research",
+    "More than 3 years of professional experience",
+])
+def test_years_are_required_however_the_line_is_written(line):
+    hard, _ = labels(f"What you bring\n- {line}")
+    assert any("years of experience required" in h for h in hard), hard
+
+
+@pytest.mark.parametrize("line", [
+    "2+ years of experience in data science, or equivalent practical experience.",
+    "OR 3+ years of professional experience building software in lieu of a degree",
+    "High school diploma (or equivalent) with 2 years of work experience.",
+    "4+ years of experience in a regulated environment may be substituted for a Bachelor's Degree",
+    "For experienced hires: 2+ years of experience in robotics software engineering",
+    "3+ years of experience with Go preferred",
+    "Preferred: 3+ years of experience with Go",
+    "Generous equity grant vested over 4 years",
+    "We have spent 5 years building this platform",
+    "Recent PhD graduates with strong research experience are encouraged to apply.",
+])
+def test_years_that_are_no_demand_do_not_skip_a_job(line):
+    hard, _ = labels(f"What you bring\n- {line}")
+    assert hard == []
+
+
+@pytest.mark.parametrize("head", ["The ideal candidate will have:", "We'd love to hear from you if you have:", "You might thrive in this role if you:"])
+def test_some_companies_call_their_requirements_something_nicer(head):
+    assert labels(f"{head}\n- 5+ years of software engineering experience")[0] == ["5+ years of experience required"]
+    assert labels(f"Nice to have\n- 5+ years of software engineering experience")[0] == []
+
+
+def test_a_new_grad_title_from_a_job_list_does_not_hide_the_years():
+    years = "Requirements\n- 5+ years of data engineering experience"
+    assert labels(years, title="Data Engineer New Grad")[0]
+    assert labels(f"Open to recent graduates.\n{years}", title="Data Engineer New Grad")[0] == []
+
+
+def test_graduation_windows_around_may_2027():
+    assert labels("- Graduating December 2028 and beyond.")[0] == ["only for students who graduate after 2027"]
+    hard, soft = labels("Must have graduated within the past 12 months, or will be graduating by Spring 2027.")
+    assert hard == [] and not any("graduation window" in s for s in soft)
+
+
+def test_a_posting_that_speaks_to_new_grads():
+    head = "Source: https://x.co/1\n\nEngineer, New Grad\nCompany: X\n\n"
+    assert for_new_grads(head + "About the job\n\n- 0–2 years of experience")
+    assert not for_new_grads(head + "About the job\n\n- You ship software")

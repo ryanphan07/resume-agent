@@ -1282,14 +1282,20 @@ def cmd_stories(a, cfg):
 
 def drop_misfits(cfg) -> None:
     """Say which jobs an older version had let onto the list and that are gone now (findjobs.drop_misfits)."""
-    from .findjobs import drop_misfits as drop
+    from .findjobs import check_postings, drop_misfits as drop
     store = Store(cfg)
     job = store.current()
     gone = drop(store, keep=job.id if job else "")
     if gone:
         store.log("misfits_dropped", count=len(gone))
-        out(f"Took {len(gone)} job(s) off your list that aren't software jobs or have no company name:")
+        out(f"Took {len(gone)} job(s) off your list that aren't software jobs, aren't in California or "
+            "have no company name:")
         out("\n".join(f"   {line}" for line in gone))
+    out_of_reach = check_postings(cfg, store, keep=job.id if job else "")
+    if out_of_reach:
+        push_queue(store)
+        out(f"Took {len(out_of_reach)} job(s) off your list whose posting asks for more than a new grad has:")
+        out("\n".join(f"   {line}" for line in out_of_reach))
 
 
 def cmd_fresh(a, cfg):
