@@ -3,6 +3,8 @@ is pinned: it gets exactly this answer, or it is left for Ryan (LEFT). Made-up a
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from resume_tools import autofill
@@ -218,10 +220,13 @@ def answers_cfg(cfg):
     return cfg
 
 
-def fill(cfg, label: str, typ: str = "text", options: list[str] | None = None, required: bool = False):
+def fill(cfg, label: str, typ: str = "text", options: list[str] | None = None, required: bool = False,
+         location: str = "Testville, CA", company: str = "Examplecorp"):
     """What the form gets for one field: the value, the option or True for a ticked box; LEFT when it is Ryan's."""
     field = {"id": "f", "label": label, "type": typ, "options": options or [], "required": required}
-    plan = autofill.build_plan(cfg, None, [field], None, None)
+    job = SimpleNamespace(location=location, company=company, cover_pdf=cfg.jobs_dir / "no_cover.pdf",
+                          folder=cfg.jobs_dir)
+    plan = autofill.build_plan(cfg, job, [field], None, None)
     if not plan["fills"]:
         return LEFT
     got = plan["fills"][0]
@@ -352,6 +357,56 @@ def test_draft_needs_its_own_question(cfg, monkeypatch, label, expected):
     from types import SimpleNamespace
     (cfg.data_dir / "application_answers.md").write_text(ANSWERS, encoding="utf-8")
     monkeypatch.setattr("resume_tools.writer.drafted", lambda _: "### Why Acme?\nBecause.\n")
-    job = SimpleNamespace(cover_pdf=cfg.jobs_dir / "none.pdf")
+    job = SimpleNamespace(cover_pdf=cfg.jobs_dir / "none.pdf", location="", company="Acme")
     plan = autofill.build_plan(cfg, job, [{"id": "f", "label": label, "type": "textarea"}], None, None)
     assert (plan["fills"][0]["value"] if plan["fills"] else LEFT) == expected
+
+
+PERMITTED, SPONSORED = "Are you legally authorized to work {}?", "Will you now or in the future require sponsorship {}?"
+
+
+@pytest.mark.parametrize("where", [
+    "in Korea", "in korea", "in Nigeria", "in Kenya", "in the EU", "in the region", "in North America",
+    "in California", "in the US or Korea", "in the United States or Canada", "in the US, Norway, or Chile",
+    "in Mexico City", "in México", "at our Nairobi office"])
+@pytest.mark.parametrize("question,location", [(PERMITTED, "Testville, CA"), (SPONSORED, "Testville, CA")])
+def test_work_permission_anywhere_else_is_left(answers_cfg, question, location, where):
+    if where == "in the region":
+        location = "Seoul, South Korea"
+    assert fill(answers_cfg, question.format(where), location=location) == LEFT
+
+
+@pytest.mark.parametrize("where", ["in the US", "in the U.S.", "in the U.S.A.", "in the USA", "in the United States",
+                                   "in the United States of America", "in the us"])
+@pytest.mark.parametrize("location", ["Testville, CA", "Toronto, ON, Canada", ""])
+def test_a_question_naming_the_united_states_is_answered(answers_cfg, where, location):
+    assert fill(answers_cfg, PERMITTED.format(where), location=location) == "Yes"
+    assert fill(answers_cfg, SPONSORED.format("to work " + where), location=location) == "No"
+
+
+@pytest.mark.parametrize("location", [
+    "San Francisco, CA", "SF", "New York, NY", "NYC", "Seattle, Washington", "Remote in USA", "United States",
+    "Dublin, CA", "Washington, D.C.", "San Jose, CA; Austin, TX", "Mountain View, CA or Remote - US"])
+def test_no_place_named_and_a_us_job_is_answered(answers_cfg, location):
+    assert fill(answers_cfg, PERMITTED.format("for Examplecorp"), location=location) == "Yes"
+    assert fill(answers_cfg, "Do you require visa sponsorship?", location=location) == "No"
+
+
+@pytest.mark.parametrize("location", [
+    "", "Remote", "Multiple locations", "London, UK", "Seoul, South Korea", "Toronto, ON, Canada", "Toronto, CA",
+    "Berlin, DE", "Bengaluru, IN", "San Francisco, CA; Singapore", "San Francisco, CA or Nairobi"])
+def test_no_place_named_and_a_job_not_surely_in_the_us_is_left(answers_cfg, location):
+    assert fill(answers_cfg, PERMITTED.format("for us"), location=location) == LEFT
+    assert fill(answers_cfg, "Do you require visa sponsorship?", location=location) == LEFT
+
+
+def test_the_company_name_is_not_read_as_a_place(answers_cfg):
+    question = "Do you require sponsorship to work at Acme Robotics?"
+    assert fill(answers_cfg, question, company="Acme Robotics") == "No"
+    assert fill(answers_cfg, question) == LEFT
+
+
+def test_with_no_job_only_a_question_naming_the_us_is_answered(answers_cfg):
+    for label, expected in [("Work authorization", []), ("Are you authorized to work in the US?", ["Yes"])]:
+        plan = autofill.build_plan(answers_cfg, None, [{"id": "f", "label": label}], None, None)
+        assert [f["value"] for f in plan["fills"]] == expected

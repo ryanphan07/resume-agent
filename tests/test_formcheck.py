@@ -125,7 +125,8 @@ def known(cfg):
 
 
 def prepare(cfg, jid: str, url: str, company: str, queued: bool = True):
-    row = {"id": jid, "company": company, "role": "Software Engineer", "url": url}
+    row = {"id": jid, "company": company, "role": "Software Engineer", "url": url,
+           "location": "Testville, CA"}
     if queued:
         Store(cfg).add_to_queue(dict(row))
     job = open_job(Store(cfg), row)
@@ -263,7 +264,8 @@ def test_a_saved_answer_that_is_none_of_the_choices_is_reported(cfg, typ):
 
 def test_an_answer_a_rule_owns_is_not_offered_as_a_new_line(cfg):
     save_answer(cfg, "Sponsorship", "No")
-    field = {"id": "f", "label": "Will you require visa sponsorship?", "type": "radio", "required": True,
+    field = {"id": "f", "label": "Will you require visa sponsorship to work in the United States?",
+             "type": "radio", "required": True,
              "options": ["I will", "I will not"]}
     [item] = formcheck.compare(cfg, None, [field])["open"]
     assert item["kind"] == "manual" and item["no_match"] and item["his"]

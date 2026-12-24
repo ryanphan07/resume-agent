@@ -176,3 +176,47 @@ def test_an_old_row_outside_california_leaves_the_list(cfg):
     assert findjobs.drop_misfits(st) == ["Bank | Software Developer\n      https://x.com/1"]
     assert [(h["event"], h["url"]) for h in st.history()] == [("misfit_dropped", "https://x.com/1")]
     assert st.skipped_ids() == set()  # it can still come back
+
+
+DAY = 86400
+
+
+@pytest.mark.parametrize("age_days,bonus", [(0, 1.5), (1.9, 1.5), (2.1, 1), (6.9, 1), (7.1, 0.5), (13.9, 0.5),
+                                            (14.1, 0)])
+def test_a_newer_posting_scores_higher(tmp_path, age_days, bonus):
+    cfg = Config(jobs_dir=tmp_path / "jobs", resumes_dir=tmp_path / "resumes", data_dir=tmp_path / "data",
+                 max_age_days=30)
+    posting = {**_listed("https://acme.example/1"), "date_posted": time.time() - age_days * DAY}
+    [found] = _found(cfg, posting)
+    assert found.score == 3 + findjobs.title_score(cfg, "Examplecorp", posting["title"]) + bonus
+
+
+def test_a_form_that_needs_no_account_and_a_link_that_needs_a_paste(tmp_path):
+    cfg = Config(jobs_dir=tmp_path / "jobs", resumes_dir=tmp_path / "resumes", data_dir=tmp_path / "data")
+
+    def score(**over):
+        [found] = _found(cfg, {**_listed("https://acme.example/1"), **over})
+        return found.score
+
+    plain = score()
+    assert score(url=GH) - plain == 1
+    assert plain - score(_login=True) == 1
+
+
+def test_rescore_row_bonuses():
+    row = {"company": "Acme", "role": "Software Engineer", "url": "https://acme.example/1", "location": "SF"}
+    plain = findjobs.rescore_row(Config(), row)
+
+    def bonus(**over):
+        return findjobs.rescore_row(Config(), {**row, **over}) - plain
+
+    assert bonus(url=GH) == 1
+    assert bonus(source="shortlist") == bonus(reason="hand-picked") == 1
+    assert bonus(flags=findjobs.WELCOME) == 1.5
+
+
+@pytest.mark.parametrize("title,points", [("Software Engineer", 0), ("Software Engineer, New Grad", 2),
+                                          ("Backend Engineer", 1.5)])
+def test_title_bonuses(title, points):
+    assert findjobs.title_score(Config(), "Acme", title) == points
+    assert findjobs.title_score(Config(preferred_companies=["Acme"]), "Acme", title) == points + 1

@@ -391,7 +391,10 @@ availability, demographics, and a **Learned answers** section.
   replaces the saved answer for that question).
 - Autofill and the userscript reuse a saved answer only for the same question: the words that matter must all match,
   so a differently worded question stays yellow for you. Save it with the form's wording to have it filled next time.
-  Questions that can be read two ways (another country's work authorization, a double negative) and consent boxes
+  Work authorization and sponsorship are filled only when the question names the United States, or names no place and
+  every place the job lists is in the US (v9.63). Another country, a region ("in the EU"), a list of countries, or a
+  word the agent doesn't know in the question leaves it for you.
+  Questions that can be read two ways (a double negative) and consent boxes
   such as arbitration, background check, or text messages are also left for you, and so is a yes/no question where
   two options start with the same word ("Yes, with sponsorship", "Yes, without sponsorship").
 - A dropdown or button list is filled only when one option means the same as your saved answer: the same words, or
@@ -623,6 +626,14 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.63: work permission is answered only for the US, and tests hold Claude's limits in place**
+- Work authorization and sponsorship are left for you unless the question names the United States, or names no place
+  and the job is in the US. Before, a place missing from a list of countries ("in the EU") got your US answer.
+- Expect a few more yellow fields: a job listed only as "Remote" or abroad, or a question worded in an unusual way.
+- New tests fail if a Claude call gets a tool it shouldn't, if a new caller appears without a stated tool list, or if
+  limits in the stop hook, resume checks, company blocks or job scores are loosened.
+- Your files: nothing in `data\` or `jobs\` changes.
 
 **v9.61: the last known gaps in filling a form**
 - A saved "Decline to self-identify" now picks a form's own wording of it ("I don't wish to answer", "Prefer not to

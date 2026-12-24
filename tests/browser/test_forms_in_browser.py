@@ -94,7 +94,7 @@ def agent(cfg, monkeypatch, request):
     spec = getattr(request.node, "callspec", None)
     site = spec.params.get("site", "greenhouse") if spec else "greenhouse"
     job = Job(id="a1", company="Examplecorp", role="Software Engineer", folder=cfg.resumes_dir / "Examplecorp",
-              url=SITES[site][0])
+              url=SITES[site][0], location="Testville, CA")
     job.save()
     job.pdf.write_bytes(RESUME.encode())
     job.cover_pdf.write_bytes(COVER.encode())

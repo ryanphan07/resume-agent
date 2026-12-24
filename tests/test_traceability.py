@@ -267,3 +267,9 @@ def test_render_cover_escapes_latex_specials():
     tex = checks.render_cover(TEMPLATE, 'Saved 50% & "more" for $0_x', "Acme")
     assert r"50\% \& ``more'' for \$0\_x" in tex
     assert "Acme Hiring Team" in tex
+
+
+@pytest.mark.parametrize("gpa", ["GPA 3.9", "GPA: 3.9", "3.9 GPA"])
+def test_gpa_is_refused_however_it_is_written(base_tex, corpus, gpa):
+    tex = edit(base_tex, "B.A. in Computer Science}", "B.A. in Computer Science, " + gpa + "}")
+    assert "GPA appears on the resume. Remove it." in source_report(tex, base_tex, corpus).errors
