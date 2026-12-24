@@ -35,6 +35,7 @@ Other:
   autopilot [N] [deep] [quick]   apply job after job, one fresh Claude session per job (what `autopilot` runs)
   prep [--count N]               night job: fast resumes for every queued job (no Claude), then N custom resumes (Claude)
   apps [--all]                   list applications (for /checkinbox)   answers add "Q" "A"   wait --seconds N
+  selfcheck                      what is wrong in your settings, resumes, job list, interview times (silent if nothing)
   formcheck [--all] [--answer]   questions on prepared jobs' forms that can't be answered yet (no Claude)
   localllm detect|status|test|use  optional local model: screens job fit (findjobs) and sorts unclear emails (inbox)
 """
@@ -1476,7 +1477,9 @@ def cmd_interviews(a, cfg):
         return
     for e in rows:
         extra = "" if e["status"] == "upcoming" else f"  [{e['status']}]"
+        said = I.doubt(e) if e["status"] == "upcoming" else ""
         out(I.label(e) + extra + ("" if e.get("guide") else "  [guide pending]")
+            + (f"\n     the email says: \"{said}\"" if said else "")
             + (f"\n     guide: {e['guide']}" if e.get("guide") and a.paths else ""))
     out("Open a guide: interviews --open <n>.  Set a time: interview set <n> --when \"Dec 3 2pm\".  After it: debrief <Company>")
 
@@ -1508,6 +1511,8 @@ def cmd_interview(a, cfg):
         if not w:
             sys.exit(f'Couldn\'t read "{a.deadline}".')
         e["deadline"], e["deadline_guess"] = w.isoformat(timespec="minutes"), False
+    if a.when or a.deadline:
+        e["by_hand"] = True  # his own time: nothing to compare with the email
     if a.platform:
         e["platform"] = a.platform
     if a.action in ("cancel", "done"):
@@ -1959,9 +1964,10 @@ def cmd_done(a, cfg):
 def cmd_skip(a, cfg):
     store = Store(cfg)
     job = store.current()
-    if not job:
+    named = (store.stored_id(a.url) or job_id(a.url)) if a.url else ""
+    if not job or (named and named != job.id):
         if a.url:
-            jid = store.stored_id(a.url) or job_id(a.url)
+            jid = named
             store.remove_from_queue(jid)
             store.log("skipped", id=jid, url=a.url, reason=a.reason)
             out(f"Skipped {a.url}: {a.reason}")
@@ -2043,6 +2049,7 @@ def cmd_status(a, cfg):
     pending = len(sh.pending())
     out("GOOGLE SHEET: " + (f"connected ({sh.sheet_url})" if sh.connected else "not connected (see HOW_TO_USE.md, 'The Google Sheet')")
         + (f"; {pending} change(s) waiting to sync" if pending else "") + (f"; last error: {err}" if err else ""))
+    show_selfcheck(cfg)
 
 
 def cmd_queue(a, cfg):
@@ -2419,6 +2426,7 @@ def cmd_doctor(a, cfg):
             rep = run_check(cfg, tmp)
             line(rep.ok, f"{base} base: pages={rep.pages} overfull={rep.overfull} errors={len(rep.errors)}",
                  rep.latex_error or "; ".join(rep.errors))
+    show_selfcheck(cfg)
     out("\nAll set." if ok else "\nFix the FIX lines, then run this again.")
     sys.exit(0 if ok else 1)
 
@@ -2861,6 +2869,7 @@ def today_count(store) -> int:
 
 def cmd_prep(a, cfg):
     _start_trace(cfg)
+    hourly = a.count == 0  # asked for here: _prep fills a.count in from night_custom, which may be 0
     try:
         _prep(a, cfg)
     except Exception as e:  # noqa: BLE001
@@ -2871,6 +2880,31 @@ def cmd_prep(a, cfg):
         (Store(cfg).dir / "prep.json").unlink(missing_ok=True)  # never leave a job held by the night job
     _prep_forms(cfg)
     _prep_extras(cfg)
+    if not hourly:  # the hourly pass skips it: checking every resume takes LaTeX a few minutes
+        _selfcheck(cfg)
+
+
+def _selfcheck(cfg) -> None:
+    """The checks Ryan would do by hand after an update (selfcheck.py). Never stops the night job."""
+    from . import selfcheck
+    try:
+        if any(p.get("dropped") for p in selfcheck.run(cfg)):
+            push_queue(Store(cfg))
+    except Exception as e:  # noqa: BLE001
+        out(f"(Selfcheck skipped: {e})")
+
+
+def show_selfcheck(cfg) -> None:
+    from . import selfcheck
+    for line in selfcheck.lines(cfg):
+        out(line)
+
+
+def cmd_selfcheck(a, cfg):
+    """Check settings, rules, resumes, the job list, interview times and the userscript (no Claude)."""
+    migrate(cfg, quiet=True)
+    _selfcheck(cfg)
+    show_selfcheck(cfg)
 
 
 def _prep_forms(cfg) -> None:
@@ -3900,6 +3934,7 @@ def cmd_autopilot(a, cfg):
     migrate(cfg)
     drop_misfits(cfg)
     show_overnight(cfg)
+    show_selfcheck(cfg)
     from .priority import show as show_priority
     show_priority(cfg, out)
     show_fresh_and_replies(cfg)
@@ -4393,6 +4428,9 @@ def main(argv=None):
     wr.add_argument("--cover", action="store_true", help="write a cover letter too")
     wr.add_argument("--model", default="sonnet")
     wr.set_defaults(fn=cmd_write)
+
+    sub.add_parser("selfcheck", help="check settings, resumes, the job list and more; silent when all is well"
+                   ).set_defaults(fn=cmd_selfcheck)
 
     pr = sub.add_parser("prep")
     pr.add_argument("--count", type=int, default=None, help="custom resumes to tailor this run (default: night_custom in config.toml); fast ones: all")

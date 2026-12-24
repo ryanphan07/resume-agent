@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from datetime import date
 from pathlib import Path
@@ -25,10 +26,25 @@ DEFAULT_FORBIDDEN = [
 
 
 _told: set[str] = set()
+_listeners: list[list[str]] = []
+
+
+@contextmanager
+def listening():
+    """Every mistake reported inside the block, also one that was already printed (selfcheck)."""
+    heard: list[str] = []
+    _listeners.append(heard)
+    try:
+        yield heard
+    finally:
+        _listeners.pop()
 
 
 def _tell(msg: str) -> None:
     """Report a mistake in one of Ryan's files, once per process. stderr: hooks and commands may read stdout."""
+    for heard in _listeners:
+        if msg not in heard:
+            heard.append(msg)
     if msg not in _told:
         _told.add(msg)
         print(f"resume-agent: {msg}", file=sys.stderr)

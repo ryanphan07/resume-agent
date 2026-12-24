@@ -199,6 +199,79 @@ def read_email(body: str, subject: str = "", received: datetime | None = None) -
     return out
 
 
+# ---------------------------------------------------------------- is the time the one in the email?
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\b" + MONTH + r"\.?\s+\d{1,2}(?!\d)(?:st|nd|rd|th)?(?:,?\s+\d{4})?"
+                  r"|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b(?:today|tomorrow)\b")
+CLOCK = re.compile(r"(?<![\d:])(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|([01]?\d|2[0-3]):([0-5]\d)(?!\d))|\b(noon)\b")
+# "2-3pm", "2:30 to 3pm": the start has no am or pm of its own
+SPAN = re.compile(r"(?<![\d:/-])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(?:-|\u2013|\u2014|to\b)\s*(1[0-2]|0?[1-9])(?::[0-5]\d)?"
+                  r"\s*(am|pm)\b")
+ENDS_A_SPAN = re.compile(r"(?:am|pm|:\d\d)\s*(?:-|\u2013|\u2014|to|until)\s*$")
+
+
+def _clocks(t: str) -> list[tuple[int, int, int | None]]:
+    """(hour, minute, hours to Pacific; None: a zone that isn't converted) of every start time in lower-case text."""
+    def shift(end: int) -> int | None:
+        z = ZONE_AFTER.match(t, end)
+        return ZONES[z.group(1)] if z else 0
+
+    out, taken = [], set()
+    for m in SPAN.finditer(t):
+        first, last, half = int(m.group(1)) % 12, int(m.group(3)) % 12, m.group(4)
+        if first > last:  # "11-1pm" starts in the morning
+            half = "am" if half == "pm" else "pm"
+        out.append((first + (12 if half == "pm" else 0), int(m.group(2) or 0), shift(m.end())))
+        taken.add(m.start(3))
+    for m in CLOCK.finditer(t):
+        if m.start() in taken or ENDS_A_SPAN.search(t[:m.start()]):
+            continue
+        if m.group(6):
+            h, mi = 12, 0
+        elif m.group(3):
+            h, mi = int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0), int(m.group(2) or 0)
+        else:
+            h, mi = int(m.group(4)), int(m.group(5))
+        if h < 24 and mi < 60:
+            out.append((h, mi, shift(m.end())))
+    return out
+
+
+def doubt(e: dict) -> str:
+    """The sentence of the email when the entry's date or time does not occur in it (Pacific time), else ''.
+
+    '' too when there is nothing to compare: a time set by hand or guessed, no email, a deadline counted from when
+    the email came ("within 5 days"), or a time zone that isn't converted."""
+    d, text = due_at(e), e.get("time_email") or e.get("email") or ""
+    if not d or not text or e.get("by_hand") or (e["kind"] == "oa" and e.get("deadline_guess")):
+        return ""
+    if (e.get("other") or {}).get("moved") and not e.get("time_email"):
+        return ""  # moved by a later email that was not kept
+    text = _ampm(text)
+    t = text.lower()
+    if e["kind"] == "oa" and WITHIN.search(t):
+        return ""
+    try:
+        ref = datetime.fromisoformat(e.get("created") or "")
+    except ValueError:
+        ref = d
+    days = {x.date() for x in (_parse(m.group(0), ref)[0] for m in DATE.finditer(t)) if x}
+    clocks = _clocks(t)
+    if (not days and not clocks) or any(c[2] is None for c in clocks):
+        return ""
+    if not clocks or (e["kind"] == "oa" and (d.hour, d.minute) == (23, 59)):
+        if not days or d.date() in days:
+            return ""
+    elif not days:
+        if any(((h + s) % 24, mi) == (d.hour, d.minute) for h, mi, s in clocks):
+            return ""
+    elif any(datetime(day.year, day.month, day.day, h, mi) + timedelta(hours=s) == d
+             for day in days for h, mi, s in clocks):
+        return ""
+    parts = [" ".join(p.split()) for p in re.split(r"(?<=[.!?])\s+|\n", text)]
+    found = next((p for p in parts if _clocks(p.lower())), "") or next((p for p in parts if DATE.search(p.lower())), "")
+    return found[:160]
+
+
 # ---------------------------------------------------------------- calendar
 def _path(cfg: Config) -> Path:
     return cfg.jobs_dir / "interviews.json"
@@ -259,6 +332,8 @@ def add(cfg: Config, company: str, stage: str, role: str = "", job=None, email: 
                         e["other"] = {"time": had, "used": new, "moved": True}
                     else:
                         e["other"] = {"time": new, "used": had, "moved": False}
+            if email and e.get(key) != had:  # doubt() compares the time with the email it came from
+                e["time_email"] = (email.get("Subject", "") + "\n" + email.get("Body", ""))[:3000]
             if changed:
                 save(cfg, rows)
             return e, False
@@ -321,6 +396,8 @@ def label(e: dict, now: datetime | None = None) -> str:
     if other and other["used"] == e.get("when" if e["kind"] == "interview" else "deadline"):
         t = fmt(datetime.fromisoformat(other["time"]))
         when += f" (moved from {t})" if other["moved"] else f" (another email says {t}: check)"
+    if doubt(e):
+        when += " [check the time]"
     left = ""
     if d and d > now:
         h = (d - now).total_seconds() / 3600
