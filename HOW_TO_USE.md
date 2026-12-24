@@ -562,6 +562,15 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.43: a single job is no longer mistaken for autopilot**
+- After filling a form for `/nextjob` or `/apply`, Claude can end its turn. Before, reading its own job guide made it
+  look like autopilot, so it kept waiting for your Submit (up to about 1.5 hours) and was then told to start the next
+  job.
+- Only a command you typed counts, and the last `/nextjob` or `/apply` decides. Autopilot is still noticed late in a
+  long session.
+- A damaged `jobs\.hook_state.json` no longer raises an error at every stop; the count starts again.
+- Your files: nothing in `data\` or `jobs\` changes.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.
