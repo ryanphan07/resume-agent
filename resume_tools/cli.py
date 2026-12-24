@@ -2041,7 +2041,7 @@ def cmd_status(a, cfg):
     out(f"APPLIED: {len(applied)} total, {sum(1 for r in applied if r.get('date_applied', '') >= date.today().isoformat())} today")
     sh = Sheet(store)
     pending = len(sh.pending())
-    out("GOOGLE SHEET: " + (f"connected ({sh.sheet_url})" if sh.connected else "not connected (see README)")
+    out("GOOGLE SHEET: " + (f"connected ({sh.sheet_url})" if sh.connected else "not connected (see HOW_TO_USE.md, 'The Google Sheet')")
         + (f"; {pending} change(s) waiting to sync" if pending else "") + (f"; last error: {err}" if err else ""))
 
 
@@ -2302,7 +2302,7 @@ def cmd_sheet(a, cfg):
         push_script(sh, a.if_changed)
     elif a.action == "open":
         if not sh.sheet_url:
-            sys.exit("Not connected yet (see README: Google Sheet setup).")
+            sys.exit("Not connected yet (see HOW_TO_USE.md, 'The Google Sheet').")
         webbrowser.open(sh.sheet_url)
         out(sh.sheet_url)
     elif a.action == "update":
@@ -2362,7 +2362,7 @@ def cmd_doctor(a, cfg):
         out(("  OK   " if good else "  FIX  ") + msg + ("" if good or not fix else f"\n         -> {fix}"))
 
     out("resume-agent checkup\n")
-    line(sys.version_info >= (3, 11), f"Python {sys.version.split()[0]}", "Install Python 3.11+ (see README step 1)")
+    line(sys.version_info >= (3, 11), f"Python {sys.version.split()[0]}", "Install Python 3.11+ (setup.ps1 does it)")
     for mod in ("httpx", "bs4", "pdfplumber"):
         try:
             __import__(mod)
@@ -2370,7 +2370,7 @@ def cmd_doctor(a, cfg):
         except ImportError:
             line(False, f"Python package {mod}", "python -m pip install --user -r requirements.txt")
     latex = shutil.which(cfg.latex_cmd)
-    line(latex, f"LaTeX ({cfg.latex_cmd}): {latex or 'not found'}", "Install MiKTeX (README step 1), then open a new PowerShell")
+    line(latex, f"LaTeX ({cfg.latex_cmd}): {latex or 'not found'}", "Install MiKTeX (setup.ps1 does it), then open a new PowerShell")
     claude = shutil.which("claude")
     line(claude, f"Claude Code: {claude or 'not found'}", "irm https://claude.ai/install.ps1 | iex")
     trusted = folder_trusted()
@@ -2390,7 +2390,7 @@ def cmd_doctor(a, cfg):
         except SheetError as e:
             line(False, f"Google Sheet: {e}", "Re-deploy the Apps Script web app and run sheet connect again")
     else:
-        line(False, "Google Sheet not connected yet", "Run setup.ps1 again (it creates and connects the sheet), or README 'Google Sheet by hand'")
+        line(False, "Google Sheet not connected yet", "Run setup.ps1 again (it creates and connects the sheet), or HOW_TO_USE.md, 'The Google Sheet'")
     line(True, f"Job queue: {len(store.queue())} job(s); applied: {len(store.applied())}")
     from .localllm import LocalLLM, load as load_llm, needs_redetect
     llm_conf = load_llm(store)
