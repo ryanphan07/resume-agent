@@ -582,6 +582,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   them by hand; the row's Notes show the subject of the email that caused the change.
 - Once, after `agentupdate`: run `updatesheet`.
 
+**v9.44: a failed retry no longer loses good answers**
+- When one drafted answer fails its checks, the retry asks only for that one. The answers and cover letter that passed
+  are kept when the retry times out, errors or hits the usage limit. At the limit they are saved (answers in
+  `notes.md`, the letter in `cover_letter_draft.txt`).
+- An answer over the question's word or character limit now fails its check, as does an answer or letter that mentions
+  GPA when the question doesn't. Sentence limits aren't checked.
+- Your files: nothing changes by itself. Drafts already in `notes.md` are not checked again.
+
 **v9.43: a single job is no longer mistaken for autopilot**
 - After filling a form for `/nextjob` or `/apply`, Claude can end its turn. Before, reading its own job guide made it
   look like autopilot, so it kept waiting for your Submit (up to about 1.5 hours) and was then told to start the next
