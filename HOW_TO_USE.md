@@ -585,6 +585,21 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Once, after `agentupdate`: run `python -m resume_tools check <file>` for each base and archetype resume in `data\`.
   If one fails on a year, add the fact to the bank or correct the resume.
 
+**v9.36: a data update is checked before it touches your files**
+- `importdata` now tries the `resume_update_*.zip` on a test copy of `data\` first. If a resume that passes today
+  would fail with it, or a new resume in it fails, nothing is installed and you see which one and why.
+- A resume that already fails today only gets a warning. On a PC without pdflatex every resume fails both times, so
+  updates still install there, except one that adds a new resume.
+- A resume that doesn't compile now counts as a failure. Before, it could show PASS.
+- A damaged zip changes nothing. If a file is open in another program, the files already replaced are put back; close
+  it and run `importdata` again.
+- A refused zip is no longer called installed. `agentupdate` says once per run that it was refused and does not try it
+  again; `importdata` does.
+- Two installs in the same minute keep two backups.
+- Your files: nothing in `data\` or `jobs\` changes on update, and old backups under `data\archive\` stay. A zip that
+  failed under the old version is still recorded as installed; run `python -m resume_tools importdata <zip>` to try it
+  again.
+
 **v9.35: everyday words no longer count as skills**
 - "Go above and beyond", "react quickly", "the rest of the team" and "Spring 2027" in a posting no longer count as Go,
   React, REST and Spring. The same goes for Swift, Spark, Rust and Rails. They count only when written the way the tool
