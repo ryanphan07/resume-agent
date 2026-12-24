@@ -174,3 +174,54 @@ def test_submit_is_proven_only_by_a_filled_page_or_a_confirmation_path():
 def test_userscript_parses():
     res = subprocess.run([shutil.which("node"), "--check", str(USERSCRIPT)], capture_output=True, text=True, timeout=60)
     assert res.returncode == 0, res.stderr
+
+
+@needs_node
+def test_only_a_star_at_either_end_or_a_closing_required_marks_a_label():
+    cases = [("Email*", True), ("Email *\n ", True), ("* Email", True), ("\n*Email", True),
+             ("GPA (required)", True), ("GPA (Required) \n", True), ("Rate C* search", False),
+             ("Email", False), ("(required) documents", False), ("", False), (None, False)]
+    got = run_userscript_rules(f"console.log(JSON.stringify({json.dumps([c[0] for c in cases])}.map(starred)));")
+    assert got == [c[1] for c in cases]
+
+
+@needs_node
+def test_a_choice_is_open_only_while_unanswered():
+    def select(text, value="v"):
+        return ("select", {"text": text, "value": value})
+
+    def buttons(clicked=False, **b):
+        return ("buttons", {"buttons": [{}, b], "clicked": clicked})
+
+    cases = [
+        (select(""), True), (select("Select..."), True), (select("Select one"), True), (select("Choose"), True),
+        (select("Please select"), True), (select("-- Select --"), True), (select("--", ""), True),
+        (select("Yes"), False), (select("Select Medical"), False),
+        (("group", {"checked": False}), True), (("group", {"checked": True}), False),
+        (("combobox", {"input": "", "shown": ""}), True), (("combobox", {"input": "Berk", "shown": ""}), False),
+        (("combobox", {"input": "", "shown": "United States"}), False),
+        (("listbox", {"text": ""}), True), (("listbox", {"text": "Select One"}), True),
+        (("listbox", {"text": "Bachelor's"}), False),
+        (buttons(), True), (buttons(cls="option inactive unselected"), True), (buttons(pressed="false"), True),
+        (buttons(pressed="true"), False), (buttons(checked="true"), False), (buttons(cls="_selected_1x"), False),
+        (buttons(cls="btn active"), False), (buttons(clicked=True), False),
+    ]
+    got = run_userscript_rules(
+        f"console.log(JSON.stringify({json.dumps([c[0] for c in cases])}.map(c => choiceOpen(...c))));")
+    assert got == [c[1] for c in cases]
+
+
+def test_a_saved_draft_is_tracked_like_a_fresh_one(cfg):
+    job = make_job(cfg, "a1", "https://boards.greenhouse.io/examplecorp/jobs/1111111")
+    writer.save_answers(job, [(QUESTION, "Examplecorp builds useful tools.")])
+    plan = autofill.build_plan(cfg, job, FIELDS, None, {})
+    fill = next(f for f in plan["fills"] if f["id"] == "f2")
+    assert fill == {"id": "f2", "value": "Examplecorp builds useful tools.", "draft": True, "q": QUESTION}
+
+
+def test_a_required_gpa_without_a_saved_one_is_left_for_ryan(cfg):
+    answers = cfg.data_dir / "application_answers.md"
+    answers.write_text(answers.read_text(encoding="utf-8").replace("- GPA: 3.14\n", ""), encoding="utf-8")
+    job = make_job(cfg, "a1", "https://boards.greenhouse.io/examplecorp/jobs/1111111")
+    plan = autofill.build_plan(cfg, job, [{"id": "g", "label": "GPA", "type": "text", "required": True}], None, {})
+    assert plan["missing"] == ["g"] and plan["fills"] == []
