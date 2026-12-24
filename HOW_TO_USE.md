@@ -583,6 +583,12 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your files: no format changes. Prepared jobs in `jobs\queue.csv` that have closed or hit a limit are skipped at
   their turn or on the next night run. Their folders under `resumes\` stay.
 
+**v9.55: a long list no longer keeps better jobs out**
+- The night run used to look for more jobs only when fewer than 5 were left. With a long list, good new-grad jobs that
+  were not caught within a day of being posted never got in. Now it adds up to 10 a night, only ones that would stand
+  among the first 25 of your list (`queue_target`). `findjobs --better 10` does the same right away.
+- Your files: `jobs\queue.csv` gets those jobs added. No Claude.
+
 **v9.49: a job you applied to or skipped no longer comes back under another link**
 - Greenhouse, Workday, Amazon and ByteDance/TikTok postings are now recognized by the site's own posting number,
   even when another list gives a different link and title. A refill no longer adds the same posting twice.

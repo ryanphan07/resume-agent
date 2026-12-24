@@ -2091,17 +2091,20 @@ def cmd_findjobs(a, cfg):
     from .findjobs import candidates, fetch_listings, gate, why_line
     store, pf = ctx(cfg)
     cand_p = store.dir / "candidates.json"
-    if a.add or a.auto:
+    if a.add or a.auto or a.better:
         cands = json.loads(cand_p.read_text(encoding="utf-8")) if cand_p.exists() else []
         if a.add:
             picks = json.loads(Path(a.add).read_text(encoding="utf-8"))
         else:
             # No Claude review: skip clear disqualifiers and weak local-model fits, at most 2 per company.
-            picks, per_co = [], {}
+            picks, per_co, bar = [], {}, None
+            if a.better:  # only jobs that would stand among the first queue_target of the list
+                q = store.queue()
+                bar = effective_score(q[cfg.queue_target - 1]) if len(q) >= cfg.queue_target > 0 else None
             for i, c in enumerate(cands):
-                if len(picks) >= a.auto:
+                if len(picks) >= (a.auto or a.better):
                     break
-                if gate(c, cfg.min_fit):
+                if gate(c, cfg.min_fit) or (bar is not None and float(c.get("score") or 0) <= bar):
                     continue
                 key = c["company"].lower()
                 if per_co.get(key, 0) >= 2:
@@ -2815,9 +2818,12 @@ def _prep(a, cfg):
         trace("step: job-alert emails and top-choice postings")
         alerts_line, prio = _alerts_and_priority(cfg, store)
         store = Store(cfg)
-    if a.refill and len(store.queue()) < cfg.queue_low:
-        out(f"Queue is low ({len(store.queue())}); refilling locally (no Claude usage)...")
-        out("   " + local_refill(cfg, {k: v for k, v in env.items() if k != "RESUME_AGENT_POINTER"}))
+    if a.refill:
+        # Also when the list is long: a list full of so-so jobs used to keep better ones out.
+        low = len(store.queue()) < cfg.queue_low
+        out(f"Queue is low ({len(store.queue())}); refilling locally (no Claude usage)..." if low else
+            "Looking for jobs that beat the ones at the front of your list (no Claude usage)...")
+        out("   " + local_refill(cfg, {k: v for k, v in env.items() if k != "RESUME_AGENT_POINTER"}, better=not low))
         store = Store(cfg)
 
     def use_prep_pointer(fn, *args):
@@ -3208,12 +3214,20 @@ def maybe_sweep(cfg, env=None, hours: float = 20) -> str:
     return found[-1] if found else ""
 
 
-def local_refill(cfg, env=None) -> str:
-    """Refill the job list with no Claude usage: listings + scoring (+ local model screening when set up)."""
+BETTER_PER_NIGHT = 10
+
+
+def local_refill(cfg, env=None, better: bool = False) -> str:
+    """Refill the job list with no Claude usage: listings + scoring (+ local model screening when set up).
+
+    better: the list is long enough, so add only jobs that would stand among its first queue_target.
+    """
     from .localllm import load as load_llm
     conf = load_llm(Store(cfg))
     screen = ["--screen", "25"] if conf and (conf.get("enabled") or conf.get("model")) else []  # findjobs repairs stale settings
     _cli("findjobs", "--show", "0", *screen, env=env)
+    if better:
+        return _cli("findjobs", "--better", str(BETTER_PER_NIGHT), env=env).splitlines()[-1]
     need = max(cfg.queue_target - len(Store(cfg).queue()), 0)
     return _cli("findjobs", "--auto", str(need), env=env).splitlines()[-1] if need else "Queue already full."
 
@@ -3945,6 +3959,7 @@ def main(argv=None):
     fj = sub.add_parser("findjobs")
     fj.add_argument("--add", help="JSON list of picks: [{\"n\": 1, \"base\": \"AI\", \"reason\": \"...\"}]")
     fj.add_argument("--auto", type=int, help="add the top N by score without review")
+    fj.add_argument("--better", type=int, help="add up to N without review, only those that beat the front of the list")
     fj.add_argument("--show", type=int, default=60)
     fj.add_argument("--screen", type=int, default=0, help="score the top N postings with the local model first")
     fj.set_defaults(fn=cmd_findjobs)
