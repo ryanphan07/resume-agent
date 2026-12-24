@@ -120,6 +120,7 @@ def add_answers(cfg, **lines) -> None:
 def known(cfg):
     """The fixture answers plus an invented name, place and work authorization lines."""
     add_answers(cfg, Name="Pat Sample", Location="Springfield, CA", Sponsorship="No")
+    save_answer(cfg, "How did you hear about us?", "Job board")
     return cfg
 
 
@@ -466,3 +467,20 @@ def test_a_lever_label_is_the_question_without_the_dropdowns_options():
                          timeout=60)
     assert res.returncode == 0, res.stderr
     assert json.loads(res.stdout) == ["Gender", "Email"]
+
+
+def test_topics_are_listed_once_and_a_graduation_list_names_the_nearest(cfg):
+    add_answers(cfg, Name="Pat Sample", Location="Springfield, CA", Sponsorship="No")
+    routes = {
+        GH_API: greenhouse(questions=[
+            _q("How did you hear about us?", "multi_value_single_select", values=["Job board", "A friend"]),
+            _q("When do you graduate?", "multi_value_single_select", values=["December 2026", "June 2027"])]),
+        f"{LEVER_URL}/apply": LEVER_PAGE.replace("How did you hear about this job?", "Where did you find this job?"),
+    }
+    prepare(cfg, "j1", GH_URL, "Examplecorp")
+    prepare(cfg, "j2", LEVER_URL, "Samplesoft")
+    results = formcheck.run(cfg, reader=reader(routes))
+    report = formcheck.report(results)
+    heard = [g for g in formcheck.grouped(results) if autofill.topic_of(g["q"]) == "heard"]
+    assert len(heard) == 1 and heard[0]["jobs"] == 2 and heard[0]["options"] == ["Job board", "A friend"]
+    assert 'no choice includes May 2027; the nearest was "June 2027"' in "\n".join(report)

@@ -9,7 +9,6 @@ of Ryan's answers leaves this PC. Any other site is reported as not readable.
 
 from __future__ import annotations
 
-import html
 import json
 import re
 import time
@@ -19,8 +18,10 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from .autofill import ESSAY, NOT_ESSAY, _first, build_plan, choose, his_to_write, profile, value_for
+from .autofill import (DECLINE, ESSAY, HIS, NOT_ESSAY, _first, answer_key, build_plan, choose, his_to_write, profile,
+                       topic_of, value_for)
 from .fetch import UA, html_to_text
+from .gradchoice import choose_graduation
 from .store import write_atomic
 
 HOSTS = ("boards-api.greenhouse.io", "jobs.lever.co")
@@ -34,11 +35,6 @@ RESULT = "form_check.json"
 _sleep = time.sleep  # tests replace this
 
 CHOICES = ("select", "radio", "buttons", "checkboxes", "combobox", "listbox")
-# Ryan's own to decide: never guessed, and listed apart.
-HIS = re.compile(r"\brace\b|ethnic|hispanic|latin[oax]\b|gender|\bsex\b|sexual|pronoun|lgbt|veteran|disab|salary|"
-                 r"compensation|\bpay\b|sponsor|\bvisa\b|authori[sz]|citizen|clearance|export control|criminal|felon|"
-                 r"convicted|background (check|investigation)|drug|arbitrat|non-?compete|non-?solicit|acknowledg|"
-                 r"certif|attest|consent|\bagree|\bconfirm", re.I)
 
 
 class NotReadable(Exception):
@@ -273,13 +269,11 @@ def _words(s: str) -> str:
 def fits(options: list[str], value: str) -> bool:
     """Would the userscript's bestOption() find the typed value in this dropdown?"""
     want = _words(value)
-    return any(_words(o) == want for o in options) or sum(_words(o).startswith(want + " ") for o in options) == 1
-
-
-def answer_key(label: str) -> str:
-    """The question as the key of a line in application_answers.md, or "" when saved_answers couldn't read it back."""
-    key = " ".join(html.unescape(label).replace(":", " ").split()).lstrip("- ")
-    return key if 3 <= len(key) <= 160 else ""
+    if any(_words(o) == want for o in options):
+        return True
+    if DECLINE.search(want):
+        return len({_words(o) for o in options if DECLINE.search(_words(o))}) == 1
+    return sum(_words(o).startswith(want + " ") for o in options) == 1
 
 
 def _saving_helps(cfg, answers: list, f: dict) -> bool:
@@ -313,15 +307,22 @@ def compare(cfg, job, fields: list[dict]) -> dict:
     for f in fields:
         lab, typ, req, opts = f["label"], f["type"], f["required"], f.get("options") or []
         fill = fills.get(f["id"])
-        no_match = False
-        if fill and "type_text" in fill and opts and not fits(opts, fill["type_text"]):
-            no_match = True
-        elif fill:
+        no_match, why = False, ""
+        if fill and "type_text" in fill and opts:
+            if fill.get("kind") == "grad":
+                chosen, why = choose_graduation(opts, fill["type_text"])
+                no_match = not chosen and bool(why or not fits(opts, fill["type_text"]))
+            else:
+                no_match = not fits(opts, fill["type_text"])
+        if fill and not no_match:
             res["answered"] += req
             res["drafted"] += bool(fill.get("draft"))
             continue
-        elif f["id"] in missing and typ in CHOICES:
-            no_match = bool(opts and value_for(lab, prof, answers, req))
+        elif not fill and f["id"] in missing and typ in CHOICES:
+            val = value_for(lab, prof, answers, req)
+            no_match = bool(opts and val)
+            if val == prof["grad"]:
+                why = choose_graduation(opts, val)[1]
         if not (req or no_match):
             continue
         cover = bool(re.search(r"cover letter|\bcover\b", lab, re.I)) and typ in ("file", "textarea")
@@ -333,6 +334,8 @@ def compare(cfg, job, fields: list[dict]) -> dict:
         kind = ("written" if essay or cover else "save" if _saving_helps(cfg, answers, f) else "manual")
         item = {"q": f.get("q") or lab or "(a question with no label)", "type": typ, "options": opts, "kind": kind,
                 "no_match": no_match, "his": bool(HIS.search(f"{f.get('q', '')} {lab}"))}
+        if why:
+            item["why"] = why
         res["open" if req else "optional"].append(item)
     return res
 
@@ -430,12 +433,20 @@ def run(cfg, everything: bool = False, reader: Reader | None = None) -> list[dic
 # ------------------------------------------------------------------------------------------------ report
 def grouped(results: list[dict]) -> list[dict]:
     """Open questions over all jobs, the most frequent first: the item plus "jobs", how many forms ask it."""
-    groups: dict[tuple, dict] = {}
+    groups: dict = {}
     for n, r in enumerate(results):
         res = r["result"]
         for required, key in ((True, "open"), (False, "optional")):
             for item in res.get(key) or []:
-                g = groups.setdefault((_words(item["q"]), item["kind"]), {**item, "seen": set(), "required": required})
+                # The same topic in other words is one question, whatever each form's choices make of it.
+                topic = topic_of(item["q"])
+                key_of = topic or (_words(item["q"]), item["kind"])
+                g = groups.setdefault(key_of, {**item, "seen": set(), "required": required})
+                if topic:
+                    g["options"] = [o for o in dict.fromkeys(g["options"] + item["options"])
+                                    if not re.match(r"\s*((please )?(select|choose)\b|-+\s*$)", o, re.I)]
+                    if item["kind"] == "save":  # still unsaved somewhere: offer to save it
+                        g["kind"] = "save"
                 g["seen"].add(n)
                 g["required"] |= required
                 g["no_match"] |= item["no_match"]
@@ -457,7 +468,8 @@ def _line(g: dict) -> str:
     more = " / ..." if len(opts) > SHOWN else ""
     choices = f"  (choices: {' / '.join(opts[:SHOWN])}{more})" if opts else ""
     extra = ("  [yours]" if g["his"] and g["kind"] != "save" else "") + ("" if g["required"] else "  [optional]") + \
-        ("  [your saved answer is none of the choices]" if g["no_match"] else "")
+        (f"  [{g['why']}]" if g.get("why") else
+         "  [your saved answer is none of the choices]" if g["no_match"] else "")
     return f"  {g['jobs']} job(s): {g['q'][:200]}{choices}{extra}"
 
 
