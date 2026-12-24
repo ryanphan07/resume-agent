@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -556,3 +557,160 @@ def test_the_page_notices_a_submit(browser):
         assert page.evaluate("window.submits") == ["submit click", "submit event"]
     finally:
         page.close()
+
+
+# ------------------------------------------------------------------------------------------------ required marks
+# Each shows that it is required in one way only: (markup, the keys that stay empty).
+MARKS = {
+    "ashby": ("""
+<style>._required_ab1::after { content: "*"; }</style>
+<div class="_fieldEntry_a1"><label class="_heading_ab _required_ab1 _label_a1">Which badge color?</label>
+  <div><input type="text" id="badge"></div></div>
+<div class="_fieldEntry_a1"><label class="_required_ab1 _label_a1">Which desk side?</label>
+  <div><input type="radio" id="left" name="desk" value="Left"><label for="left">Left</label></div>
+  <div><input type="radio" id="right" name="desk" value="Right"><label for="right">Right</label></div></div>
+<div class="_fieldEntry_a1"><label class="_required_ab1 _label_a1">Do you own a bicycle?</label>
+  <div class="_container_a1 _yesno_a1" data-yesno="bicycle"><button type="button">Yes</button><button type="button">No</button>
+    <input type="checkbox" tabindex="-1" name="hidden_bicycle"></div></div>
+<div class="_fieldEntry_a1"><label class="_label_a1" for="extra">Anything optional?</label><input type="text" id="extra"></div>
+""", {"badge", "desk", "bicycle"}),
+    "lever": ("""
+<div class="application-question"><div class="application-label">Which shirt sizes fit?<span class="required">✱</span></div>
+  <div class="application-field"><label><input type="checkbox" name="shirts" value="Small"><span>Small</span></label>
+  <label><input type="checkbox" name="shirts" value="Large"><span>Large</span></label></div></div>
+<div class="application-question"><label><div class="application-label">Favorite stapler ✱</div>
+  <div class="application-field"><input type="text" id="stapler"></div></label></div>
+""", {"shirts", "stapler"}),
+    "greenhouse": ("""
+<div class="field"><label for="mug">Mug size<span style="position:absolute;width:1px;height:1px;overflow:hidden">required</span></label>
+  <input type="text" id="mug"></div>
+<div class="field" role="group" aria-required="true"><label for="chair">Chair model</label><input type="text" id="chair"></div>
+<div class="field"><label for="lamp" title="Required">Lamp model</label><input type="text" id="lamp"></div>
+<div class="field"><label for="rug" class="label not-required">Rug model</label><input type="text" id="rug"></div>
+""", {"mug", "chair", "lamp"}),
+    "workday": ("""
+<div><label>Commute mode</label><button type="button" id="commute" aria-haspopup="listbox"
+  aria-label="Commute mode Select One Required">Select One</button></div>
+""", {"commute"}),
+}
+
+
+def add_markup(form: Form, html: str) -> None:
+    form.page.evaluate("""html => {
+        const box = document.createElement('div');
+        box.innerHTML = html;
+        (document.querySelector('form') || document.body).prepend(box);
+        box.querySelectorAll('[data-yesno]').forEach(yesNoButtons);
+        box.querySelectorAll('input:not([tabindex]), [aria-haspopup="listbox"]').forEach(el => {
+            if (el.tagName === 'BUTTON') window.state[el.id] = ''; else field(el);
+        });
+    }""", html)
+
+
+@pytest.mark.parametrize("site", MARKS)
+def test_a_required_mark_is_read_the_way_each_site_shows_it(open_form, site):
+    html, keys = MARKS[site]
+    form = open_form(site, before=lambda f: add_markup(f, html))
+    form.filled()
+    added = keys | ({"extra"} if site == "ashby" else {"rug"} if site == "greenhouse" else set())
+    assert form.marked() & added == keys
+    assert "hidden_bicycle" not in form.state() or not form.state()["hidden_bicycle"]
+
+
+# ------------------------------------------------------------------------------------------------ saved answers only
+PLACES = """
+<div class="_fieldEntry_a1"><label class="_label_a1">Where do you plan on working from (for payroll tax purposes)?</label>
+  <div><input type="text" role="combobox" id="from" autocomplete="off" aria-required="true"
+    data-ac="Otherton, California, United States|Testville, California, United States"></div></div>
+<div class="_fieldEntry_a1"><label class="_label_a1">Are you located in the US?</label>
+  <div class="_yesno_a1" data-yesno="in_us"><button type="button">Yes</button><button type="button">No</button></div></div>
+<div class="_fieldEntry_a1"><label class="_label_a1">Are you open to relocating to Otherton?</label>
+  <div class="_yesno_a1" data-yesno="move"><button type="button">Yes</button><button type="button">No</button></div></div>
+"""
+
+
+def add_places(form: Form) -> None:
+    form.page.evaluate("""html => {
+        const box = document.createElement('div');
+        box.innerHTML = html;
+        document.querySelector('form').prepend(box);
+        wire(box);
+    }""", PLACES.replace('class="_label_a1"', 'class="_label_a1 _required_ab1"'))
+
+
+@pytest.mark.parametrize("site", ["ashby"])
+def test_where_he_will_work_is_answered_only_from_a_saved_line(open_form, agent, site):
+    agent.answers(CONTACT + SELF_ID + "- Are you open to relocating to Elsewhere?: Yes\n")
+    form = open_form(site, before=add_places)
+    form.filled()
+    state = form.state()
+    assert [state["from"], state["in_us"], state["move"]] == ["", "", ""]  # a yes for another town is no answer
+    assert {"from", "in_us", "move"} <= form.marked()
+    agent.answers(CONTACT + SELF_ID + "- Where will you be working from?: Otherton, CA\n"
+                  "- Do you currently reside in the United States?: Yes\n"
+                  "- Would you be willing to relocate to Otherton?: No\n")
+    form.fill_again()
+    state = form.state()
+    assert [state["from"], state["in_us"], state["move"]] == ["Otherton, California, United States", "Yes", "No"]
+    assert not {"from", "in_us", "move"} & form.marked()
+
+
+# ------------------------------------------------------------------------------------------------ graduation by typing
+@pytest.mark.parametrize("terms, want", [
+    (["Winter 2026", "Spring 2027", "Summer 2027", "Fall 2027"], "Spring 2027"),
+    (["January 2027", "December 2027"], ""),
+])
+@pytest.mark.parametrize("site", ["ashby"])  # the parameter tells `agent` which job is current
+def test_a_graduation_list_that_opens_only_when_typed_in(open_form, site, terms, want):
+    def add(form):
+        form.page.evaluate("""terms => {
+            const box = document.createElement('div');
+            box.innerHTML = '<div class="_fieldEntry_a1"><label class="_label_a1">When do you graduate?</label>' +
+                '<div><input type="text" role="combobox" id="when" autocomplete="off" aria-required="true"></div></div>';
+            box.querySelector('input').dataset.ac = terms.join('|');
+            document.querySelector('form').prepend(box);
+            wire(box);
+        }""", terms)
+
+    form = open_form("ashby", before=add)
+    form.filled()
+    assert form.state()["when"] == want
+    assert ("when" in form.marked()) == (not want)
+
+
+# ------------------------------------------------------------------------------------------------ the panel
+def counts(form: Form) -> tuple[int, int]:
+    text = form.page.locator("#ra-panel").inner_text()
+    filled = re.search(r"Filled (\d+) fields?\.", text)
+    need = re.search(r"(\d+) needs? you", text)
+    return int(filled[1]), int(need[1]) if need else 0
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_the_panel_counts_what_the_page_holds(open_form, site):
+    form = open_form(site)
+    form.filled()
+    held = sum(bool(v) for v in form.state().values())
+    needs = form.page.locator("#ra-panel .ra-need")
+    assert counts(form) == (held, len(form.marked()))
+    assert needs.count() == len(form.marked())
+    form.fill_again()
+    assert counts(form) == (held, len(form.marked())), "a second fill counts what is still there"
+
+
+def test_a_click_in_the_panel_goes_to_the_field(open_form):
+    form = open_form("greenhouse")
+    form.filled()
+    needs = form.page.locator("#ra-panel .ra-need")
+    for label, key in (("favorite sandwich", "sandwich"), ("Writing sample", "sample")):
+        form.page.evaluate("window.scrollTo(0, 0)")
+        needs.filter(has_text=label).click()
+        form.page.wait_for_function("""key => {
+            const r = document.getElementById(key).closest('[style*="outline"]').getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= window.innerHeight;
+        }""", arg=key)
+    form.page.fill("#sandwich", "Rye")
+    before = counts(form)
+    form.fill_again()
+    assert counts(form) == (before[0], before[1] - 1)
+    assert needs.filter(has_text="sandwich").count() == 0

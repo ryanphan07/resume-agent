@@ -486,3 +486,18 @@ def test_topics_are_listed_once_and_a_graduation_list_names_the_nearest(cfg):
     heard = [g for g in formcheck.grouped(results) if autofill.topic_of(g["q"]) == "heard"]
     assert len(heard) == 1 and heard[0]["jobs"] == 2 and heard[0]["options"] == ["Job board", "A friend"]
     assert 'no choice includes May 2027; the nearest was "June 2027"' in "\n".join(report)
+
+
+def test_where_he_will_work_is_listed_once_and_not_as_a_written_question(cfg):
+    add_answers(cfg, Name="Pat Sample", Location="Springfield, CA", Sponsorship="No")
+    routes = {
+        GH_API: greenhouse(questions=[_q("Where do you plan on working from?", "textarea"),
+                                      _q("Are you located in the US?", "multi_value_single_select", values=["Yes", "No"])]),
+        f"{LEVER_URL}/apply": LEVER_PAGE.replace("How did you hear about this job?", "Where will you be working from?"),
+    }
+    prepare(cfg, "j1", GH_URL, "Examplecorp")
+    prepare(cfg, "j2", LEVER_URL, "Samplesoft")
+    groups = formcheck.grouped(formcheck.run(cfg, reader=reader(routes)))
+    work = [g for g in groups if autofill.topic_of(g["q"]) == "work_from"]
+    assert len(work) == 1 and work[0]["jobs"] == 2 and work[0]["kind"] == "save"
+    assert [g["kind"] for g in groups if autofill.topic_of(g["q"]) == "located_us"] == ["save"]
