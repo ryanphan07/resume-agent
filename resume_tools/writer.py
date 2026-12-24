@@ -25,7 +25,7 @@ ESSAY = re.compile(r"^why\b|\b(describe|tell us|tell me|explain|why (do|are|woul
 NOT_ESSAY = re.compile(r"salary|compensation|pronoun|gender|race|ethnic|veteran|disab|sponsor|authori[sz]|visa|"
                        r"linkedin|github|website|portfolio|url|phone|email|address|zip|city|start date|graduat|gpa|"
                        r"hear about|referr|relocat|previously (worked|employed)|consent|privacy|acknowledge|signature|"
-                       r"legal name|preferred name|school|degree|discipline|transcript", re.I)
+                       r"legal name|preferred name|school|degree|discipline|transcript|export control|citizenship|citizen of", re.I)
 
 RULES = """You write job-application answers and cover letters for Ryan Phan, in his voice. He pastes them into the
 form himself.

@@ -17,6 +17,17 @@ FIXTURE_DATA = FIXTURES / "data"
 needs_latex = pytest.mark.skipif(shutil.which("pdflatex") is None, reason="pdflatex not installed")
 
 
+@pytest.fixture(autouse=True)
+def no_form_network(monkeypatch):
+    """The night job reads prepared jobs' forms (formcheck): in tests every such request gets a 404 and stays here."""
+    import httpx
+
+    from resume_tools import formcheck
+    monkeypatch.setattr(formcheck, "_client", lambda: httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(404))))
+    monkeypatch.setattr(formcheck, "_sleep", lambda seconds: None)
+
+
 @pytest.fixture
 def base_tex() -> str:
     return (FIXTURE_DATA / "ryan_resume_SWE.tex").read_text(encoding="utf-8")

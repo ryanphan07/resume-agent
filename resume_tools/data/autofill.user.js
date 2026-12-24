@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.6
+// @version      1.7
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -69,7 +69,10 @@
 
   // The label as the page shows it, star included.
   function rawLabelOf(el) {
-    if (el.labels && el.labels.length) return el.labels[0].innerText;
+    if (el.labels && el.labels.length) {
+      // Lever wraps the question and its field in one label: the whole text would take a dropdown's options with it.
+      return (el.labels[0].querySelector('.application-label') || el.labels[0]).innerText;
+    }
     const by = el.getAttribute('aria-labelledby');
     if (by) {
       const t = by.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => n.innerText).join(' ');
