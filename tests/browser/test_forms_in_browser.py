@@ -1,0 +1,433 @@
+"""The real userscript in a real browser, on one invented application page per site, against the real local server.
+
+Nothing leaves the PC: the pages are served from tests/browser/pages/ under made-up job addresses (every other request
+is refused), and the applicant, job, resume and cover letter are invented. Needs Playwright, which is for development
+only: `pip install -r requirements-browser.txt`, then `python -m playwright install chromium`. CI sets
+REQUIRE_BROWSER=1, so a missing browser fails there instead of skipping.
+
+What a test reads is the page's own `window.state` (pages/widgets.js), which changes the way a React form's does: a
+value that is only on screen does not count. Every page also records anything that would send the application, and
+every test ends by checking that nothing did."""
+
+from __future__ import annotations
+
+import os
+import queue
+import threading
+from dataclasses import dataclass
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+
+from resume_tools import autofill
+from resume_tools.store import Job
+
+REQUIRED = bool(os.environ.get("REQUIRE_BROWSER"))
+SETUP = "pip install -r requirements-browser.txt, then python -m playwright install chromium"
+if REQUIRED:
+    from playwright import sync_api
+else:
+    sync_api = pytest.importorskip("playwright.sync_api", reason=f"Playwright is not installed ({SETUP})")
+
+pytestmark = pytest.mark.browser
+
+PAGES = Path(__file__).parent / "pages"
+TIMEOUT = 15_000  # ms; a broken script fails a test instead of hanging it
+
+# site -> (the current job's address, another job's address on the same site)
+SITES = {
+    "greenhouse": ("https://boards.greenhouse.io/examplecorp/jobs/1111111",
+                   "https://boards.greenhouse.io/examplecorp/jobs/2222222"),
+    "lever": ("https://jobs.lever.co/examplecorp/11111111-aaaa-bbbb-cccc-111111111111/apply",
+              "https://jobs.lever.co/examplecorp/22222222-aaaa-bbbb-cccc-222222222222/apply"),
+    "ashby": ("https://jobs.ashbyhq.com/examplecorp/33333333-aaaa-bbbb-cccc-333333333333/application",
+              "https://jobs.ashbyhq.com/examplecorp/44444444-aaaa-bbbb-cccc-444444444444/application"),
+    "workday": ("https://examplecorp.wd1.myworkdayjobs.com/en-US/careers/job/Testville/Engineer_JR-0012345/apply",
+                "https://examplecorp.wd1.myworkdayjobs.com/en-US/careers/job/Testville/Engineer_JR-0099999/apply"),
+}
+
+# An invented applicant.
+CONTACT = """- Name: Jordan Quinn Rivera (first: Jordan, last: Rivera)
+- Email: jordan.rivera@example.org
+- Phone: (555) 010-4477
+- Location: Testville, CA
+- LinkedIn: https://www.linkedin.com/in/jordan-example
+- School: Example State University
+- Authorized to work in the US: Yes
+- Sponsorship required: No
+- Languages: English
+"""
+SELF_ID = """- Gender: Female
+- Race: Asian
+- Veteran status: I am not a protected veteran
+- Disability: No, I do not have a disability
+- Do you agree to a background check?: Yes
+"""
+DRAFT = "I like building small, careful tools, and this team builds them."
+RESUME = "%PDF-1.4 invented resume"
+COVER = "%PDF-1.4 invented cover letter"
+RESUME_NAME, COVER_NAME = "Ryan_Phan_Resume_Examplecorp.pdf", "Ryan_Phan_CoverLetter_Examplecorp.pdf"
+
+
+@dataclass
+class Agent:
+    """The local server as kitpilot runs it, with one job in progress."""
+    server: ThreadingHTTPServer
+    job: Job
+    cfg: object
+
+    def answers(self, text: str) -> None:
+        (self.cfg.data_dir / "application_answers.md").write_text("# Invented answers\n\n" + text, encoding="utf-8")
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def agent(cfg, monkeypatch, request):
+    spec = getattr(request.node, "callspec", None)
+    site = spec.params.get("site", "greenhouse") if spec else "greenhouse"
+    job = Job(id="a1", company="Examplecorp", role="Software Engineer", folder=cfg.resumes_dir / "Examplecorp",
+              url=SITES[site][0])
+    job.save()
+    job.pdf.write_bytes(RESUME.encode())
+    job.cover_pdf.write_bytes(COVER.encode())
+    (job.folder / "notes.md").write_text(
+        f"# Notes\n\n## Draft form answers\n\n### Why do you want to work here?\n{DRAFT}\n", encoding="utf-8")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), autofill.Handler)
+    cfg.autofill_port = server.server_address[1]  # what the served userscript connects to
+    for name, value in (("cfg", cfg), ("claude", None), ("env", None), ("token", "browser-test-token"),
+                        ("current", job), ("filled", set()), ("edits", {})):
+        monkeypatch.setattr(autofill.STATE, name, value)
+    monkeypatch.setattr(autofill, "EVENTS", queue.Queue())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    agent = Agent(server, job, cfg)
+    agent.answers(CONTACT + SELF_ID)
+    yield agent
+    agent.stop()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as p:
+        try:
+            chromium = p.chromium.launch()
+        except sync_api.Error as e:
+            if REQUIRED:
+                raise
+            pytest.skip(f"Chromium did not start ({SETUP}; on Linux also --with-deps): {str(e).splitlines()[0]}")
+        yield chromium
+        chromium.close()
+
+
+def gm_request(req: dict) -> dict:
+    """GM_xmlhttpRequest's way out of the page: like Tampermonkey, not bound by the page's origin."""
+    url = urlsplit(req["url"])
+    assert url.hostname == "127.0.0.1", f"the script may only talk to this PC, not {url.hostname}"
+    conn = HTTPConnection(url.hostname, url.port, timeout=30)
+    try:
+        conn.request(req["method"], url.path, body=req["data"].encode(), headers=req["headers"])
+        res = conn.getresponse()
+        return {"status": res.status, "text": res.read().decode("utf-8")}
+    except OSError:
+        return {"status": 0}
+    finally:
+        conn.close()
+
+
+GM = """
+const __store = {};
+const GM_getValue = (key, other) => key in __store ? __store[key] : other;
+const GM_setValue = (key, value) => { __store[key] = value; };
+const GM_xmlhttpRequest = o => {
+  window.__gmRequest({ url: o.url, method: o.method, headers: o.headers, data: o.data })
+    .then(r => r.status ? o.onload({ status: r.status, responseText: r.text }) : o.onerror());
+};
+"""
+
+
+class Form:
+    """One application page, as Ryan sees it."""
+
+    def __init__(self, page, site: str):
+        self.page, self.site = page, site
+
+    def open(self, url: str) -> "Form":
+        self.page.goto(url)
+        return self
+
+    def run_script(self, script: str) -> None:
+        self.page.add_script_tag(content="(() => {" + GM + script + "\n})();")
+
+    def panel(self, text: str) -> None:
+        self.page.get_by_text(text).wait_for(timeout=TIMEOUT)
+
+    def filled(self) -> None:
+        self.panel("Review everything, then click Submit.")
+
+    def fill_again(self) -> None:
+        self.page.get_by_role("button", name="Fill again").click()
+        self.filled()
+
+    def next_step(self) -> None:
+        """Ryan clicks Workday's "Save and Continue"; the script fills the new step by itself."""
+        self.page.get_by_role("button", name="Hide").click()
+        self.page.get_by_role("button", name="Save and Continue").click()
+        self.filled()
+
+    def state(self) -> dict:
+        return self.page.evaluate("window.state")
+
+    def file_text(self, key: str) -> str:
+        self.page.wait_for_function("key => window.fileText[key] !== undefined", arg=key, timeout=TIMEOUT)
+        return self.page.evaluate("key => window.fileText[key]", key)
+
+    def marked(self) -> set[str]:
+        """The fields with a yellow outline that can be seen (an outline around a sliver does not count)."""
+        return set(self.page.evaluate("""() => Object.keys(window.state).filter(key => {
+            const el = document.getElementById(key) || document.querySelector(`[name="${key}"], [data-yesno="${key}"]`);
+            const box = el && el.closest('[style*="outline"]');
+            if (!box) return false;
+            const r = box.getBoundingClientRect();
+            return r.width >= 40 && r.height >= 10;
+        })"""))
+
+
+@pytest.fixture
+def open_form(browser, agent):
+    """open_form(site) -> the current job's page with the userscript (as the server hands it out) running in it."""
+    contexts, forms, errors = [], [], []
+
+    def build(site: str, url: str = "", before=None) -> Form:
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        context.set_default_timeout(TIMEOUT)
+        contexts.append(context)
+
+        def serve(route):
+            path = urlsplit(route.request.url).path
+            if route.request.resource_type == "document":
+                route.fulfill(path=PAGES / f"{site}.html", content_type="text/html; charset=utf-8")
+            elif path == "/widgets.js":
+                route.fulfill(path=PAGES / "widgets.js", content_type="text/javascript; charset=utf-8")
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        page = context.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.expose_function("__gmRequest", gm_request)
+        form = Form(page, site).open(url or SITES[site][0])
+        script = autofill.userscript()
+        if before:
+            before(form)
+        form.run_script(script)
+        forms.append(form)
+        return form
+
+    yield build
+    try:
+        for form in forms:
+            assert form.page.evaluate("window.submits") == [], f"{form.site}: something tried to send the application"
+        assert not errors, errors
+        events = []
+        while not autofill.EVENTS.empty():
+            events.append(autofill.EVENTS.get()["type"])
+        assert "submitted" not in events
+    finally:
+        for context in contexts:
+            context.close()
+
+
+# ------------------------------------------------------------------------------------------------ what belongs where
+EVERY = {
+    "email": "jordan.rivera@example.org", "phone": "(555) 010-4477",
+    "linkedin": "https://www.linkedin.com/in/jordan-example", "why": DRAFT, "bug": "", "sandwich": "",
+    "heard": "Job board", "shift": "", "office": "", "auth": "Yes", "relative": "",
+    "languages": ["English"], "tools": [], "consent": True, "arbitration": False, "sms": False,
+    "background": "Yes", "gender": "Female", "veteran": "I am not a protected veteran", "race": "Asian",
+    "disability": "No, I do not have a disability",
+    "resume": RESUME_NAME, "cover": COVER_NAME, "sample": "",
+}
+NAMES = {"first_name": "Jordan", "last_name": "Rivera"}
+FULL_NAME = {"full_name": "Jordan Quinn Rivera"}
+ONLY = {
+    "greenhouse": {**NAMES, "school": "Example State University", "sponsor": "No"},
+    "lever": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No"},
+    "ashby": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No", "weekends": ""},
+    "workday": {**NAMES, "country": "United States", "source": "Job board", "sponsor": "No"},
+}
+# Required, and nothing saved answers it.
+UNANSWERED = {"sandwich", "bug", "shift", "office", "relative", "tools", "arbitration", "sample"}
+SELF_ID_KEYS = ("gender", "veteran", "race", "disability")
+# Workday: what is on its first page. The rest arrives with the second.
+FIRST_STEP = {"first_name", "last_name", "email", "phone", "sandwich", "country", "source", "office", "auth", "relative"}
+
+
+def expected(site: str) -> dict:
+    want = {**EVERY, **ONLY[site]}
+    if site == "greenhouse":
+        want["heard"] = "2"  # its options carry numbers
+    return want
+
+
+def unanswered(site: str) -> set[str]:
+    return UNANSWERED | ({"weekends"} if site == "ashby" else set())
+
+
+def check(form: Form, want: dict, marked: set[str]) -> None:
+    assert form.state() == want
+    assert form.marked() == marked
+
+
+def fill_all(open_form, site: str, **kw) -> Form:
+    """Opens the page and lets the script fill all of it (both steps on Workday)."""
+    form = open_form(site, **kw)
+    form.filled()
+    if site == "workday":
+        form.next_step()
+    return form
+
+
+# ------------------------------------------------------------------------------------------------ the cases
+@pytest.mark.parametrize("site", SITES)
+def test_every_field_is_filled_or_left_and_marked(open_form, site):
+    form = open_form(site)
+    form.filled()
+    if site == "workday":
+        check(form, {k: v for k, v in expected(site).items() if k in FIRST_STEP}, unanswered(site) & FIRST_STEP)
+        assert form.page.evaluate("window.continued") == 0, "Save and Continue is Ryan's to click"
+        form.next_step()
+        check(form, expected(site), unanswered(site) - FIRST_STEP)
+        assert form.page.evaluate("window.continued") == 1
+    else:
+        check(form, expected(site), unanswered(site))
+    assert form.file_text("resume") == RESUME
+    assert form.file_text("cover") == COVER
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_legal_and_self_identification_stay_untouched_unless_saved(open_form, agent, site):
+    agent.answers(CONTACT)
+    form = fill_all(open_form, site)
+    want = expected(site) | {k: "" for k in SELF_ID_KEYS} | {"background": ""}
+    assert form.state() == want
+    marked = unanswered(site) | {"background"}
+    assert form.marked() == (marked - FIRST_STEP if site == "workday" else marked)
+
+
+def ryan_changes(form: Form) -> dict:
+    """Ryan overrules the script on one field of each kind, by hand. Returns what the page should then hold."""
+    page, site = form.page, form.site
+    mine = Path(__file__)  # any real file will do as "another resume"
+    changed = {"linkedin": "my own link", "why": "My own words.", "languages": ["Spanish"], "consent": False,
+               "resume": mine.name, "sponsor": "Yes", "race": "White"}
+    page.fill("#linkedin", changed["linkedin"])
+    page.fill("#why", changed["why"])
+    page.set_input_files("#resume", mine)
+    page.uncheck('input[name="languages"][value="English"]')
+    page.check('input[name="languages"][value="Spanish"]')
+    page.uncheck("#consent")
+    page.check('input[name="race"][value="White"]')
+    if site == "ashby":
+        page.locator('[data-yesno="sponsor"] button', has_text="Yes").click()
+    else:
+        page.check('input[name="sponsor"][value="Yes"]')
+    page.select_option("#gender", label="Male")
+    changed["gender"] = "Male"
+    if site == "greenhouse":
+        page.click("#school >> xpath=ancestor::div[contains(@class,'select__control')]")
+        page.get_by_role("option", name="Testville College").click()
+        changed["school"] = "Testville College"
+    elif site in ("lever", "ashby"):
+        page.fill("#location", "Elsewhere")
+        page.get_by_role("option", name="Elsewhere, California").click()
+        changed["location"] = "Elsewhere, California, United States"
+    return changed
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_a_field_changed_by_hand_is_not_overwritten(open_form, site):
+    form = fill_all(open_form, site)
+    changed = ryan_changes(form)
+    want = expected(site) | changed
+    assert form.state() == want, "the page did not take Ryan's own changes"
+    form.fill_again()
+    assert form.state() == want
+
+
+@pytest.mark.parametrize("site", ["workday"])  # the parameter tells `agent` which job is current
+def test_workday_dropdown_chosen_by_hand_stays(open_form, site):
+    form = open_form(site)
+    form.filled()
+    form.page.click("#source")
+    form.page.get_by_role("option", name="Friend").click()
+    form.fill_again()
+    assert form.state()["source"] == "Friend"
+
+
+@pytest.mark.parametrize("site", ["greenhouse", "lever"])
+def test_what_was_typed_before_the_script_ran_stays(open_form, site):
+    form = open_form(site, before=lambda f: f.page.fill("#email", "other@example.org"))
+    form.filled()
+    assert form.state()["email"] == "other@example.org"
+
+
+def test_fill_again_fills_a_field_that_was_emptied(open_form):
+    form = fill_all(open_form, "greenhouse")
+    form.page.fill("#email", "")
+    form.fill_again()
+    assert form.state() == expected("greenhouse")
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_another_jobs_form_is_not_filled(open_form, site):
+    form = open_form(site, url=SITES[site][1])
+    form.panel("This page isn't a job on your list, so nothing was filled.")
+    assert not any(form.state().values())
+    assert not form.marked()
+    assert not autofill.STATE.filled
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_server_not_running_is_said_and_the_page_stays_usable(open_form, agent, site):
+    form = open_form(site, before=lambda f: agent.stop())
+    form.panel("Not connected: is kitpilot running?")
+    assert not any(form.state().values())
+    form.page.fill("#email", "typed@example.org")
+    assert form.state()["email"] == "typed@example.org"
+    form.page.get_by_role("button", name="Hide").click()
+    assert form.page.get_by_text("Not connected").count() == 0
+
+
+# ------------------------------------------------------------------------------------------------ the pages themselves
+def test_the_page_ignores_a_value_it_did_not_see_typed(open_form, agent):
+    """Without this, a script that only wrote `el.value =` would pass every test above."""
+    form = open_form("greenhouse", url=SITES["greenhouse"][1])
+    form.panel("nothing was filled")
+    form.page.evaluate("""() => {
+        const el = document.getElementById('email');
+        el.value = 'ghost@example.org';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    }""")
+    assert form.page.input_value("#email") == "ghost@example.org" and form.state()["email"] == ""
+
+
+def test_the_page_notices_a_submit(browser):
+    """Without this, "nothing is ever submitted" could be true because nothing is watched."""
+    page = browser.new_page()
+    try:
+        page.route("**/*", lambda route: route.fulfill(
+            path=PAGES / ("widgets.js" if route.request.url.endswith(".js") else "greenhouse.html"),
+            content_type="text/javascript" if route.request.url.endswith(".js") else "text/html; charset=utf-8"))
+        page.goto(SITES["greenhouse"][0])
+        page.evaluate("""() => document.querySelectorAll('[required], [aria-required="true"]')
+            .forEach(el => { el.required = false; })""")
+        page.get_by_role("button", name="Submit application").click()
+        assert page.evaluate("window.submits") == ["submit click", "submit event"]
+    finally:
+        page.close()
