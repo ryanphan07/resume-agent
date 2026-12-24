@@ -127,7 +127,8 @@ It takes seconds. Its `notes.md` lists the posting terms you have that this resu
 - Anything under a "preferred / nice to have" heading, or softened ("or equivalent", "including internships", "a
   bachelor's degree or N years"), is only a warning. Years in a posting titled new grad / early career / "I" are also only a warning.
 - Check one yourself: `python -m resume_tools screen` (current job) or `screen <company>`.
-- Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, or the page says so),
+- Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, the page says so, or the link now goes
+  to a job list),
   companies at a **limit** (yours in `data\company_rules.md`, plus known ones shipped in
   `resume_tools\data\company_limits.md`: OpenAI 5 per 180 days, Cognition 1 per 90 days...), and new roles at a
   company where you're **already interviewing** (`skip_while_interviewing`).
@@ -465,8 +466,10 @@ How it stays in sync:
   `checkinbox` prints which account it checked.
 - When a status moves to a screen or interview, `checkinbox` suggests `interviewprep <Company>`.
 - Rows you add by hand: `python -m resume_tools sheet pull` so the agent won't apply there twice.
-- If the Sheet was unreachable, updates are saved locally and sent next time; `python -m resume_tools sheet sync`
-  sends them now.
+- If the Sheet was unreachable or Google had an error, updates are saved locally and sent next time;
+  `python -m resume_tools sheet sync` sends them now.
+- An update the Sheet refuses (for example, no such application), or that still fails after two days, is written to
+  `jobs\sheet_refused.jsonl` with the reason. Nothing sends that file again: make the change in the Sheet yourself.
 
 ---
 
@@ -547,7 +550,8 @@ data\          YOUR files: experience_bank.md, ryan_resume_SWE/data/AI.tex, arch
                company_rules.md, cover_letter_template.tex, transcript, archive\ (old tracker)
 resumes\       one folder per application (made by the agent)
 jobs\          queue.csv (job list), applied.csv, history.jsonl, current.json / prep.json (job in progress),
-               prep.log, local_llm.json (local model settings), sheet.json (Sheet connection)
+               prep.log, local_llm.json (local model settings), sheet.json (Sheet connection),
+               sheet_refused.jsonl (updates the Sheet didn't take; only there if that happened)
 guide\         how Claude works: job_procedure.md (job flow, forms, autopilot), tailoring.md (resume step),
                resume_playbook.md, cover_letters.md, application_playbook.md, sources.md (research behind it)
 google\        tracker.gs + appsscript.json (the Google Sheet script)
@@ -573,6 +577,44 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - Your files: nothing to do. A list Excel already saved is read correctly, and it is written back in the normal format
   the next time the agent saves it.
 
+**v9.41: a temporary Google error no longer loses a Sheet update**
+- When Google answered with a timeout or a used-up daily quota, the waiting update was thrown away as if the Sheet had
+  refused it. Now only the refusals of the Sheet's own script count as final. After any other error the update stays
+  and is sent by a later sync.
+- An update that keeps failing is given up after at least 5 tries and 48 hours. The cost: until then it holds up the
+  updates behind it. They stay saved, and each sync says so. Being offline doesn't count as a try.
+- What is refused or given up goes to `jobs\sheet_refused.jsonl` with the time and the reason, and the message names
+  that file. The job list is not kept there: the next sync sends a new one.
+- A half-written line in the outbox (a run that was killed) no longer stops `jobstatus`, `done`, `skip` or a sync. It
+  moves to the same file and the other updates go. A damaged `jobs\sheet.json` counts as "not connected" and is named.
+- Your files: the outbox keeps its format, and `sheet_refused.jsonl` appears only when something lands in it.
+  Applications lost before this version are still in `jobs\applied.csv`; `python -m resume_tools sheet connect <web app
+  URL>` uploads all of them again.
+- Uploading an application again finds its row by Job ID, so there is no double row. Two limits: a row that was created
+  only halfway doesn't get its notes, status or follow-up date filled in later, and a repeated status update can add
+  its note twice if only its last write had failed.
+
+**v9.40: a malformed tailoring reply no longer stops the night run**
+- When Claude's reply has the wrong shape, or a step crashes halfway, the job keeps its checked fast resume and the
+  run goes on to the next job. Before, one such reply ended the night run (or autopilot): the other jobs weren't
+  tailored, no interview guides were written, and the first job was left without a finished resume.
+- A reply whose resume edits can't be read is not used, so that job gets the fast resume, not a custom one. No extra
+  Claude call is made. Wrong shapes that only affect your notes are repaired.
+- Ctrl+C still stops the run, and the unchecked draft is taken out of the job's `.tex` first.
+- Your files in `data\` and `jobs\`: nothing to convert. A job that an earlier crash left without its resume step is
+  rebuilt by the normal night run once it is parked, or when you open it.
+
+**v9.39: only software jobs, with the real company name**
+- A title with only "Engineer" in it no longer counts as software. "Aerodynamics Engineer", "Quality Engineer I" or
+  "Propulsion Engineer" stay off your list. Titles such as "Systems Engineer" or "Platform Engineer" stay on it unless
+  they also name hardware. A few odd software titles can be missed; `/apply <link>` always works.
+- LinkedIn job alerts show the real company. Most of them had a piece of the email's HTML in its place, so doubles
+  weren't noticed and company limits didn't work.
+- "Why this one" gives the date a job was posted. "Posted in the last few hours" was still shown weeks later.
+- The local model's description of you no longer says that you lack AWS, Spark and Kafka.
+- Your files: the next `kitpilot` or hourly check takes the wrong jobs off `jobs\queue.csv` and lists them. Jobs you
+  added yourself and the job you're on stay. Alerts in `jobs\alert_listings.json` are repaired when they are read.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.
@@ -594,6 +636,30 @@ README.md      short overview;  HOW_TO_USE.md  this guide
   season, and is nowhere in the bank or the base resumes, now fails its check.
 - Once, after `agentupdate`: run `python -m resume_tools check <file>` for each base and archetype resume in `data\`.
   If one fails on a year, add the fact to the bank or correct the resume.
+
+**v9.36: a data update is checked before it touches your files**
+- `importdata` now tries the `resume_update_*.zip` on a test copy of `data\` first. If a resume that passes today
+  would fail with it, or a new resume in it fails, nothing is installed and you see which one and why.
+- A resume that already fails today only gets a warning. On a PC without pdflatex every resume fails both times, so
+  updates still install there, except one that adds a new resume.
+- A resume that doesn't compile now counts as a failure. Before, it could show PASS.
+- A damaged zip changes nothing. If a file is open in another program, the files already replaced are put back; close
+  it and run `importdata` again.
+- A refused zip is no longer called installed. `agentupdate` says once per run that it was refused and does not try it
+  again; `importdata` does.
+- Two installs in the same minute keep two backups.
+- Your files: nothing in `data\` or `jobs\` changes on update, and old backups under `data\archive\` stay. A zip that
+  failed under the old version is still recorded as installed; run `python -m resume_tools importdata <zip>` to try it
+  again.
+
+**v9.35: everyday words no longer count as skills**
+- "Go above and beyond", "react quickly", "the rest of the team" and "Spring 2027" in a posting no longer count as Go,
+  React, REST and Spring. The same goes for Swift, Spark, Rust and Rails. They count only when written the way the tool
+  is ("Go", "REST", "React") where the sentence points to the tool; "Golang" always counts.
+- When it's unsure it doesn't count the word: a missed skill only leaves a skills line in its old order, a false one
+  puts the wrong skill first.
+- Your files: `data\` doesn't change. Resumes, `notes.md` and `keywords.json` already in `resumes\` stay as they are;
+  only resumes built from now on use the new rule. Fewer jobs may be sent to a Claude tailoring.
 
 **v9.34: the Sheet's inbox check reads every email once, oldest first**
 - With more than 150 matching emails waiting, the hourly check read the newest 150 again every time and never reached
@@ -694,6 +760,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 - One new generated file, `jobs\research_system.md`, with nothing personal in it. Guides you already have stay. Worth
   a quick look once: search your old `referral.md` files and `data\story_bank.md` for "API Error" or "[timed out]",
   and run `referral` or `stories` again where you find it.
+
+**v9.35: A link that now goes to a job list counts as closed**
+- Some boards don't say a job is gone: they send its link to the company's job list, a search page or the front page.
+  When the job's ID is also gone from the address, the night job, `kitpilot` and `autopilot` now skip it as closed.
+  Other redirects (a new title in the address, a sign-in page) are left alone. `check_open = false` turns the whole
+  check off.
+- Your `data\` and `jobs\` files are unchanged. Queued jobs get the new check the next time it runs for them.
 
 **v9.23: The posting scan stops skipping jobs that fit**
 - Years are only a warning when a bachelor's degree is offered instead ("bachelor's or 4+ years"). They still skip
