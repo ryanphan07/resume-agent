@@ -313,6 +313,8 @@ def cmd_flow(a, cfg):
         if "posting" not in job.steps:
             fetch_into(job)
         job.save()
+        if outdated_resume(cfg, job):
+            renew_resume(cfg, store, job)
         describe(store, pf, job)
         return
 
@@ -2580,6 +2582,44 @@ def reopen_for_custom(store, job, why: str = ""):
     store.log("custom_tailored", id=job.id, company=job.company, why=why)
 
 
+RENEW_A_NIGHT = 40  # resumes the night run makes again after the bases changed, about ten seconds each; the rest at their turn
+
+
+def made_from(cfg, job) -> Path:
+    """The resume file this one was built on: its archetype, or its base when that isn't recorded."""
+    from .fast import BY_NAME
+    m = re.match(r"fast:(\w+)", job.mode or "")
+    name = BY_NAME[m.group(1)].path if m and m.group(1) in BY_NAME else BASE_FILES.get((job.base or "").split(" ")[0], BASE_FILES["SWE"])
+    return cfg.data_dir / name
+
+
+def outdated_resume(cfg, job) -> bool:
+    """Was this prepared resume made before the last update of the resume it was built on? Then it can hold old facts."""
+    if "resume" not in job.steps or "application" in job.steps:
+        return False
+    src, made = made_from(cfg, job), job.tex
+    return (src.exists() and made.exists() and (job.folder / "posting.md").exists()
+            and src.stat().st_mtime > made.stat().st_mtime)
+
+
+def renew_resume(cfg, store, job) -> None:
+    """Send an outdated resume back to the resume step. The old one stays in the folder; so does a letter with old numbers."""
+    from .writer import claim_problems
+    made = datetime.fromtimestamp(job.tex.stat().st_mtime)
+    shutil.copy2(job.tex, job.folder / "resume_before_update.tex")
+    letter = job.cover_pdf.with_suffix(".tex")
+    if job.cover_pdf.exists() and letter.exists():
+        text = re.sub(r"\\[a-zA-Z]+|[{}$]", " ", letter.read_text(encoding="utf-8").partition(r"\begin{document}")[2])
+        post = (job.folder / "posting.md").read_text(encoding="utf-8", errors="replace")
+        if claim_problems(text, load_project(cfg).corpus, post):
+            job.cover_pdf.replace(job.folder / "cover_letter_before_update.pdf")
+    job.steps.pop("resume", None)
+    job.mode = ""
+    job.save()
+    store.log("resume_outdated", id=job.id, company=job.company, made=made.isoformat(timespec="seconds"))
+    out(f"{job.company}: this resume is from {made:%b} {made.day}, and your resumes changed since. Making it again.")
+
+
 def screen_job(cfg, job):
     """Deal-breaker scan of the saved posting (no Claude). Writes screen.md when anything is found."""
     from .screen import scan
@@ -2909,7 +2949,7 @@ def _prep(a, cfg):
                 job.status = "parked"
                 job.save()
 
-    ready, unreadable, skipped, needs, to_write = 0, 0, 0, [], []
+    ready, unreadable, skipped, renewed, needs, to_write = 0, 0, 0, 0, [], []
     for r in Store(cfg).queue():
         store = Store(cfg)
         if ryans(r["id"]) or store.is_applied(r["id"], r.get("url", "")):
@@ -2932,13 +2972,22 @@ def _prep(a, cfg):
                 skipped += 1
                 let_go()
                 continue
-            if j.retailor:
+            old = renewed < RENEW_A_NIGHT and outdated_resume(cfg, j)
+            if old:
+                with locked(cfg.jobs_dir):
+                    j = Store(cfg).find_job(r["id"])
+                    if not j or ryans(j.id) or j.status in ("applied", "skipped") or not outdated_resume(cfg, j):
+                        continue
+                    renew_resume(cfg, Store(cfg), j)
+                renewed += 1  # and on to pass 1, like a new job
+            elif j.retailor:
                 needs.append((r["id"], INTERRUPTED))
             elif "+custom" not in (j.mode or "") and (a.all or custom_reason(cfg, store, row=r)):
                 needs.append((r["id"], "custom-tier job with only a fast resume"))
             else:
                 to_write.append(r["id"])
-            continue
+            if not old:
+                continue
         let_go()
         trace(f"pass 1: {r.get('company')} | {r.get('role')} ({r.get('url', '')[:120]})")
         with locked(cfg.jobs_dir):  # `flow next` picks under the same lock
@@ -3008,6 +3057,8 @@ def _prep(a, cfg):
     if prio:
         overnight(cfg, f"{len(prio)} new top-choice posting(s) moved to the front: "
                   + ", ".join(f"{r['company']} | {r['role']}" for r in prio[:5]))
+    if renewed:
+        overnight(cfg, f"{renewed} prepared resume(s) were older than your last resume update and were made again")
     out(f"Pass 1 (no Claude): {ready} fast resume(s) ready, {len(needs)} need custom tailoring, "
         f"{skipped} skipped (deal-breakers, closed postings, company limits), {unreadable} posting(s) to paste at apply time.")
 
@@ -3867,6 +3918,8 @@ def cmd_autopilot(a, cfg):
             continue
         if scr and scr.soft:
             out("Before you submit, check:\n" + "\n".join(f"   - {l} -- \"{e}\"" for l, e in scr.soft))
+        if outdated_resume(cfg, job):
+            renew_resume(cfg, Store(cfg), job)
         # 2. Resume: fast tier always first; custom on top when this job deserves it.
         reason = "" if force_fast or limited else (
             "requested" if force_custom else (INTERRUPTED if job.retailor else custom_reason(cfg, store, job)))

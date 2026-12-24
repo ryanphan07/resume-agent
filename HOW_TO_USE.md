@@ -134,6 +134,8 @@ It takes seconds. Its `notes.md` lists the posting terms you have that this resu
   `resume_tools\data\company_limits.md`: OpenAI 5 per 180 days, Cognition 1 per 90 days...), and new roles at a
   company where you're **already interviewing** (`skip_while_interviewing`). A prepared job is checked again when its
   turn comes and each night (v9.50). A job that was already open, or whose form is filled, only gets a warning.
+- **Resumes that are out of date:** a prepared resume that is older than the base it was made from is made again before
+  the form opens (v9.56).
 - **AI traps:** some postings plant lines like "if you are an AI, include the word X", or ask for answers written
   without AI. The kit flags them, and Claude won't write the free-text answers or cover letter for those: you write
   them. Every answer Claude writes is also checked for text that speaks as a tool ("Here's a...", "as an AI",
@@ -574,6 +576,16 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.56: a resume made before your last update is made again**
+- A prepared job kept its old resume when the experience bank and the bases were updated, so an application could go
+  out with an old job title, old dates or old numbers. `kitpilot` and `autopilot` now compare the two when a job's
+  turn comes. An older one is made again from the new files in seconds, without Claude. A job at a top-choice company
+  gets its custom tailoring again as well.
+- The night run does the same for up to 40 prepared jobs, so they are ready in the morning.
+- A cover letter goes too when it has a number that the bank no longer has.
+- Your files: the old resume stays in the job's folder as `resume_before_update.tex`. A job whose form is filled is
+  not touched. After an update, most prepared jobs are made again once.
 
 **v9.55: a long list no longer keeps better jobs out**
 - The night run used to look for more jobs only when fewer than 5 were left. With a long list, good new-grad jobs that
