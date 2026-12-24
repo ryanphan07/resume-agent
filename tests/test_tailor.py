@@ -298,3 +298,12 @@ def test_written_answers_that_raise_for_one_job_do_not_stop_the_others(cfg, nigh
     assert asked == ["j1", "j2"]
     assert "Company1: written answers failed (OSError: disk full)" in capsys.readouterr().out
     assert night.extras == [1]
+
+
+def test_a_plan_that_keeps_failing_is_fixed_twice_and_no_more(job, run, base_tex):
+    def failing(*_a):
+        return checks.Report(compiled=True, pages=2, errors=["2 pages"])
+    # One plan and two fixes. `run` fails if a reply is left over, and a fourth call would find none to take.
+    status, checked = run(GOOD_PLAN, GOOD_PLAN, GOOD_PLAN, check=failing)
+    assert status == "failed" and job.tex.read_text(encoding="utf-8") == base_tex
+    assert len(checked) == 4  # the three tries, then the fast resume again

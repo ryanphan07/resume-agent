@@ -236,3 +236,10 @@ def test_track_style_word_match_no_longer_hits_unrelated_companies(cfg):
         st.add_applied({"id": str(i), "company": c, "date_applied": date.today().isoformat()})
     assert [r["company"] for r in st.prior_applications("Meta Platforms")] == ["Meta"]
     assert st.prior_applications("data") == []
+
+
+def test_a_block_is_over_on_its_until_date(cfg):
+    st = Store(cfg)
+    today, tomorrow = date.today(), date.today() + timedelta(days=1)
+    assert st.rule_blocks("Acme", f"- block: Acme | until: {today} | why") == []
+    assert st.rule_blocks("Acme", f"- block: Acme | until: {tomorrow} | why") == [f"BLOCKED until {tomorrow}: why"]

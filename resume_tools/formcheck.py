@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from .autofill import (DECLINE, ESSAY, HIS, NOT_ESSAY, _first, answer_key, build_plan, choose, his_to_write, profile,
+from .autofill import (DECLINE, ESSAY, HIS, NOT_ESSAY, _first, answer_key, build_plan, choose, for_job, his_to_write, profile,
                        topic_of, value_for)
 from .fetch import UA, html_to_text
 from .gradchoice import choose_graduation
@@ -276,14 +276,14 @@ def fits(options: list[str], value: str) -> bool:
     return sum(_words(o).startswith(want + " ") for o in options) == 1
 
 
-def _saving_helps(cfg, answers: list, f: dict) -> bool:
+def _saving_helps(cfg, job, answers: list, f: dict) -> bool:
     """Would a line with this question's words and an answer be used for this field? Tried with a stand-in answer."""
     key = answer_key(f["label"])
     if not key or f["type"] in ("file", "checkbox") or (f["type"] == "textarea" and not his_to_write(f["label"])):
         return False
     stand_in = "Zzz"
     trial = [(k, v) for k, v in answers if k.lower() != key.lower()] + [(key, stand_in)]
-    return value_for(f["label"], profile(cfg, trial), trial, f["required"]) == stand_in
+    return value_for(f["label"], for_job(profile(cfg, trial), job), trial, f["required"]) == stand_in
 
 
 def compare(cfg, job, fields: list[dict]) -> dict:
@@ -291,7 +291,7 @@ def compare(cfg, job, fields: list[dict]) -> dict:
     from .cli import saved_answers
     from .writer import drafted, essay_questions, wants_cover
     answers = saved_answers(cfg)
-    prof = profile(cfg, answers)
+    prof = for_job(profile(cfg, answers), job)
     plan = build_plan(cfg, job, fields, None, {}, log=lambda *_: None)
     fills = {x["id"]: x for x in plan["fills"]}
     missing = set(plan["missing"])
@@ -331,7 +331,7 @@ def compare(cfg, job, fields: list[dict]) -> dict:
         if (cover and cover_tonight) or (essay and not cover and _words(lab) in tonight):
             res["tonight"] += 1
             continue
-        kind = ("written" if essay or cover else "save" if _saving_helps(cfg, answers, f) else "manual")
+        kind = ("written" if essay or cover else "save" if _saving_helps(cfg, job, answers, f) else "manual")
         item = {"q": f.get("q") or lab or "(a question with no label)", "type": typ, "options": opts, "kind": kind,
                 "no_match": no_match, "his": bool(HIS.search(f"{f.get('q', '')} {lab}"))}
         if why:

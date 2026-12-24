@@ -141,3 +141,18 @@ def test_main_with_a_damaged_state_file(stop, cfg, content):
     Store(cfg)
     damage(cfg.jobs_dir / ".hook_state.json", content, "resume")
     assert [stop() for _ in range(hook.MAX_BLOCKS + 1)] == ["block"] * hook.MAX_BLOCKS + [None]
+
+
+def test_a_failing_resume_is_blocked_three_times_and_no_more(stop):
+    assert [stop() for _ in range(5)] == ["block", "block", "block", None, None]
+
+
+def test_the_wait_for_submit_is_blocked_twelve_times_and_no_more(waiting):
+    assert [hook.autopilot_wait_block(*waiting) is not None for _ in range(14)] == [True] * 12 + [False] * 2
+
+
+@pytest.mark.parametrize("step", ["posting", "resume", "cover", "fill", None])
+def test_only_a_filled_application_waits_for_submit(waiting, step):
+    store, job, data = waiting
+    job.next_step = step
+    assert hook.autopilot_wait_block(store, job, data) is None

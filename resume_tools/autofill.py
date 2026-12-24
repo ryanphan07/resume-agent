@@ -179,11 +179,53 @@ YES_NO = re.compile(r"^(do|does|did|are|is|am|was|were|have|has|will|would|can|c
 SOMEONE_ELSE = re.compile(r"\breferr|\breference|emergency|recruiter|\bmanager|supervisor|parent|guardian|spouse|partner|"
                           r"employer|company|signature|\bsign\b|certif|attest", re.I)
 ESSAY_LEAD = re.compile(r"^(please )?(describe|why|explain|walk|tell us (about|why)|(give|share) (us )?an example)\b", re.I)
-# Work authorization and sponsorship: the saved answers are about the US.
-ABROAD = re.compile(r"\b(canada|canadian|united kingdom|uk|u\.k\.|europe|european|eu|india|germany|ireland|australia|"
-                    r"singapore|mexico|japan|china|brazil|france|netherlands|israel|poland|korea|taiwan|hong kong|spain|italy|"
-                    r"sweden|switzerland|portugal|lisbon|seoul|tokyo|philippines|vietnam|indonesia|argentina|colombia|"
-                    r"ontario|toronto|vancouver|london|dublin|berlin|bangalore|bengaluru)\b", re.I)
+# Work authorization and sponsorship: the saved answers are about the US. No list of countries is ever complete, so
+# these two questions are answered only when every word in them is known: a name of the United States, or a word such
+# a question is asked with. Any other word may be a place, and the question is left for Ryan.
+US_NAMED = re.compile(r"(?i:\bunited states( of america)?\b|\bu\.s\.(a\.)?|\busa\b|\bthe us\b)|\bUS\b")
+PERMISSION_WORDS = frozenset(
+    "a able about above an and answer any apply applying applicant application are as at authorised authorisation "
+    "authorization authorized based basis be been begin behalf being but by can candidate company confirm continue "
+    "continued correct could country currently do does don eligibility eligible employed employer employment ever file "
+    "for form full future h b e f g i j l o tn opt cpt stem 1 1b 2 3 has have here hire hired i9 if immediately "
+    "immigration in inc including indicate is it job join lawful lawfully legal legally limited location located may "
+    "might must my need needed needing needs never new no not now obtain of offer on one opportunity or our permanent "
+    "permit permitted please point position posted posting proof provide related require required requirement "
+    "requirements requires requiring restriction restrictions right rights role s select so sponsor sponsored "
+    "sponsoring sponsorship start status such support t that the this time to transfer true type unrestricted upon us "
+    "verification verify visa we when where whether which will with without won work working would yes you your"
+    .split())
+# Cities abroad that a job's location may give with a code that is also a US state's: "Berlin, DE", "Toronto, CA".
+ABROAD = re.compile(r"\b(toronto|vancouver|montreal|waterloo|ottawa|london|dublin|berlin|munich|bangalore|bengaluru|"
+                    r"hyderabad|pune|tel aviv|bogota|medellin)\b", re.I)
+
+
+def _place_in_us(place: str) -> bool:
+    from .findjobs import _place_score
+    place = place.strip().replace("D.C.", "DC")
+    if US_NAMED.search(place) or re.search(r"\b(NYC|New York City)$", place):
+        return True
+    if (ABROAD.search(place) and re.search(r",\s*(CA|CO|DE|IL|IN)$", place)
+            and not re.search(r"\bDublin,\s*CA$", place)):
+        return False
+    return bool(_country(place) or _place_score(place))
+
+
+def job_in_us(location: str) -> bool:
+    """Whether every place the job lists is one we know to be in the United States."""
+    places = [p for p in re.split(r"[;|/&]|\bor\b|\band\b", location or "") if p.strip()]
+    return bool(places) and all(map(_place_in_us, places))
+
+
+def _asks_about_us(lab: str, company: str, job_us: bool) -> bool:
+    """The question names the United States and no other place, or names no place and the job is in the US."""
+    if company.strip():
+        lab = re.sub(rf"(?<!\w){re.escape(company.strip())}(?!\w)", " ", lab, flags=re.I)
+    rest, named = US_NAMED.subn(" ", lab)
+    words = re.findall(r"[^\W_]+", rest.lower())
+    return bool(named or job_us) and all(w in PERMISSION_WORDS for w in words)
+
+
 WITHOUT = re.compile(r"(without|with no|(not|don['’]t) (require|need|requiring|needing|in need of)|no need for)\b[^.?!]{0,40}?(sponsor\w*|restrictions?|visa)"
                      r"(\W+sponsor\w*)?", re.I)
 OTHER_VISA_QUESTION = re.compile(r"^(what|which)\b.*\b(visa|immigration|sponsorship|authori[sz]ation|eligibility)|restrict|expir|"
@@ -272,8 +314,10 @@ def _yes_no(s: str) -> str:
 
 
 def _work_rights(lab: str, key: str, prof: dict) -> str:
+    if not _asks_about_us(lab, prof.get("job_company", ""), bool(prof.get("job_in_us"))):
+        return ""
     rest = WITHOUT.sub(" ", lab)
-    if ABROAD.search(lab) or OTHER_VISA_QUESTION.search(rest) or NEGATED.search(rest) or TWO_PART.search(rest):
+    if OTHER_VISA_QUESTION.search(rest) or NEGATED.search(rest) or TWO_PART.search(rest):
         return ""
     if rest == lab:
         return prof.get(key, "")
@@ -398,12 +442,18 @@ def value_for(label: str, prof: dict, answers: list[tuple[str, str]], required: 
 
 
 # ------------------------------------------------------------------------------------------------ the plan
+def for_job(prof: dict, job) -> dict:
+    """The profile with what work permission depends on: where this job is, and the company's name."""
+    return {**prof, "job_in_us": job_in_us(job.location), "job_company": job.company} if job else prof
+
+
 def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: dict | None, log=print) -> dict:
     """fields: [{id, label, type, options, required}] -> {fills: [{id, value}], missing: [ids], notes: [...]}."""
     from .cli import saved_answers, write_for_job
     from .writer import drafted
     prof, answers = profile(cfg), saved_answers(cfg)
     fills, missing, essays, notes = [], [], [], []
+    prof = for_job(prof, job)
     have_cover = job.cover_pdf.exists() if job else False
     draft_text = drafted(job) if job else ""
     drafts = {m.group(1).strip().lower(): m.group(2).strip()

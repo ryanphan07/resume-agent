@@ -224,3 +224,17 @@ def test_long_bullet_on_three_pdf_lines_still_fails(monkeypatch, tmp_path, base_
 def test_long_bullet_without_a_pdf_is_still_warned(monkeypatch, tmp_path, base_tex, corpus):
     rep = check_long_bullet(monkeypatch, tmp_path, base_tex, corpus, None)
     assert any(GUESS in w for w in rep.warnings)
+
+
+def test_fake_two_word_last_line_is_an_orphan(monkeypatch, tmp_path):
+    rep = run_fake(monkeypatch, tmp_path, [(50.0, "• A bullet that wraps"), (58.6, "two words")])
+    assert any("Orphan line (last line has only 2 word(s)" in e for e in rep.errors)
+
+
+@pytest.mark.parametrize("size, too_big", [(2_500_000, False), (2_500_001, True)])
+def test_pdf_size_limit(tmp_path, size, too_big):
+    pdf = tmp_path / "big.pdf"
+    pdf.write_bytes(b"0" * size)
+    rep = checks.Report(pdf_path=pdf)
+    checks.ats_checks(rep)
+    assert any("over 2.5 MB" in e for e in rep.errors) == too_big
