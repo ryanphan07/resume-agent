@@ -6,11 +6,13 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+from datetime import date
 
 import pytest
 
 from resume_tools import cli as agent
 from resume_tools import coach, oneshot, tailor, writer
+from resume_tools.data import load_config
 from resume_tools.store import Store
 
 from conftest import FIXTURES
@@ -198,3 +200,75 @@ def test_autopilot_opens_no_form_session_after_a_limit(cfg, capsys, monkeypatch)
     monkeypatch.setattr(agent, "write_for_job", lambda *a, **k: {"status": "limit"})
     seen, printed = _autopilot(monkeypatch, capsys, job)
     assert seen == [("kit", None)] and "usage limit" in printed
+
+
+# ------------------------------------------------------------------ prepared jobs are checked again
+def _prepared(cfg, company="Examplecorp"):
+    """A job the night run got ready: queued, with its resume, parked."""
+    st = Store(cfg)
+    st.add_to_queue({"id": "j1", "company": company, "role": "SWE", "url": "https://example.com/1"})
+    job = agent.open_job(st, st.queue()[0])
+    job.folder.joinpath("posting.md").write_text(
+        (FIXTURES / "posting_backend.md").read_text(encoding="utf-8"), encoding="utf-8")
+    job.mark("posting")
+    _fake_fast(cfg, st, job)
+    job.status = "parked"
+    job.save()
+    st.set_current(None)
+    cfg.queue_low = 0
+    return job
+
+
+def _no_writing(monkeypatch):
+    monkeypatch.setattr(agent, "write_for_job", lambda *a, **k: {"status": "nothing"})
+
+
+def test_autopilot_skips_a_prepared_job_that_no_longer_passes(cfg, capsys, monkeypatch):
+    job = _prepared(cfg)
+    _no_writing(monkeypatch)
+    monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "the posting is closed (test)")
+    # `skip` runs as a subprocess, which doesn't see the stubs; it needs none
+    seen, printed = _autopilot(monkeypatch, capsys, job)
+    assert seen == [] and "Skipping: the posting is closed" in printed
+    assert Store(cfg).find_job("j1").status == "skipped" and Store(cfg).queue() == []
+
+
+def test_autopilot_opens_the_form_for_a_prepared_job_that_passes(cfg, capsys, monkeypatch):
+    job = _prepared(cfg)
+    _no_writing(monkeypatch)
+    monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "")
+    seen, _ = _autopilot(monkeypatch, capsys, job)
+    assert seen == [("form",)] and Store(cfg).current().id == "j1"
+
+
+@pytest.mark.parametrize("taken_from_list", [False, True])
+def test_autopilot_only_warns_about_a_job_he_may_have_submitted(cfg, capsys, monkeypatch, taken_from_list):
+    job = _prepared(cfg)
+    if taken_from_list:  # parked with its form filled
+        job.mark("application")
+        job.save()
+    else:  # already open at the application step
+        job.status = "in_progress"
+        job.save()
+        Store(cfg).set_current(job)
+    _no_writing(monkeypatch)
+    monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "the posting is closed (test)")
+    seen, printed = _autopilot(monkeypatch, capsys, job)
+    assert "Warning: the posting is closed (test)" in printed and "resume_tools skip" in printed
+    assert seen == [("form",)]
+    assert Store(cfg).current().id == "j1" and Store(cfg).current().status == "in_progress"
+
+
+def test_autopilot_skips_a_prepared_job_at_a_company_limit(cfg, capsys, monkeypatch):
+    toml = cfg.jobs_dir.parent / "config.toml"  # autopilot loads it again
+    toml.write_text(toml.read_text(encoding="utf-8") + "check_open = false\n", encoding="utf-8")
+    assert load_config().check_open is False
+    job = _prepared(cfg)
+    Store(cfg).add_applied({"id": "old", "company": "Examplecorp", "role": "Other",
+                            "date_applied": date.today().isoformat(), "status": "applied"})
+    rules = cfg.data_dir / "company_rules.md"
+    rules.write_text("- limit: Examplecorp | max: 1 | days: 90 | test limit\n", encoding="utf-8")
+    _no_writing(monkeypatch)
+    seen, printed = _autopilot(monkeypatch, capsys, job)
+    assert seen == [] and "LIMIT REACHED" in printed
+    assert Store(cfg).find_job("j1").status == "skipped"

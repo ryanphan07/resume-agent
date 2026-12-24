@@ -410,6 +410,47 @@ def test_the_night_job_does_not_tailor_a_job_ryan_took_meanwhile(cfg, night, mon
     assert Store(cfg).find_job(tailored[0]).status == "parked"
 
 
+def prepared_job(cfg):
+    job = make_job(cfg)
+    fake_fast(cfg, Store(cfg), job)
+    job.status = "parked"
+    job.save()
+    Store(cfg).set_current(None)
+    return job
+
+
+def test_the_night_job_skips_a_prepared_job_that_no_longer_passes(cfg, night, monkeypatch):
+    prepared_job(cfg)
+    for name in ("write_for_job", "run_custom"):
+        monkeypatch.setattr(agent, name, lambda *a, **k: pytest.fail("worked on a skipped job"))
+    monkeypatch.setattr(agent, "pre_apply_skip", lambda *a: "the posting is closed (test)")
+    night()
+    assert Store(cfg).find_job("j1").status == "skipped" and Store(cfg).queue() == []
+    assert not (cfg.jobs_dir / "prep.json").exists()
+
+
+def test_the_night_job_leaves_a_prepared_job_that_passes(cfg, monkeypatch, night):
+    meta = prepared_job(cfg).folder / "job.json"
+    before = meta.read_bytes()
+    written = []
+    monkeypatch.setattr(agent, "write_for_job", lambda cfg, claude, job, *a, **k: written.append(job.id) or {})
+    agent._prep(argparse.Namespace(refill=False, all=False, no_write=False, count=0, model=None), cfg)
+    assert written == ["j1"] and meta.read_bytes() == before
+
+
+def test_the_night_job_leaves_a_prepared_job_ryan_opens_during_the_check(cfg, night, monkeypatch):
+    prepared_job(cfg)
+
+    def check(*a):
+        ryan_opens(cfg, "j1")
+        return "the posting is closed (test)"
+    monkeypatch.setattr(agent, "pre_apply_skip", check)
+    night()
+    job = Store(cfg).current()
+    assert job and job.id == "j1" and job.status == "in_progress"
+    assert [r["id"] for r in Store(cfg).queue()] == ["j1"]
+
+
 def test_the_overnight_report_is_shown_once_every_night(cfg, capsys):
     for night_no in (1, 2):  # the second night overnight_shown.md already exists
         agent.overnight(cfg, f"night {night_no}", reset=True)
