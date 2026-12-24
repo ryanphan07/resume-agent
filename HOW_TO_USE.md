@@ -562,6 +562,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.44: a failed retry no longer loses good answers**
+- When one drafted answer fails its checks, the retry asks only for that one. The answers and cover letter that passed
+  are kept when the retry times out, errors or hits the usage limit. At the limit they are saved (answers in
+  `notes.md`, the letter in `cover_letter_draft.txt`).
+- An answer over the question's word or character limit now fails its check, as does an answer or letter that mentions
+  GPA when the question doesn't. Sentence limits aren't checked.
+- Your files: nothing changes by itself. Drafts already in `notes.md` are not checked again.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.
