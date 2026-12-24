@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Software Engineer - Examplecorp Careers (invented page)</title>
+<style>
+  body { font: 14px sans-serif; max-width: 560px; margin: 16px; }
+  ul { list-style: none; padding: 0; }
+</style>
+</head>
+<body>
+<div data-automation-id="progressBar"><span data-automation-id="progressBarActiveStep">My Information</span></div>
+<div id="step">
+  <div data-automation-id="formField-firstName"><label for="first_name">First Name*</label><input id="first_name" type="text" aria-required="true"></div>
+  <div data-automation-id="formField-lastName"><label for="last_name">Last Name*</label><input id="last_name" type="text" aria-required="true"></div>
+  <div data-automation-id="formField-email"><label for="email">Email Address*</label><input id="email" type="email" aria-required="true"></div>
+  <div data-automation-id="formField-phone"><label for="phone">Phone Number*</label><input id="phone" type="tel" aria-required="true"></div>
+  <div data-automation-id="formField-sandwich"><label for="sandwich">What is your favorite sandwich?*</label><input id="sandwich" type="text" aria-required="true"></div>
+  <div data-automation-id="formField-country"><label for="country">Country*</label>
+    <button type="button" id="country" aria-haspopup="listbox" aria-required="true" data-lb="Canada|United States|United States Minor Outlying Islands">Select One</button></div>
+  <div data-automation-id="formField-source"><label for="source">How Did You Hear About Us?*</label>
+    <button type="button" id="source" aria-haspopup="listbox" aria-required="true" data-lb="Friend|Job board">Select One</button></div>
+  <div data-automation-id="formField-office"><label for="office">Preferred office*</label>
+    <button type="button" id="office" aria-haspopup="listbox" aria-required="true" data-lb="Testville|Elsewhere">Select One</button></div>
+  <fieldset><legend>Are you legally authorized to work in the United States?*</legend>
+    <div><input type="radio" id="auth_yes" name="auth" value="Yes"><label for="auth_yes">Yes</label></div>
+    <div><input type="radio" id="auth_no" name="auth" value="No"><label for="auth_no">No</label></div></fieldset>
+  <fieldset><legend>Do you have a relative who works here?*</legend>
+    <div><input type="radio" id="relative_yes" name="relative" value="Yes"><label for="relative_yes">Yes</label></div>
+    <div><input type="radio" id="relative_no" name="relative" value="No"><label for="relative_no">No</label></div></fieldset>
+  <button type="button" id="next" data-automation-id="pageFooterNextButton">Save and Continue</button>
+</div>
+
+<template id="step2">
+  <form>
+  <div role="group" aria-labelledby="resume-heading" aria-required="true"><h4 id="resume-heading">Resume/CV*</h4>
+    <div data-automation-id="file-upload-drop-zone"><button type="button">Select files</button><input id="resume" type="file" style="display:none"></div></div>
+  <div role="group" aria-labelledby="cover-heading"><h4 id="cover-heading">Cover Letter</h4>
+    <div data-automation-id="file-upload-drop-zone"><button type="button">Select files</button><input id="cover" type="file" style="display:none"></div></div>
+  <div role="group" aria-labelledby="sample-heading" aria-required="true"><h4 id="sample-heading">Writing sample*</h4>
+    <div data-automation-id="file-upload-drop-zone"><button type="button">Select files</button><input id="sample" type="file" style="display:none"></div></div>
+
+  <div><label for="linkedin">LinkedIn</label><input id="linkedin" type="text"></div>
+  <div><label for="why">Why do you want to work here?*</label><textarea id="why" aria-required="true"></textarea></div>
+  <div><label for="bug">Describe a hard bug you fixed*</label><textarea id="bug" aria-required="true"></textarea></div>
+  <div><label for="heard">How did you hear about us?</label>
+    <select id="heard"><option value="">Select...</option><option>Friend</option><option>Job board</option></select></div>
+  <div><label for="shift">Preferred shift*</label>
+    <select id="shift" required><option value="">Select...</option><option>Day</option><option>Night</option></select></div>
+
+  <fieldset><legend>Will you now or in the future require sponsorship for an employment visa?*</legend>
+    <div><input type="radio" id="sponsor_yes" name="sponsor" value="Yes"><label for="sponsor_yes">Yes</label></div>
+    <div><input type="radio" id="sponsor_no" name="sponsor" value="No"><label for="sponsor_no">No</label></div></fieldset>
+  <fieldset><legend>Which languages do you speak?</legend>
+    <div><input type="checkbox" id="lang_en" name="languages" value="English"><label for="lang_en">English</label></div>
+    <div><input type="checkbox" id="lang_es" name="languages" value="Spanish"><label for="lang_es">Spanish</label></div></fieldset>
+  <fieldset><legend>Which of these tools have you used?*</legend>
+    <div><input type="checkbox" id="tool_a" name="tools" value="Widgetizer"><label for="tool_a">Widgetizer</label></div>
+    <div><input type="checkbox" id="tool_b" name="tools" value="Sprocketeer"><label for="tool_b">Sprocketeer</label></div></fieldset>
+
+  <div><input type="checkbox" id="consent" name="consent" required><label for="consent">I have read and agree to the privacy policy*</label></div>
+  <div><input type="checkbox" id="arbitration" name="arbitration" required><label for="arbitration">I agree to the arbitration agreement*</label></div>
+  <div><input type="checkbox" id="sms" name="sms"><label for="sms">I agree to receive text messages about my application</label></div>
+  <fieldset><legend>Do you agree to a background check?*</legend>
+    <div><input type="radio" id="background_yes" name="background" value="Yes"><label for="background_yes">Yes</label></div>
+    <div><input type="radio" id="background_no" name="background" value="No"><label for="background_no">No</label></div></fieldset>
+
+  <div><label for="gender">Gender</label>
+    <select id="gender"><option value="">Select...</option><option>Male</option><option>Female</option><option>Decline to self-identify</option></select></div>
+  <div><label for="veteran">Veteran Status</label>
+    <select id="veteran"><option value="">Select...</option><option>I am not a protected veteran</option><option>I am a protected veteran</option><option>I don't wish to answer</option></select></div>
+  <fieldset><legend>Race</legend>
+    <div><input type="radio" id="race_a" name="race" value="Asian"><label for="race_a">Asian</label></div>
+    <div><input type="radio" id="race_w" name="race" value="White"><label for="race_w">White</label></div>
+    <div><input type="radio" id="race_d" name="race" value="Decline to self-identify"><label for="race_d">Decline to self-identify</label></div></fieldset>
+  <fieldset><legend>Disability status</legend>
+    <div><input type="radio" id="dis_y" name="disability" value="Yes, I have a disability"><label for="dis_y">Yes, I have a disability</label></div>
+    <div><input type="radio" id="dis_n" name="disability" value="No, I do not have a disability"><label for="dis_n">No, I do not have a disability</label></div>
+    <div><input type="radio" id="dis_d" name="disability" value="I do not want to answer"><label for="dis_d">I do not want to answer</label></div></fieldset>
+
+  <button type="submit" data-automation-id="pageFooterNextButton">Submit</button>
+  </form>
+</template>
+<script src="/widgets.js"></script>
+<script>
+  wire(document);
+  document.getElementById('next').addEventListener('click', () => {
+    window.continued++;
+    document.querySelector('[data-automation-id="progressBarActiveStep"]').textContent = 'My Experience';
+    const step = document.getElementById('step');
+    step.replaceChildren(document.getElementById('step2').content.cloneNode(true));
+    wire(step);
+  });
+</script>
+</body>
+</html>

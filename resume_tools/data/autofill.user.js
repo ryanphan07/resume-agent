@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.7
+// @version      1.8
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -176,12 +176,16 @@
     el.dispatchEvent(new Event('blur', { bubbles: true }));
   }
 
+  // Tells a file the script attached from one Ryan chose.
+  const stamp = file => [file.name, file.size, file.lastModified].join('|');
+
   function attach(el, f) {
     const bytes = Uint8Array.from(atob(f.b64), c => c.charCodeAt(0));
     const file = new File([bytes], f.name, { type: 'application/pdf' });
     const dt = new DataTransfer();
     dt.items.add(file);
     el.files = dt.files;
+    el.dataset.raFile = stamp(file);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -254,7 +258,8 @@
     return false;
   }
 
-  const boxOf = el => el.closest('.field, .application-question, fieldset, div') || el;
+  // react-select's input sits in a box a few pixels wide: an outline goes around the whole control.
+  const boxOf = el => el.closest('.select__control') || el.closest('.field, .application-question, fieldset, div') || el;
   const yesNo = box => [...box.querySelectorAll('button')].filter(b => /^(yes|no)$/i.test(clean(b.innerText)));
 
   // Reads what a field holds now, for choiceOpen.
@@ -310,7 +315,10 @@
       const el = byId(f.id);
       if (!el) continue;
       try {
-        if (!f.file && answered(el)) {
+        // A file Ryan chose, or a box he unticked after the script ticked it, is his answer too.
+        const his = f.file ? el.files && el.files.length && stamp(el.files[0]) !== el.dataset.raFile
+          : answered(el) || (f.check && el.dataset.raTicked);
+        if (his) {
           boxOf(el).style.outline = '';  // an earlier fill may have outlined it
           if (f.draft) trackDraft(el, f.q, f.value);
           continue;
@@ -320,6 +328,7 @@
           if (data) { attach(el, data); ok++; } else missed.push(el);
         } else if (f.check) {
           el.click();
+          if (el.checked) el.dataset.raTicked = '1';
           ok++;
         } else if (f.option !== undefined) {
           if (el.tagName === 'SELECT') {

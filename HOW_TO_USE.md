@@ -592,6 +592,14 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.58: the form filler runs in a real browser on every pull request**
+- Every change is now tried on four invented Greenhouse, Lever, Ashby and Workday application pages in Chromium. A
+  change that breaks filling one of them, or that presses Submit, fails the check before you merge it.
+- Fixed: "Fill again" replaced a resume or cover letter you had attached yourself, and ticked a box again after you
+  unticked it. The yellow mark on a Greenhouse dropdown was drawn around a box a few pixels wide.
+- Your files: nothing in `data\` or `jobs\` changes, and nothing new is installed on your PC. Update the userscript in
+  Tampermonkey to version 1.8 while kitpilot is running.
+
 **v9.57: every prepared job's form is checked before you open it**
 - New command `formcheck`: which required questions your saved answers don't cover, per job and grouped over all
   jobs. `formcheck --answer` asks them in the terminal. The night run checks the jobs it prepared.

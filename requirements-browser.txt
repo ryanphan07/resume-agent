@@ -1,0 +1,3 @@
+# Only for the browser tests (tests/browser/), which run in development and in CI. setup.ps1 and agentupdate do not
+# install this. After installing: python -m playwright install chromium
+playwright==1.66.1
