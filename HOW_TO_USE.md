@@ -90,7 +90,7 @@ Ground rules the agent always follows:
 - Personal questions it can't answer from your files get asked once, then saved (see section 6).
 
 If anything stops partway (Esc, crash, closed window, usage limit, you walked away), run `nextjob` or `autopilot`
-again and it continues from the step it was on.
+again and it continues from the step it was on. `jobstatus` shows the step.
 
 ---
 
@@ -371,8 +371,8 @@ Everything you own lives in `data\`.
 | A true skill keeps getting flagged | Add its exact wording to the bank; if it's in `forbidden_terms` in `config.toml`, remove it there. |
 
 Notes:
-- Tailoring only reuses and rewords facts that are in the bank, so a new fact should go in the bank even if it's
-  already on a base resume.
+- Anything on a base resume counts as true for the checker. Tailoring only reuses and rewords facts that are in the
+  bank, so a new fact should go in the bank even if it's already on a base resume.
 - Layout or macro changes to a base are fine: tailored resumes copy the preamble from whatever base is in `data\`.
 - You can also just open `jobagent` and say what changed in plain words.
 
@@ -456,6 +456,11 @@ for a company replaces the one shipped with the agent.
 ---
 
 ## 8. The Google Sheet
+
+`setup.ps1` creates and connects it. **By hand**, if that step failed: open https://sheets.new > Extensions > Apps
+Script > replace the code with `google\tracker.gs` > Save > Deploy > New deployment > type Web app, Execute as Me, Who
+has access Anyone > Deploy > Authorize (Advanced > Go to ... > Allow) > copy the Web app URL, then run
+`python -m resume_tools sheet connect <URL>`.
 
 Tabs:
 - **Applications:** one row per application. Set **Status** and **Interview Round** from the dropdowns; add next
@@ -559,6 +564,7 @@ fresh history (`tools\go_public.ps1`).
 | Claude asks permission for every step | Run `claude` once in the folder and choose "Yes, I trust this folder". |
 | Terminal looks odd after a session closes | Press Enter or open a new window; the runner resets it, but some terminals need a nudge. |
 | Autopilot stopped after filling a form | Type `done` in PowerShell; the runner closes that session and continues. If you closed the runner, run `autopilot` again. |
+| Autopilot didn't notice your Submit (some sites show no confirmation page) | Type `done` yourself (in kitpilot, press Enter). |
 | A posting won't load | `applyto` it anyway; Claude reads the page in Edge instead. |
 | Sheet says not connected | Re-run `setup.ps1`, or `python -m resume_tools sheet connect <web app URL>` from the folder. |
 | Wrong Google account opens a Google page | Open it in an InPrivate window (Ctrl+Shift+N) and sign in with the right account. |
@@ -584,13 +590,36 @@ google\        tracker.gs + appsscript.json (the Google Sheet script)
 .claude\       slash commands (skills), the recruiter-reviewer, permissions, safety hook
 config.toml    folders, job-search settings, forbidden terms, screenshot budget
 setup.ps1      one-time setup (safe to re-run)
-tests\         pytest suite on synthetic data (python -m pytest; CI runs it on every push)
-README.md      short overview;  HOW_TO_USE.md  this guide
+tests\         pytest suite on synthetic data (python -m pytest; CI runs it on pull requests and main)
+README.md      short overview;  HOW_TO_USE.md  this guide;  docs\architecture.md  the parts and why
 ```
+
+**Tests.** `pip install -r requirements-dev.txt`, then `python -m pytest`. The suite uses only synthetic data in
+`tests\fixtures` and a temp folder, never your `data\`, `jobs\`, or `resumes\`, and it makes no network or Claude
+calls. It covers fact traceability (every number and skill backed by the bank), the one-page and line-layout checks
+(real pdflatex compiles when LaTeX is installed), deal-breaker screening, the job-board posting parsers against
+recorded responses, the per-job state through the command line, token-usage accounting, the publish check, and that
+links and paths in the docs exist.
+
+`tests\browser\` runs the userscript itself in Chromium on four invented application pages (Greenhouse, Lever, Ashby,
+Workday), against the real local server: what gets filled, what must stay empty or keep your own answer, and that
+nothing is ever submitted. It needs Playwright, which only development uses: `pip install -r
+requirements-browser.txt`, then `python -m playwright install chromium`, then `python -m pytest -m browser`. Without
+Playwright these tests are skipped. CI runs them in their own job.
 
 ---
 
 ## 13. Change log
+
+**v9.59: the README explains the project to someone new**
+- `README.md` now opens with what the project does, a diagram, how it stays honest (with links to the code), how it
+  is tested, and where AI is used. Setup and the command table follow. The daily-use notes that were only there are
+  in this guide.
+- New page `docs\architecture.md`: the parts, their files, and what happens at a usage limit, a closed posting or a
+  PC restart.
+- A test fails when a link or path in `README.md`, `COMMANDS.md`, `HOW_TO_USE.md` or that page points at nothing.
+- Fixed: `doctor` and the Sheet messages pointed at README steps that didn't exist.
+- Your files: nothing in `data\` or `jobs\` changes.
 
 **v9.58: the form filler runs in a real browser on every pull request**
 - Every change is now tried on four invented Greenhouse, Lever, Ashby and Workday application pages in Chromium. A

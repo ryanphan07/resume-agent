@@ -244,7 +244,7 @@ def compile_tex(tex: str, workdir: Path, jobname: str, latex_cmd: str = "pdflate
     rep = Report()
     exe = shutil.which(latex_cmd)
     if not exe:
-        rep.latex_error = f"'{latex_cmd}' not found on PATH. Install MiKTeX or TeX Live (see README)."
+        rep.latex_error = f"'{latex_cmd}' not found on PATH. Install MiKTeX or TeX Live (setup.ps1 installs MiKTeX)."
         return rep
     if Path(exe).stem.lower() == "tectonic":
         cmd = [exe, "--keep-logs", "--chatter", "minimal", src.name]
