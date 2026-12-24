@@ -458,8 +458,9 @@ def test_the_night_writer_skips_an_export_control_box():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_lever_label_is_the_question_without_the_dropdowns_options():
     source = (Path(autofill.__file__).parent / "data" / "autofill.user.js").read_text(encoding="utf-8")
-    function = re.search(r"  function rawLabelOf\(el\) \{.*?\n  \}\n", source, re.S).group(0)
-    script = function + """
+    functions = [re.search(rf"  function {name}\(el\) \{{.*?\n  \}}\n", source, re.S).group(0)
+                 for name in ("labelNodes", "rawLabelOf")]
+    script = "".join(functions) + """
     const question = { innerText: 'Gender' };
     const wrapped = { innerText: 'Gender Select Female Male', querySelector: s => s === '.application-label' ? question : null };
     const plain = { innerText: 'Email', querySelector: () => null };
