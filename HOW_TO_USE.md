@@ -562,6 +562,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 
 ## 13. Change log
 
+**v9.46: `jobusage` finds every session and names every kind of call**
+- Sessions run with another Claude Code settings folder (`CLAUDE_CONFIG_DIR`) are now counted, along with those in
+  `~/.claude`. The setting is read from the window you run `jobusage` in.
+- Story drafting is counted under "referral / interview / strategy", and reply drafts get their own row, "recruiter
+  replies (call)". Both used to show as "other (interactive)".
+- Your files: nothing in `data\` or `jobs\` changes. Totals may be higher than before, because more sessions are found.
+
 **v9.38: startup discovery tries again after a bad connection**
 - A startup is crossed off the weekly discovery list only when the job board sites really answered. Before, one run
   while offline (or with a site busy) crossed off every company it looked at, for good.

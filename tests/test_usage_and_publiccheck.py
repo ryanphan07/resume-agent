@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -62,6 +63,7 @@ def test_session_without_usage_is_ignored(tmp_path):
 
 
 def test_report_totals_and_per_application(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     home = tmp_path / "home"
     root = tmp_path / "resume-agent"
     logs = home / ".claude" / "projects" / "C--Users-someone-Documents-resume-agent"
@@ -81,6 +83,7 @@ def test_report_totals_and_per_application(tmp_path, monkeypatch):
 
 
 def test_report_without_applications_says_why_there_is_no_per_application_number(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     home = tmp_path / "home"
     logs = home / ".claude" / "projects" / "x-resume-agent"
     logs.mkdir(parents=True)
@@ -92,6 +95,58 @@ def test_report_without_applications_says_why_there_is_no_per_application_number
     text = "\n".join(lines)
     assert "referral / interview / strategy  opus" in text
     assert "Per application" not in text and "No applications were recorded" in text
+
+
+@pytest.fixture
+def two_homes(tmp_path, monkeypatch):
+    """A fake home folder and a fake CLAUDE_CONFIG_DIR, neither with a projects folder yet."""
+    home, configured = tmp_path / "home", tmp_path / "configured"
+    monkeypatch.setattr(usage.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(configured))
+    return home / ".claude", configured
+
+
+def add_log(config_dir: Path, name: str) -> None:
+    logs = config_dir / "projects" / "x-resume-agent"
+    logs.mkdir(parents=True, exist_ok=True)
+    write_session(logs / name, "/findjobs", [("m", "claude-haiku-4-5", u(1))])
+
+
+def found(tmp_path) -> list[str]:
+    return sorted(p.name for p in usage.project_logs(tmp_path / "resume-agent"))
+
+
+def test_logs_only_in_the_configured_folder(tmp_path, two_homes):
+    add_log(two_homes[1], "a.jsonl")
+    assert found(tmp_path) == ["a.jsonl"]
+
+
+def test_logs_in_both_folders(tmp_path, two_homes):
+    add_log(two_homes[0], "a.jsonl")
+    add_log(two_homes[1], "b.jsonl")
+    assert found(tmp_path) == ["a.jsonl", "b.jsonl"]
+
+
+def test_both_paths_to_the_same_folder_count_each_log_once(tmp_path, two_homes, monkeypatch):
+    add_log(two_homes[0], "a.jsonl")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(two_homes[0].parent / ".." / "home" / ".claude"))
+    assert found(tmp_path) == ["a.jsonl"]
+
+
+def test_no_logs_message_names_the_searched_folders(tmp_path, two_homes):
+    lines: list[str] = []
+    usage.report(tmp_path / "resume-agent", days=30, applications=0, out=lines.append)
+    for config_dir in two_homes:
+        assert str(config_dir / "projects") in lines[0]
+
+
+def test_every_task_marker_has_a_stage(tmp_path):
+    code = Path(usage.__file__).parent.glob("*.py")
+    markers = {m for p in code for m in re.findall(r"\b[A-Z]+-TASK\b", p.read_text(encoding="utf-8"))}
+    assert {"STORIES-TASK", "REPLY-TASK"} <= markers
+    for marker in markers:
+        s = usage.read_session(write_session(tmp_path / "s.jsonl", marker, [("m", "claude-haiku-4-5", u(1))]))
+        assert s["kind"] != "other (interactive)", marker
 
 
 class _Frozen(usage.datetime):
