@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      1.4
+// @version      1.5
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -65,24 +65,27 @@
   const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) || el.type === 'file';
   const clean = s => (s || '').replace(/\s+/g, ' ').replace(/\*/g, '').trim();
 
-  function labelOf(el) {
-    if (el.labels && el.labels.length) return clean(el.labels[0].innerText);
+  const labelOf = el => clean(rawLabelOf(el));
+
+  // The label as the page shows it, star included.
+  function rawLabelOf(el) {
+    if (el.labels && el.labels.length) return el.labels[0].innerText;
     const by = el.getAttribute('aria-labelledby');
     if (by) {
       const t = by.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => n.innerText).join(' ');
-      if (clean(t)) return clean(t);
+      if (clean(t)) return t;
     }
-    if (el.getAttribute('aria-label')) return clean(el.getAttribute('aria-label'));
+    if (el.getAttribute('aria-label')) return el.getAttribute('aria-label');
     let node = el.parentElement;
     for (let i = 0; node && i < 6; i++, node = node.parentElement) {
       const l = node.querySelector('label, legend, [class*="label"], [class*="Label"], .application-label, h3, h4');
-      if (l && clean(l.innerText) && !l.contains(el)) return clean(l.innerText);
+      if (l && clean(l.innerText) && !l.contains(el)) return l.innerText;
     }
-    return clean(el.placeholder || el.name || '');
+    return el.placeholder || el.name || '';
   }
 
-  function requiredOf(el, label) {
-    return !!(el.required || el.getAttribute('aria-required') === 'true' || /\*\s*$/.test(label || '') ||
+  function requiredOf(el, rawLabel) {
+    return !!(el.required || el.getAttribute('aria-required') === 'true' || starred(rawLabel) ||
       (el.closest('[class*="required"]') !== null));
   }
 
@@ -95,12 +98,10 @@
       if (['hidden', 'submit', 'button', 'image', 'reset', 'search'].includes(type)) continue;
       if (el.closest('#ra-panel') || el.closest('[aria-hidden="true"]') && type !== 'file') continue;
       if (!visible(el) && type !== 'file') continue;
-      const rawLabel = el.labels && el.labels.length ? el.labels[0].innerText : '';
       if (type === 'radio' || type === 'checkbox') {
         const group = el.name ? document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`) : [el];
         if (type === 'checkbox' && group.length <= 1) {
-          const lab = labelOf(el);
-          fields.push({ id: tag(el), label: lab, type: 'checkbox', required: requiredOf(el, lab) });
+          fields.push({ id: tag(el), label: labelOf(el), type: 'checkbox', required: requiredOf(el, rawLabelOf(el)) });
           continue;
         }
         if (seenGroups.has(el.name)) continue;
@@ -111,40 +112,43 @@
         for (let i = 0; box && i < 3; i++) {
           const cand = [...box.querySelectorAll('legend, label, [class*="label"], [class*="question"], h3, h4, p')]
             .find(l => ![...group].some(g => l.contains(g) || (g.labels && [...g.labels].includes(l))) && clean(l.innerText));
-          if (cand) { box.dataset.raQ = clean(cand.innerText); break; }
+          if (cand) { box.dataset.raQ = clean(cand.innerText); box.dataset.raQRaw = cand.innerText; break; }
           box = box.parentElement;
         }
         const q = (box && box.dataset.raQ) || labelOf(el) || el.name;
+        // The star is looked for on the question only: a labelled input's own label is an option.
+        const rawQ = box && box.dataset.raQ ? box.dataset.raQRaw : el.labels && el.labels.length ? '' : rawLabelOf(el);
         const opts = [...group].map(g => clean(g.labels && g.labels[0] ? g.labels[0].innerText : g.value));
         const gid = tag(el);
         [...group].forEach(g => g.dataset.raGroup = gid);
-        fields.push({ id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, q) });
+        fields.push({ id: gid, label: q, type: type === 'radio' ? 'radio' : 'checkboxes', options: opts, required: requiredOf(el, rawQ) });
         continue;
       }
-      const label = labelOf(el);
+      const label = labelOf(el), raw = rawLabelOf(el);
       if (el.getAttribute('role') === 'combobox' || /select__input|react-select/.test(el.className + ' ' + (el.id || ''))) {
-        fields.push({ id: tag(el), label, type: 'combobox', required: requiredOf(el, label + rawLabel) });
+        fields.push({ id: tag(el), label, type: 'combobox', required: requiredOf(el, raw) });
         continue;
       }
       if (el.tagName === 'SELECT') {
-        fields.push({ id: tag(el), label, type: 'select', options: [...el.options].map(o => clean(o.text)), required: requiredOf(el, label) });
+        fields.push({ id: tag(el), label, type: 'select', options: [...el.options].map(o => clean(o.text)), required: requiredOf(el, raw) });
         continue;
       }
-      fields.push({ id: tag(el), label, type: type === 'textarea' ? 'textarea' : type === 'file' ? 'file' : 'text', required: requiredOf(el, label) });
+      fields.push({ id: tag(el), label, type: type === 'textarea' ? 'textarea' : type === 'file' ? 'file' : 'text', required: requiredOf(el, raw) });
     }
     // Workday "Select One" dropdowns (buttons that open a listbox); skip the ones already answered
     document.querySelectorAll('button[aria-haspopup="listbox"]').forEach(b => {
       if (b.closest('#ra-panel') || !visible(b) || b.dataset.raId) return;
       if (clean(b.innerText) && !/^select one$/i.test(clean(b.innerText))) return;
       const label = clean(labelOf(b).replace(/select one/ig, ''));
-      fields.push({ id: tag(b), label, type: 'listbox', required: requiredOf(b, label) });
+      const raw = rawLabelOf(b).replace(/select one/ig, '');
+      fields.push({ id: tag(b), label, type: 'listbox', required: requiredOf(b, raw) });
     });
     // Ashby-style Yes/No button groups
     document.querySelectorAll('fieldset, [class*="_yesno"], [class*="field"]').forEach(box => {
       const btns = [...box.querySelectorAll(':scope button[type="button"]')].filter(b => /^(yes|no)$/i.test(clean(b.innerText)));
       if (btns.length >= 2 && !box.dataset.raId) {
         const lab = box.querySelector('label, legend, [class*="label"]');
-        fields.push({ id: tag(box), label: lab ? clean(lab.innerText) : '', type: 'buttons', options: btns.map(b => clean(b.innerText)), required: /\*/.test(lab ? lab.innerText : '') });
+        fields.push({ id: tag(box), label: lab ? clean(lab.innerText) : '', type: 'buttons', options: btns.map(b => clean(b.innerText)), required: starred(lab ? lab.innerText : '') });
       }
     });
     return fields;
@@ -184,6 +188,17 @@
     const starts = opts.filter(o => words(o.innerText).startsWith(want + ' '));
     return starts.length === 1 ? starts[0] : undefined;
   }
+  // Required: a star at either end of the label, or "(required)" at its end.
+  const starred = rawLabel => /^\*|\*$|\(required\)$/i.test((rawLabel || '').replace(/\s+/g, ' ').trim());
+  // Whether a choice is still unanswered. Anything already chosen (by Ryan, the page, or an earlier fill) stays.
+  function choiceOpen(type, s) {
+    if (type === 'select') return !s.value || /^(|(please )?(select|choose)( one| an option)?)$/.test(words(s.text));
+    if (type === 'group') return !s.checked;
+    if (type === 'combobox') return !(s.input || '').trim() && !(s.shown || '').trim();
+    if (type === 'listbox') return /^(|select one)$/.test(words(s.text));
+    return !s.clicked && !s.buttons.some(b => b.pressed === 'true' || b.checked === 'true' ||
+      /(?<!un)selected|(?<!in)active/i.test(b.cls || ''));  // type 'buttons'
+  }
   // [/tested]
 
   async function pickListbox(el, text) {
@@ -222,8 +237,34 @@
     return false;
   }
 
+  const boxOf = el => el.closest('.field, .application-question, fieldset, div') || el;
+  const yesNo = box => [...box.querySelectorAll('button')].filter(b => /^(yes|no)$/i.test(clean(b.innerText)));
+
+  // Reads what a field holds now, for choiceOpen.
+  function answered(el) {
+    const type = (el.type || '').toLowerCase();
+    if (el.dataset.raGroup !== undefined || type === 'radio' || type === 'checkbox') {
+      const group = el.dataset.raGroup !== undefined ? [...document.querySelectorAll(`[data-ra-group="${el.dataset.raGroup}"]`)] : [el];
+      return !choiceOpen('group', { checked: group.some(g => g.checked) });
+    }
+    if (el.tagName === 'SELECT') {
+      const o = el.options[el.selectedIndex];
+      return !choiceOpen('select', { text: o ? o.text : '', value: o ? o.value : '' });
+    }
+    if (el.getAttribute('role') === 'combobox' || /select__input|react-select/.test(el.className + ' ' + (el.id || ''))) {
+      // react-select keeps the chosen value beside the input, not in it
+      const box = el.closest('[class*="__control"], [class*="-control"]') || el.parentElement;
+      const v = box && box.querySelector('[class*="single-value"], [class*="singleValue"], [class*="multi-value"], [class*="multiValue"]');
+      return !choiceOpen('combobox', { input: el.value === el.dataset.raTyped ? '' : el.value, shown: v ? v.textContent : '' });
+    }
+    if (el.tagName === 'BUTTON') return !choiceOpen('listbox', { text: el.innerText });
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return !!el.value;
+    const buttons = yesNo(el).map(b => ({ pressed: b.getAttribute('aria-pressed'), checked: b.getAttribute('aria-checked'), cls: String(b.className) }));
+    return !choiceOpen('buttons', { buttons, clicked: !!el.dataset.raClicked });
+  }
+
   function mark(el) {
-    const box = el.closest('.field, .application-question, fieldset, div') || el;
+    const box = boxOf(el);
     box.style.outline = '3px solid #ffcc00';
     box.style.outlineOffset = '2px';
   }
@@ -236,6 +277,7 @@
     if (items.length) post('/edits', { items }, 10000).catch(() => {});
   }
   function trackDraft(el, q, draft) {
+    if (drafts.some(d => d.el === el)) return;  // "Fill again" must not send one edit twice
     drafts.push({ el, q, draft });
     el.addEventListener('input', () => { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 1500); });
   }
@@ -251,11 +293,16 @@
       const el = byId(f.id);
       if (!el) continue;
       try {
+        if (!f.file && answered(el)) {
+          boxOf(el).style.outline = '';  // an earlier fill may have outlined it
+          if (f.draft) trackDraft(el, f.q, f.value);
+          continue;
+        }
         if (f.file) {
           const data = f.file === 'resume' ? plan.resume : plan.cover;
           if (data) { attach(el, data); ok++; } else missed.push(el);
         } else if (f.check) {
-          if (!el.checked) el.click();
+          el.click();
           ok++;
         } else if (f.option !== undefined) {
           if (el.tagName === 'SELECT') {
@@ -264,23 +311,30 @@
           } else if (el.dataset.raGroup !== undefined || el.type === 'radio' || el.type === 'checkbox') {
             const group = document.querySelectorAll(`[data-ra-group="${f.id}"]`);
             const g = [...group].find(x => clean(x.labels && x.labels[0] ? x.labels[0].innerText : x.value) === f.option);
-            if (g) { if (!g.checked) g.click(); ok++; } else missed.push(el);
+            if (g) { g.click(); ok++; } else missed.push(el);
           } else {
             const b = [...el.querySelectorAll('button')].find(x => clean(x.innerText) === f.option);
-            if (b) { b.click(); ok++; } else missed.push(el);
+            if (b) { b.click(); el.dataset.raClicked = '1'; ok++; } else missed.push(el);
           }
         } else if (f.type_text !== undefined) {
           const done = el.tagName === 'BUTTON' ? await pickListbox(el, f.type_text) : await typeCombo(el, f.type_text);
+          // Text we typed that matched no option is not an answer: the next fill tries again and outlines it.
+          if (!done && el.tagName !== 'BUTTON') el.dataset.raTyped = el.value;
           done ? ok++ : missed.push(el);
         } else if (f.value !== undefined) {
-          if (!el.value) { setValue(el, f.value); }
+          setValue(el, f.value);
           if (f.draft) trackDraft(el, f.q, f.value);
           ok++;
         }
       } catch (e) { missed.push(el); }
       await sleep(40);
     }
-    (plan.missing || []).forEach(id => { const el = byId(id); if (el) missed.push(el); });
+    (plan.missing || []).forEach(id => {
+      const el = byId(id);
+      if (!el) return;
+      if (answered(el)) boxOf(el).style.outline = '';
+      else missed.push(el);
+    });
     missed.forEach(mark);
     return { ok, missed: missed.length };
   }

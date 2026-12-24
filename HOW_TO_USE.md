@@ -64,7 +64,8 @@ then `replies --done <n>`. Nothing is ever sent for you.
 (beta: sign in or create the account yourself, then each step fills as it appears; you click Save and Continue), only
 while kitpilot runs, talking only to this PC (127.0.0.1, with a secret token). It never clicks Submit, never signs
 in or creates accounts, and never touches a CAPTCHA. It checks "I acknowledge the privacy policy" boxes and tells
-you it did; anything it isn't sure of is left for you, outlined in yellow. Dropdowns it couldn't match, odd
+you it did; anything it isn't sure of is left for you, outlined in yellow. "Fill again" leaves what
+is already chosen or typed as it is. Dropdowns it couldn't match, odd
 custom questions, and GPA when optional are left blank. Postings that ask for answers without AI get no written
 answers from Claude. A drafted answer or cover letter that fails the fact checks (a number or tool you don't have,
 for one) is not saved or typed in: the field is outlined for you, and the panel says why. A page that belongs to no
@@ -565,6 +566,13 @@ README.md      short overview;  HOW_TO_USE.md  this guide
 ---
 
 ## 13. Change log
+
+**v9.45: the form filler sees starred fields and keeps your choices**
+- A field marked required only by a star (or "(required)") is now outlined when it is left empty.
+- "Fill again" no longer changes a dropdown, radio button, checkbox or Yes/No button that is already answered. A
+  dropdown the page preselects with a real value counts as answered too, so check those yourself.
+- Your edits to answers drafted in advance now count toward learning your writing style.
+- Your files: nothing changes. Update the userscript in Tampermonkey to version 1.5 while kitpilot is running.
 
 **v9.44: a failed retry no longer loses good answers**
 - When one drafted answer fails its checks, the retry asks only for that one. The answers and cover letter that passed
