@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from .data import Config, same_company
-from .store import locks_jobs, write_atomic
+from .store import locks_jobs, read_csv_rows, write_atomic
 
 FIELDS = ["n", "name", "company", "role", "how", "link", "email", "status", "last_contact", "notes"]
 STATUSES = ["new", "asked", "replied", "referred", "declined", "no-reply"]
@@ -20,11 +20,7 @@ def path(cfg: Config) -> Path:
 
 
 def load(cfg: Config) -> list[dict]:
-    p = path(cfg)
-    if not p.exists():
-        return []
-    with open(p, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+    return read_csv_rows(path(cfg))
 
 
 def save(cfg: Config, rows: list[dict]) -> None:
