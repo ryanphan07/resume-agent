@@ -430,3 +430,119 @@ def test_a_page_that_says_the_posting_is_closed(no_network):
 ])
 def test_closed_phrase_counts_only_statements_about_this_posting(html, closed):
     assert bool(fetch.closed_phrase(html)) is closed
+
+
+# ------------------------------------------------------------------ open / closed on Workday, Oracle, Workable (v9.65)
+SHELL = "<html><body><div id='root'></div></body></html>"  # what these sites serve whether the job exists or not
+
+WD_JOB = "https://exampleco.wd5.myworkdayjobs.com/en-US/External/job/Oakland-CA/Engineer_R1"
+WD_JOB_API = "https://exampleco.wd5.myworkdayjobs.com/wday/cxs/exampleco/External/job/Oakland-CA/Engineer_R1"
+OR_JOB = "https://abcd.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/12345"
+OR_API = "https://abcd.fa.us2.oraclecloud.com/hcmRestApi/"
+WK_JOB = "https://apply.workable.com/exampleco/j/ABC123DEF4"
+WK_API = "https://apply.workable.com/api/v2/accounts/exampleco/jobs/ABC123DEF4"
+
+
+def reply(status: int, body=None) -> httpx.Response:
+    if isinstance(body, str):
+        return httpx.Response(status, text=body)
+    return httpx.Response(status) if body is None else httpx.Response(status, json=body)
+
+
+@pytest.mark.parametrize("url, api, answer, expected", [
+    (WD_JOB, WD_JOB_API, reply(200, {"jobPostingInfo": {"title": "Engineer"}}), ("open", "workday")),
+    (WD_JOB, WD_JOB_API, reply(403, {"errorCode": "S22"}), ("closed", "no longer on the company's Workday site")),
+    (WD_JOB, WD_JOB_API, reply(404, {"errorCode": "S21"}), ("closed", "no longer on the company's Workday site")),
+    (OR_JOB, OR_API, reply(200, {"items": [{"Title": "Engineer"}]}), ("open", "oracle")),
+    (OR_JOB, OR_API, reply(200, {"items": []}), ("closed", "no longer on the company's Oracle site")),
+    (WK_JOB, WK_API, reply(200, {"state": "published"}), ("open", "workable")),
+    (WK_JOB, WK_API, reply(404, {"error": "Job not found"}), ("closed", "no longer on the company's Workable site")),
+])
+def test_check_open_asks_the_sites_api(no_network, url, api, answer, expected):
+    seen: list[str] = []
+    no_network({api: answer, url: SHELL}, seen)
+    assert fetch.check_open(url) == expected
+    assert len(seen) == 1 and seen[0].startswith(api)  # a clear answer needs no page
+
+
+@pytest.mark.parametrize("url, api, answer", [
+    (WD_JOB, WD_JOB_API, reply(404, {"errorCode": "HTTP_404"})),
+    (WD_JOB, WD_JOB_API, reply(403, {"errorCode": "S99"})),
+    (WD_JOB, WD_JOB_API, reply(403, "<html>Access denied</html>")),
+    (WD_JOB, WD_JOB_API, reply(404)),
+    (WD_JOB, WD_JOB_API, reply(403, ["S22"])),
+    (WD_JOB, WD_JOB_API, reply(500, {"errorCode": "S22"})),
+    (WD_JOB, WD_JOB_API, reply(200, "<html>maintenance</html>")),
+    (WD_JOB, WD_JOB_API, reply(200, {"jobPostingInfo": {}})),
+    (OR_JOB, OR_API, reply(200, {})),
+    (OR_JOB, OR_API, reply(200, {"items": None})),
+    (OR_JOB, OR_API, reply(503, {"items": []})),
+    (OR_JOB, OR_API, reply(200, "<html>maintenance</html>")),
+    (WK_JOB, WK_API, reply(404, "<html>Not here</html>")),
+    (WK_JOB, WK_API, reply(403, {"error": "Job not found"})),
+    (WK_JOB, WK_API, reply(429)),
+    (WK_JOB, WK_API, reply(200, {"state": "draft"})),
+])
+def test_an_unclear_api_answer_leaves_it_to_the_page(no_network, url, api, answer):
+    seen: list[str] = []
+    no_network({api: answer, url: SHELL}, seen)
+    assert fetch.check_open(url) == ("open", "page")
+    assert seen[-1] == url
+
+
+@pytest.mark.parametrize("url", [WD_JOB, OR_JOB, WK_JOB])
+def test_an_api_that_cannot_be_reached_leaves_it_to_the_page(monkeypatch, url):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == url:
+            return httpx.Response(200, text=SHELL)
+        raise httpx.ConnectTimeout("slow", request=request)
+    monkeypatch.setattr(fetch, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    assert fetch.check_open(url) == ("open", "page")
+
+
+@pytest.mark.parametrize("second, expected", [
+    (reply(403, {"errorCode": "S22"}), "closed"),
+    (reply(200, {"jobPostingInfo": {"title": "Engineer"}}), "open"),
+    (reply(429), "open"),  # still busy: the page decides, after one wait and no more
+])
+def test_check_open_workday_waits_once_on_429(monkeypatch, waits, second, expected):
+    answers = iter([reply(429), second])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return next(answers) if str(request.url) == WD_JOB_API else httpx.Response(200, text=SHELL)
+    monkeypatch.setattr(fetch, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    assert fetch.check_open(WD_JOB)[0] == expected
+    assert waits == [2.0] and next(answers, None) is None
+
+
+SITE_URL = "https://wd1.myworkdaysite.com/recruiting/exampleco/External/job/Oakland-CA/Engineer_R1"
+SITE_API = "https://wd1.myworkdaysite.com/wday/cxs/exampleco/External/job/Oakland-CA/Engineer_R1"
+
+
+@pytest.mark.parametrize("url, api", [
+    (WD_JOB, WD_JOB_API),
+    (WD_JOB.replace("en-US", "en-us"), WD_JOB_API),
+    (WD_JOB.replace("en-US/", ""), WD_JOB_API),
+    (WD_JOB + "?source=list#top", WD_JOB_API),
+    (WD_JOB + "/", WD_JOB_API),
+    (WD_JOB + "/apply", WD_JOB_API),
+    (WD_JOB + "/apply/", WD_JOB_API),
+    (WD_JOB + "/apply/applyManually?source=list", WD_JOB_API),
+    (SITE_URL, SITE_API),
+    (SITE_URL.replace(".com/", ".com/en-US/"), SITE_API),
+    (SITE_URL.replace(".com/", ".com/en-us/") + "/apply", SITE_API),
+])
+def test_workday_address_forms(url, api):
+    assert fetch._workday_api(url) == api
+    seen: list[str] = []
+    p = fetch._workday(url, client({api: load("workday_job.json")}, seen))
+    assert p.source == "workday" and seen == [api]
+
+
+@pytest.mark.parametrize("url", [
+    "https://exampleco.wd5.myworkdayjobs.com/External",
+    "https://wd1.myworkdaysite.com/recruiting/exampleco/External",
+    "https://careers.example.com/job/1",
+])
+def test_not_a_workday_posting(url):
+    assert fetch._workday_api(url) is None
