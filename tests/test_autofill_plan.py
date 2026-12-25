@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from resume_tools import autofill, writer
+from resume_tools import autofill, cli, writer
 from resume_tools.cli import open_job
 from resume_tools.store import Store
 
@@ -409,3 +409,56 @@ def test_a_required_mark_in_a_class_a_style_or_a_screen_readers_words():
       ['Email ✱', '✱ Email'].map(starred)]));""")
     assert got == [[True, True, True, False, False], [True, True, True, False, False, False, False],
                    [True, True, True, False, False], [True, True]]
+
+
+def block_field(label: str, sections=None, **kw) -> dict:
+    field = {"id": "b1", "label": label, "type": "text", "required": True, **kw}
+    return field if sections is None else {**field, "sections": sections}
+
+
+def plan_for(cfg, field: dict) -> dict:
+    return autofill.build_plan(cfg, None, [field], None, {})
+
+
+@pytest.mark.parametrize("label, sections", [
+    ("Location", ["Work Experience", "Work Experience 1"]),
+    ("Location", ["Work Experience 1", "My Experience"]),
+    ("Name", ["References"]),
+    ("Email Address", ["References"]),
+    ("Name", ["Emergency Contact"]),
+    ("Email Address", ["Emergency Contact"]),
+    ("Phone Number", ["Professional References 2"]),
+    ("Start Date", ["EMPLOYMENT HISTORY"]),
+])
+def test_a_past_jobs_or_another_persons_fields_are_left(cfg, label, sections):
+    assert plan_for(cfg, block_field(label, sections)) == {"fills": [], "missing": ["b1"], "notes": []}
+    assert plan_for(cfg, block_field(label, sections, required=False))["missing"] == []
+    assert plan_for(cfg, block_field(label, sections, required=False))["fills"] == []
+
+
+def test_a_role_description_in_a_past_job_is_not_drafted(cfg, monkeypatch):
+    job = make_job(cfg, "a1", "https://boards.greenhouse.io/examplecorp/jobs/1111111")
+    monkeypatch.setattr(writer, "_call", lambda *a, **k: pytest.fail("the writer was called"))
+    monkeypatch.setattr(writer, "_task", lambda *a: "task")
+    field = block_field("Role Description", ["Work Experience 1"], type="textarea")
+    plan = autofill.build_plan(cfg, job, [field], "claude", {})
+    assert (plan["fills"], plan["missing"]) == ([], ["b1"])
+
+
+@pytest.mark.parametrize("label, sections", [
+    ("Location", None),
+    ("Location", ["My Information"]),
+    ("Location", ["Experience"]),
+    ("School or University", ["My Experience", "Education 1"]),
+])
+def test_fields_in_other_blocks_are_filled_as_before(cfg, monkeypatch, label, sections):
+    saved = [("Location", "Testville, CA"), ("School", "Example State University")]
+    monkeypatch.setattr(cli, "saved_answers", lambda _: saved)
+    plan = plan_for(cfg, block_field(label, sections))
+    assert plan["fills"] == plan_for(cfg, block_field(label))["fills"]
+    assert plan["fills"][0]["value"] and plan["missing"] == []
+
+
+def test_a_resume_upload_in_a_work_block_still_gets_the_resume(cfg):
+    plan = plan_for(cfg, block_field("Resume/CV", ["Work Experience"], type="file"))
+    assert plan["fills"] == [{"id": "b1", "file": "resume"}]

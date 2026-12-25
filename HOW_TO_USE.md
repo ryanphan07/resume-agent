@@ -413,6 +413,8 @@ availability, demographics, and a **Learned answers** section.
   searched in a location box. A relocation answer counts only for the destination it was saved for.
 - A required field left empty is outlined however the site marks it: a star, the word "required", or the styling of
   its label (v9.64). The panel says "Filled 9 fields. 2 need you" and lists those 2; click one to scroll to it.
+- Fields in a block headed "Work Experience", "Employment History", "References", "Emergency Contact" and the like are
+  about a past job or another person: they are left for you, and outlined when required (v9.67).
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -631,6 +633,14 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.67: a past job's or a reference's fields are not filled with your own details**
+- A "Location" inside "Work Experience 1" got your home town, and "Name" or "Email" under "References" or "Emergency
+  Contact" got yours. The script now reads the headings of the blocks around each field, and leaves every field in
+  such a block for you, outlined when required. Uploads are not affected.
+- A few more fields may be left for you than before.
+- Your files: nothing in `data\` or `jobs\` has to change. The userscript is now 2.3: run
+  `python -m resume_tools autofill install` and click Install.
 
 **v9.66: jobs you can apply to are no longer skipped over a maximum or a preferred clearance**
 - A maximum now counts however it is written: "<2 years", "≤2 years", "2 years or less", "2 or fewer years".
