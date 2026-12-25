@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.3
+// @version      2.4
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -148,6 +148,9 @@
         head = clean(by.map(h => h.innerText).join(' ')) || clean(n.getAttribute('aria-label'));
       }
       if (!head && n.tagName === 'FIELDSET') head = clean(n.querySelector(':scope > legend')?.innerText);
+      // Ashby's education block has no group role: its heading is the text beside the "Delete" button.
+      if (!head && n.matches('.ashby-application-form-input-education-entry'))
+        head = clean(n.querySelector('.ashby-application-form-input-education-entry-header span')?.innerText);
       if (head && head !== label) found.push(head);
     }
     return found;
@@ -166,18 +169,25 @@
       if (type === 'checkbox' && el.tabIndex === -1 && yesNo(el.parentElement).length === 2) continue;
       if (!visible(el) && type !== 'file') continue;
       if (type === 'radio' || type === 'checkbox') {
-        const group = el.name ? document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`) : [el];
+        // Ashby names each checkbox after its own option: there the fieldset is the group, not the name.
+        const set = type === 'checkbox' ? el.closest('fieldset.ashby-application-form-input-checkbox-group') : null;
+        const title = set && set.querySelector('.ashby-application-form-question-title');
+        const group = set ? set.querySelectorAll('input[type="checkbox"]')
+          : el.name ? document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`) : [el];
         if (type === 'checkbox' && group.length <= 1) {
-          add(el, { id: tag(el), label: labelOf(el), type: 'checkbox', required: requiredOf(el, rawLabelOf(el)) });
+          add(el, { id: tag(el), label: labelOf(el), type: 'checkbox',
+            required: requiredOf(el, rawLabelOf(el)) || !!title && requiredOf(el, title.innerText, [title]) });
           continue;
         }
-        if (seenGroups.has(el.name)) continue;
-        seenGroups.add(el.name);
-        // The question: the nearest ancestor holding the whole group, then its legend/label that isn't an option's.
-        let box = el.parentElement;
+        if (seenGroups.has(set || el.name)) continue;
+        seenGroups.add(set || el.name);
+        // The question: Ashby's title, else the nearest ancestor holding the whole group, then its legend/label that
+        // isn't an option's.
+        let box = title ? set : el.parentElement;
         while (box && ![...group].every(g => box.contains(g))) box = box.parentElement;
-        let asked = [];
-        for (let i = 0; box && i < 3; i++) {
+        let asked = title ? [title] : [];
+        if (title) { box.dataset.raQ = clean(title.innerText); box.dataset.raQRaw = title.innerText; }
+        for (let i = 0; !title && box && i < 3; i++) {
           const cand = [...box.querySelectorAll('legend, label, [class*="label"], [class*="question"], h3, h4, p')]
             .find(l => ![...group].some(g => l.contains(g) || (g.labels && [...g.labels].includes(l))) && clean(l.innerText));
           if (cand) {
@@ -207,10 +217,13 @@
       }
       if (type === 'file') {
         const group = el.closest('[role="group"][aria-labelledby]');
+        // Lever's custom uploads have no group: the question's own label names them.
+        const lever = group ? null : el.closest('.application-question')?.querySelector('.application-label');
         const heading = group ? group.getAttribute('aria-labelledby').split(/\s+/).map(id => document.getElementById(id))
-          .filter(Boolean).map(n => n.innerText).join(' ') : '';
+          .filter(Boolean).map(n => n.innerText).join(' ') : lever ? lever.innerText : '';
         add(el, { id: tag(el), label: clean(uploadLabel(raw, heading, name)), type: 'file', name,
-          required: requiredOf(el, raw) || starred(heading) || !!(group && group.getAttribute('aria-required') === 'true') });
+          required: requiredOf(el, raw) || starred(heading) || !!(lever && showsRequired(lever)) ||
+            !!(group && group.getAttribute('aria-required') === 'true') });
         continue;
       }
       add(el, { id: tag(el), label, type: type === 'textarea' ? 'textarea' : 'text', name, required: requiredOf(el, raw) });
@@ -317,7 +330,9 @@
   const saysRequired = text => /^\s*[(*]?\s*required\s*\)?\s*$/i.test(text || '');
   // Whether a choice is still unanswered. Anything already chosen (by Ryan, the page, or an earlier fill) stays.
   function choiceOpen(type, s) {
-    if (type === 'select') return !s.value || /^(|(please )?(select|choose)( one| an option)?)$/.test(words(s.text));
+    // Ashby's education dates open on "Month..." and "Year...": with the dots, those are not answers.
+    if (type === 'select') return !s.value || /^\s*(month|year)\s*(\.\.\.|…)\s*$/i.test(s.text || '') ||
+      /^(|(please )?(select|choose)( one| an option)?)$/.test(words(s.text));
     if (type === 'group') return !s.checked;
     if (type === 'combobox') return !(s.input || '').trim() && !(s.shown || '').trim();
     if (type === 'listbox') return /^(|select one)$/.test(words(s.text));

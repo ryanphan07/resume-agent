@@ -645,6 +645,97 @@ def test_a_past_jobs_and_another_persons_fields_stay_empty_and_marked(open_form,
     assert not {"edu_school", "home_location"} & form.marked()
 
 
+# ------------------------------------------------------------------------------------------------ as the real sites do it
+def ashby_boxes(prefix: str, question: str, options: list[str], required: bool) -> str:
+    """Ashby's "select all that apply": every box is named after its own option."""
+    boxes = "".join(
+        f'<div class="_option_x ashby-application-form-input-checkbox-group-option"><span><input type="checkbox" '
+        f'id="{prefix}-labeled-checkbox-{i}" name="{o}"></span><label for="{prefix}-labeled-checkbox-{i}">{o}</label></div>'
+        for i, o in enumerate(options))
+    mark = " _required_ab1" if required else ""
+    return ('<fieldset class="_container_x _fieldEntry_y ashby-application-form-input-checkbox-group">'
+            f'<label class="_heading_x _label_y{mark} ashby-application-form-question-title" for="{prefix}">{question}</label>'
+            f"{boxes}</fieldset>")
+
+
+OFFICES, VISITS = "Which offices could you work in?", "Which offices have you visited?"
+LIFT, NOTICE = "Can you lift a small box?", "I've read the Applicant Privacy Notice"
+GROUPS = ('<style>._required_ab1::after { content: "*"; }</style>'
+          + ashby_boxes("A", OFFICES, ["San Diego, California", "Otherton"], True)
+          + ashby_boxes("B", VISITS, ["San Diego, California", "Elsewhere"], False)
+          + ashby_boxes("C", LIFT, ["Yes, I can"], True)
+          + ashby_boxes("D", "Privacy", [NOTICE], True))
+
+
+def ticked(form: Form) -> list[str]:
+    return form.page.evaluate("""() => [...document.querySelectorAll('[class*="checkbox-group"] input:checked')]
+        .map(el => el.id)""")
+
+
+def outlines(form: Form, inside: str) -> int:
+    return form.page.evaluate("""css => [...document.querySelectorAll(css)]
+        .flatMap(n => [n, ...n.querySelectorAll('*')]).filter(n => n.style.outline).length""", inside)
+
+
+@pytest.mark.parametrize("site", ["ashby"])  # the parameter tells `agent` which job is current
+def test_ashbys_checkbox_groups_are_read_by_their_box(open_form, agent, site):
+    form = open_form(site, before=lambda f: add_markup(f, GROUPS))
+    form.filled()
+    groups = "fieldset.ashby-application-form-input-checkbox-group"
+    needs = form.page.locator("#ra-panel .ra-need")
+    assert ticked(form) == ["D-labeled-checkbox-0"]  # the privacy notice is ticked as before
+    for question, count in ((OFFICES, 1), ("Yes, I can", 1), (VISITS, 0), ("San Diego", 0), ("Name", 0)):
+        assert needs.get_by_text(question, exact=True).count() == count, question
+    assert outlines(form, f"{groups}:nth-of-type(1)") == 1
+    assert outlines(form, groups) == 2  # the offices and the single required box
+    agent.answers(CONTACT + SELF_ID + f"- {OFFICES}: San Diego, California\n")
+    form.fill_again()
+    assert ticked(form) == ["A-labeled-checkbox-0", "D-labeled-checkbox-0"]
+    assert needs.get_by_text(OFFICES, exact=True).count() == 0
+
+
+def ashby_date(label: str) -> str:
+    months = "".join(f"<option>{m}</option>" for m in ("Month...", "May", "June"))
+    years = "".join(f"<option>{y}</option>" for y in ("Year...", "2026", "2027"))
+    return f'<div><label>{label}</label><div><select>{months}</select><select>{years}</select></div></div>'
+
+
+EDUCATION = ('<div class="ashby-application-form-input-education-entry">'
+             '<div class="ashby-application-form-input-education-entry-header"><span>Education</span>'
+             '<button type="button">Delete</button></div>'
+             + ashby_date("Start Date") + ashby_date("End Date") + "</div>")
+
+
+@pytest.mark.parametrize("site", ["ashby"])
+def test_ashbys_education_dates_are_not_the_job_start_date(open_form, site):
+    form = open_form(site, before=lambda f: add_markup(f, EDUCATION))
+    form.filled()
+    values = form.page.evaluate("""() => [...document.querySelectorAll(
+        '.ashby-application-form-input-education-entry select')].map(s => s.value)""")
+    assert values == ["Month...", "Year...", "May", "2027"]
+
+
+def lever_upload(question: str, key: str) -> str:
+    return ('<ul><li class="application-question custom-question"><div><div class="application-label full-width file-upload">'
+            f'<div class="text">{question}<span class="required">✱</span></div></div>'
+            '<div class="application-field full-width"><a href="#" class="upload-file-overlay"><span class="filename"></span>'
+            '<span class="default-label">Upload file</span>'
+            f'<input type="file" class="application-file-input" name="cards[23031ce5][{key}]"></a></div></div></li></ul>')
+
+
+@pytest.mark.parametrize("site", ["lever"])
+def test_levers_custom_uploads_go_by_their_question(open_form, site):
+    transcript = "Please upload your most recent transcript:"
+    markup = lever_upload(transcript, "field0") + lever_upload("Please upload your cover letter:", "field1")
+    form = open_form(site, before=lambda f: add_markup(f, markup))
+    form.filled()
+    assert form.page.locator("#ra-panel .ra-need").get_by_text(transcript, exact=True).count() == 1
+    files = form.page.evaluate("""() => [...document.querySelectorAll('.application-file-input')]
+        .map(el => el.files.length ? el.files[0].name : '')""")
+    assert files == ["", COVER_NAME]
+    assert form.state()["resume"] == RESUME_NAME
+
+
 # ------------------------------------------------------------------------------------------------ saved answers only
 PLACES = """
 <div class="_fieldEntry_a1"><label class="_label_a1">Where do you plan on working from (for payroll tax purposes)?</label>

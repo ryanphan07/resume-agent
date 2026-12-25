@@ -415,6 +415,10 @@ availability, demographics, and a **Learned answers** section.
   its label (v9.64). The panel says "Filled 9 fields. 2 need you" and lists those 2; click one to scroll to it.
 - Fields in a block headed "Work Experience", "Employment History", "References", "Emergency Contact" and the like are
   about a past job or another person: they are left for you, and outlined when required (v9.67).
+- In Ashby's education block the start date is left for you (the agent doesn't have it); the end date gets your
+  graduation month and year, never the date you can start a job (v9.68).
+- Ashby's "select all that apply" questions and Lever's extra uploads (a transcript, say) are listed under their own
+  question (v9.68). A transcript is still yours to attach.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -633,6 +637,18 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.68: real Ashby and Lever forms are read right**
+- Ashby's "select all that apply" questions were read as separate boxes, so a required one was not outlined or listed.
+  Two questions with the same option could be merged into one.
+- Lever's extra uploads showed up as `cards[...][field0]`. They now go by their question, and a cover letter asked
+  for that way gets your cover letter.
+- Ashby's education block got the month you can start a job as its "Start Date". It is now left for you, and "End
+  Date" gets your graduation month and year.
+- More ways of asking about sponsorship are answered ("e.g., H-1B, etc.", "to obtain, extend, or renew"). A question
+  about what you do "following graduation" or "after graduation" no longer gets your graduation date.
+- Your files: nothing in `data\` or `jobs\` has to change. The userscript is now 2.4: run
+  `python -m resume_tools autofill install` and click Install.
 
 **v9.67: a past job's or a reference's fields are not filled with your own details**
 - A "Location" inside "Work Experience 1" got your home town, and "Name" or "Email" under "References" or "Emergency

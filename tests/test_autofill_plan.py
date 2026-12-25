@@ -462,3 +462,46 @@ def test_fields_in_other_blocks_are_filled_as_before(cfg, monkeypatch, label, se
 def test_a_resume_upload_in_a_work_block_still_gets_the_resume(cfg):
     plan = plan_for(cfg, block_field("Resume/CV", ["Work Experience"], type="file"))
     assert plan["fills"] == [{"id": "b1", "file": "resume"}]
+
+
+MONTHS, YEARS = ["Month...", "May", "June"], ["Year...", "2026", "2027"]
+
+
+@pytest.mark.parametrize("sections", [["Education"], ["education 2"]])
+def test_an_education_blocks_dates_are_when_he_studied(cfg, sections):
+    def plan(label, **kw):
+        return plan_for(cfg, block_field(label, sections, **kw))
+
+    for typ, opts in (("select", MONTHS), ("select", YEARS), ("text", [])):
+        assert plan("Start Date", type=typ, options=opts) == {"fills": [], "missing": ["b1"], "notes": []}
+        assert plan("Start date", type=typ, options=opts, required=False)["missing"] == []
+    assert plan("End Date", type="select", options=MONTHS)["fills"] == [{"id": "b1", "option": "May"}]
+    assert plan("End Date", type="select", options=YEARS)["fills"] == [{"id": "b1", "option": "2027"}]
+
+
+def test_a_start_date_outside_an_education_block_is_the_jobs(cfg):
+    for sections in (None, ["My Information"]):
+        fill = plan_for(cfg, block_field("Start date", sections, type="select", options=MONTHS))["fills"]
+        assert fill == [{"id": "b1", "option": "June"}]
+
+
+@pytest.mark.parametrize("label, answer", [
+    ("Will you now or in the future require sponsorship for employment visa status (e.g., H-1B, etc.)?", "No"),
+    ("Do you now, or will you in the future, need sponsorship from an employer in order to obtain, extend, or renew "
+     "your authorization to work in the United States?", "No"),
+    ("Will you require sponsorship from Examplecorp for employment now or in the future (e.g, H1B visa)?", "No"),
+    ("Will you require sponsorship from Germany?", ""),
+    ("Are you currently on an F1 student visa?", ""),
+    ("Are you an F1 visa holder?", ""),
+])
+def test_harmless_words_leave_a_sponsorship_question_answered(label, answer):
+    prof = {"sponsorship": "No", "job_in_us": True, "job_company": "Examplecorp"}
+    assert autofill.value_for(label, prof, [], True) == answer
+
+
+@pytest.mark.parametrize("when", ["following", "after"])
+def test_a_later_date_than_graduation_does_not_get_the_graduation_date(when):
+    label = (f"If you are an undergraduate considering a master's degree {when} graduation, "
+             "when is your possible start of that program?")
+    assert autofill.value_for(label, {"grad": "May 2027"}, [], True) == ""
+    assert autofill.value_for("Expected graduation date", {"grad": "May 2027"}, [], True) == "May 2027"

@@ -156,7 +156,7 @@ RULES = [
     (r"graduation year|year of graduation|class of|what year.*graduat", "grad_year", r"high school"),
     (r"\bgraduation\b|\bgraduat(e|ing)\b|expected (completion|grad)|\bgrad (date|year|month)", "grad",
      r"high school|\bgraduate (student|degree|school|program|course|research|studies)|"
-     r"post-?\s?graduat|years of[^?]{0,60}experience"),
+     r"post-?\s?graduat|(following|after) graduation|years of[^?]{0,60}experience"),
     (r"^((your|desired|preferred|earliest|anticipated|expected|available|potential|target|possible) )*start date\b|"
      r"earliest .{0,20}(start|available)|when (can|could|would|will) you (be (able|available) to )?(start|begin|join)|"
      r"when are you (able|available) to (start|begin|join)|date .{0,20}(available|can you) (to )?(start|begin)|"
@@ -182,12 +182,15 @@ SOMEONE_ELSE = re.compile(r"\breferr|\breference|emergency|recruiter|\bmanager|s
 # "Experience": that block can also hold the education fields and the resume upload.
 NOT_HIS_BLOCK = re.compile(r"(work experience|work history|employment( history)?|professional experience|previous employment|"
                            r"(professional )?references?|emergency contacts?)( \d+)?", re.I)
+# A block for one school: its dates are when he studied there, not when he can start a job.
+EDUCATION_BLOCK = re.compile(r"education( \d+)?", re.I)
 ESSAY_LEAD = re.compile(r"^(please )?(describe|why|explain|walk|tell us (about|why)|(give|share) (us )?an example)\b", re.I)
 # Work authorization and sponsorship: the saved answers are about the US. No list of countries is ever complete, so
 # these two questions are answered only when every word in them is known: a name of the United States, or a word such
 # a question is asked with. Any other word may be a place, and the question is left for Ryan.
 US_NAMED = re.compile(r"(?i:\bunited states( of america)?\b|\bu\.s\.(a\.)?|\busa\b|\bthe us\b)|\bUS\b")
 PERMISSION_WORDS = frozenset(
+    "etc from order extend renew h1b case employ "
     "a able about above an and answer any apply applying applicant application are as at authorised authorisation "
     "authorization authorized based basis be been begin behalf being but by can candidate company confirm continue "
     "continued correct could country currently do does don eligibility eligible employed employer employment ever file "
@@ -514,6 +517,11 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             if req:
                 missing.append(fid)
             continue
+        education = any(EDUCATION_BLOCK.fullmatch(s.strip()) for s in f.get("sections") or [])
+        if education and re.match(r"start date", lab, re.I):  # when he began studying is not saved
+            if req:
+                missing.append(fid)
+            continue
         if typ == "checkbox":
             if CONSENT.search(lab) and not LEGAL.search(lab):
                 fills.append({"id": fid, "check": True})
@@ -527,6 +535,8 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
         # The education block's end date has its own ids; work history's ("end-date-month...") is not graduation.
         end = re.match(r"^end-(month|year)--\d+$", f.get("name") or "")
         val = prof["grad_" + end.group(1)] if end else value_for(lab, prof, answers, req)
+        if education and typ == "select" and re.match(r"end date", lab, re.I):  # one list for the month, one for the year
+            val = next((v for v in (prof["grad_month"], prof["grad_year"]) if v in opts), "")
         if typ in ("select", "radio", "buttons", "checkboxes"):
             pick, why = choose_graduation(opts, val) if val and val == prof["grad"] else (None, "")
             if why:
