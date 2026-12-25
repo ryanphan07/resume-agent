@@ -274,3 +274,72 @@ def test_a_posting_that_speaks_to_new_grads():
     head = "Source: https://x.co/1\n\nEngineer, New Grad\nCompany: X\n\n"
     assert for_new_grads(head + "About the job\n\n- 0–2 years of experience")
     assert not for_new_grads(head + "About the job\n\n- You ship software")
+
+
+# ------------------------------------------------------------------ maximums, other levels, wished-for clearances
+@pytest.mark.parametrize("line", [
+    "From new grads to people with <2 years of experience.",
+    "2 years or less of experience",
+    "2 years or fewer of experience",
+    "2 or fewer years of experience",
+    "≤2 years of experience",
+    "≤ 2 years of experience",
+    "<= 2 years of experience",
+    "<=2 years of experience",
+    "< 2 years of experience",
+])
+def test_a_maximum_is_not_a_requirement_however_it_is_written(line):
+    assert labels(f"Requirements\n- {line}") == ([], [])
+
+
+@pytest.mark.parametrize("line", [
+    "Not less than 2 years of experience",
+    "No less than 3 years of experience",
+    "Not fewer than 2 years of experience",
+    "No fewer than 3 years of experience",
+    "2+ years of experience required",
+    "0-2 years of Python experience, 5+ years of Java experience",
+    "0-2 years of Python experience (5+ years of Java experience)",
+    "5+ years of experience (2+ years of Java experience for P2)",
+])
+def test_minimum_years_stay_hard(line):
+    hard, _ = labels(f"Requirements\n- {line}")
+    assert any("years of experience required" in h for h in hard), hard
+
+
+@pytest.mark.parametrize("level", ["P2", "L4", "E4", "level 2", "II", "III", "IV"])
+def test_years_for_another_level_are_only_a_warning(level):
+    line = f"Early career (0–3 years of experience) (2+ years of shipping production software for {level})"
+    hard, soft = labels(f"Requirements\n- {line}", title="Software Engineer, Planning")
+    assert hard == [] and soft == ["2+ years of experience (mentioned)"]
+
+
+@pytest.mark.parametrize("line", [
+    "Active Secret clearance preferred",
+    "Active Secret clearance preferred but not required.",
+    "Active Secret clearance is strongly preferred, but not required",
+    "TS/SCI desired",
+    "Active Top Secret clearance a plus",
+    "An active security clearance is nice to have",
+])
+def test_a_wished_for_clearance_is_only_a_warning(line):
+    assert labels(f"Requirements\n- {line}") == ([], ["security clearance mentioned"])
+
+
+@pytest.mark.parametrize("line", [
+    "Must have an active Secret clearance",
+    "Active Secret clearance required; TS/SCI preferred",
+    "Active Secret clearance required and TS/SCI preferred",
+    "Active Secret clearance is required, Python preferred",
+    "Active Top Secret clearance. Python preferred",
+    "Must have obtained and maintained an active Secret clearance",
+])
+def test_a_demanded_clearance_stays_hard(line):
+    hard, _ = labels(f"Requirements\n- {line}")
+    assert "active security clearance required" in hard
+
+
+def test_obtaining_and_maintaining_a_clearance_is_only_a_warning():
+    hard, soft = labels("Requirements\n- This role requires successfully obtaining and maintaining an active Secret "
+                        "clearance")
+    assert hard == [] and soft == ["must be able to get a security clearance (usually U.S. citizens only)"]
