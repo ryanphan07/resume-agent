@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.4
+// @version      2.5
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -511,7 +511,18 @@
   }
 
   // react-select's input sits in a box a few pixels wide: an outline goes around the whole control.
-  const boxOf = el => el.closest('.select__control') || el.closest('.field, .application-question, fieldset, div') || el;
+  const boxOf = el => el.dataset.raGroup !== undefined ? groupBox(el)
+    : el.closest('.select__control') || el.closest('.field, .application-question, fieldset, div') || el;
+  // The box around every option of a radio or checkbox group, not only the first: with the question, when the
+  // question's own box holds no other field.
+  function groupBox(el) {
+    const group = [...document.querySelectorAll(`[data-ra-group="${el.dataset.raGroup}"]`)];
+    let all = el.parentElement;
+    while (all.parentElement && !group.every(g => all.contains(g))) all = all.parentElement;
+    const asked = all.closest('.field, .application-question, fieldset');
+    const alone = asked && [...asked.querySelectorAll('input, select, textarea')].every(i => i.type === 'hidden' || group.includes(i));
+    return alone ? asked : all;
+  }
   const yesNo = box => [...box.querySelectorAll('button')].filter(b => /^(yes|no)$/i.test(clean(b.innerText)));
 
   // Reads what a field holds now, for choiceOpen.
@@ -547,8 +558,9 @@
 
   function mark(el) {
     const box = visibleBox(el);
-    box.style.outline = '3px solid #ffcc00';
-    box.style.outlineOffset = '2px';
+    // "important": Greenhouse's style sheet says `outline: 0px !important` for its dropdowns' box.
+    box.style.setProperty('outline', '3px solid #ffcc00', 'important');
+    box.style.setProperty('outline-offset', '2px', 'important');
     box.dataset.raMarked = '1';
   }
 
@@ -566,7 +578,11 @@
       labels.set(el, f.label);
       if (f.required) need.add(el);
     });
-    document.querySelectorAll('[data-ra-marked]').forEach(box => { box.style.outline = box.style.outlineOffset = ''; delete box.dataset.raMarked; });
+    document.querySelectorAll('[data-ra-marked]').forEach(box => {
+      box.style.removeProperty('outline');
+      box.style.removeProperty('outline-offset');
+      delete box.dataset.raMarked;
+    });
     const open = [...need].filter(el => !holding(el))
       .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
     open.forEach(mark);

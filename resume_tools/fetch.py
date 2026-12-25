@@ -161,7 +161,7 @@ def _greenhouse(url: str, c: httpx.Client) -> Posting | None:
                 loc = (d.get("location") or {}).get("name", "")
                 head = f"{d.get('title', '')}\nCompany: {d.get('company_name', '')}\nLocation: {loc}\n\n"
                 return _finish(url, head + body, f"greenhouse:{board}", title=d.get("title", ""),
-                               company=d.get("company_name", board), location=loc,
+                               company=d.get("company_name") or "", location=loc,
                                questions=format_gh_questions(d))
         return None
 
@@ -194,8 +194,7 @@ def _ashby(url: str, c: httpx.Client) -> Posting | None:
             comp = (j.get("compensation") or {}).get("compensationTierSummary") or ""
             head = f"{j.get('title', '')}\nLocation: {j.get('location', '')}\nWorkplace: {j.get('workplaceType', '')}\nCompensation: {comp}\n\n"
             body = j.get("descriptionPlain") or html_to_text(j.get("descriptionHtml", ""))
-            return _finish(url, head + body, "ashby", title=j.get("title", ""), company=org,
-                           location=j.get("location", ""))
+            return _finish(url, head + body, "ashby", title=j.get("title", ""), location=j.get("location", ""))
     return None
 
 
@@ -213,7 +212,8 @@ def _lever(url: str, c: httpx.Client) -> Posting | None:
     for lst in d.get("lists", []):
         parts += ["", lst.get("text", ""), html_to_text(lst.get("content", ""))]
     parts += ["", d.get("additionalPlain", "")]
-    return _finish(url, "\n".join(parts), "lever", title=d.get("text", ""), company=co)
+    return _finish(url, "\n".join(parts), "lever", title=d.get("text", ""),
+                   location=(d.get("categories") or {}).get("location") or "")
 
 
 # ---------------------------------------------------------------- Workday
@@ -253,7 +253,7 @@ def _workday(url: str, c: httpx.Client) -> Posting | None:
     if not api:
         return None
     u = urlparse(api)
-    origin, tenant = f"https://{u.netloc}", u.path.split("/")[3]
+    origin = f"https://{u.netloc}"
     r = c.get(api, headers={"Accept": "application/json"})
     page = ""
     if r.status_code in WORKDAY_RETRY_STATUS:
@@ -276,10 +276,11 @@ def _workday(url: str, c: httpx.Client) -> Posting | None:
     r.raise_for_status()
     data = r.json()
     info = data.get("jobPostingInfo", {})
-    tenant = (data.get("hiringOrganization") or {}).get("name") or tenant
+    # "2100 NVIDIA USA" is Workday's number for the employing unit, then its name.
+    company = re.sub(r"^\d{2,}\s+", "", (data.get("hiringOrganization") or {}).get("name") or "")
     head = f"{info.get('title', '')}\nLocation: {info.get('location', '')}\nTime type: {info.get('timeType', '')}\n\n"
     return _finish(url, head + html_to_text(info.get("jobDescription", "")), "workday",
-                   title=info.get("title", ""), company=tenant, location=info.get("location", ""))
+                   title=info.get("title", ""), company=company, location=info.get("location", ""))
 
 
 # ---------------------------------------------------------------- Oracle HCM
@@ -322,12 +323,14 @@ def _smartrecruiters(url: str, c: httpx.Client) -> Posting | None:
     body = "\n\n".join(f"{s.get('title', '')}\n{html_to_text(s.get('text', ''))}" for s in secs.values() if isinstance(s, dict))
     loc = d.get("location", {})
     head = f"{d.get('name', '')}\nLocation: {loc.get('city', '')}, {loc.get('region', '')}\n\n"
-    return _finish(url, head + body, "smartrecruiters", title=d.get("name", ""), company=co)
+    return _finish(url, head + body, "smartrecruiters", title=d.get("name", ""),
+                   company=(d.get("company") or {}).get("name") or "",
+                   location=", ".join(x for x in (loc.get("city"), loc.get("region")) if x))
 
 
 # ---------------------------------------------------------------- generic
-def _jsonld_posting(url: str, raw: str, source: str = "json-ld") -> Posting | None:
-    """The schema.org JobPosting a page embeds (Google Careers, Amazon, Workday job pages and many company sites)."""
+def _jsonld_jobs(raw: str):
+    """(the schema.org JobPosting data a page embeds, the employer it names)."""
     for blob in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', raw, re.S | re.I):
         try:
             data = json.loads(blob.strip())
@@ -336,19 +339,35 @@ def _jsonld_posting(url: str, raw: str, source: str = "json-ld") -> Posting | No
         for d in data if isinstance(data, list) else data.get("@graph", [data]):
             if isinstance(d, dict) and d.get("@type") == "JobPosting":
                 org = d.get("hiringOrganization") or {}
-                company = org.get("name", "") if isinstance(org, dict) else ""
-                loc = d.get("jobLocation") or {}
-                if isinstance(loc, list):
-                    loc = loc[0] if loc else {}
-                addr = loc.get("address", {}) if isinstance(loc, dict) else {}
-                where = ", ".join(x for x in (addr.get("addressLocality", ""), addr.get("addressRegion", ""))
-                                  if isinstance(x, str) and x) if isinstance(addr, dict) else ""
-                head = f"{d.get('title', '')}\nCompany: {company}\n" + (f"Location: {where}\n" if where else "") + "\n"
-                try:
-                    return _finish(url, head + html_to_text(html.unescape(d.get("description", ""))), source,
-                                   title=d.get("title", ""), company=company, location=where)
-                except FetchError:
-                    pass
+                yield d, str(org.get("name") or "") if isinstance(org, dict) else ""
+
+
+def employer_name(url: str) -> str:
+    """The employer a job page's own data names, or ""."""
+    try:
+        with _client() as c:
+            r = c.get(url)
+            r.raise_for_status()
+    except httpx.HTTPError:
+        return ""
+    return next((name.strip() for _, name in _jsonld_jobs(r.text) if name.strip()), "")
+
+
+def _jsonld_posting(url: str, raw: str, source: str = "json-ld") -> Posting | None:
+    """The schema.org JobPosting a page embeds (Google Careers, Amazon, Workday job pages and many company sites)."""
+    for d, company in _jsonld_jobs(raw):
+        loc = d.get("jobLocation") or {}
+        if isinstance(loc, list):
+            loc = loc[0] if loc else {}
+        addr = loc.get("address", {}) if isinstance(loc, dict) else {}
+        where = ", ".join(x for x in (addr.get("addressLocality", ""), addr.get("addressRegion", ""))
+                          if isinstance(x, str) and x) if isinstance(addr, dict) else ""
+        head = f"{d.get('title', '')}\nCompany: {company}\n" + (f"Location: {where}\n" if where else "") + "\n"
+        try:
+            return _finish(url, head + html_to_text(html.unescape(d.get("description", ""))), source,
+                           title=d.get("title", ""), company=company, location=where)
+        except FetchError:
+            pass
     return None
 
 

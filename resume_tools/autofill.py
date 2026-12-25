@@ -26,6 +26,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import added
 from .data import Config, load_project
 from .gradchoice import choose_graduation
 from .store import write_atomic
@@ -739,6 +740,8 @@ class Handler(BaseHTTPRequestHandler):
             if not job:
                 return self._send(200, {"ok": False, "error": "This page isn't a job on your list, so nothing was filled."
                                         if _ids(req.get("url", "")) else "No job in progress: start kitpilot."})
+            if not added.known(job.company):
+                return self._send(200, {"ok": False, "error": added.need_company(job.url)})
             try:
                 plan = build_plan(STATE.cfg, job, req.get("fields") or [], STATE.claude, STATE.env, log=lambda *_: None)
             except Exception as e:  # noqa: BLE001 - report to the panel, keep the server alive

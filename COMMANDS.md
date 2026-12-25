@@ -63,7 +63,7 @@ call; **yes** = more usage.
 | `formcheck` | Which required questions your saved answers don't cover yet, for every prepared job, the most frequent first. Reads Greenhouse and Lever forms from their public pages. `formcheck --answer` asks you each one and saves your reply; `--all` also reads the next 30 jobs without a resume | none |
 | `skipjob <reason>` | Drop the current job | none |
 | `laterjob <reason>` | Move the current job to the end of the list | none |
-| `python -m resume_tools queue add <link>` | Add a job you found (LinkedIn, Indeed, a company site) | none |
+| `python -m resume_tools queue add <link>` | Add a job you found (LinkedIn, Indeed, a company site). Company, title and place come from the posting; `--company` and `--role` win (v9.69) | none |
 | `python -m resume_tools queue top <n>` | Move job n to the front | none |
 | `python -m resume_tools queue custom <n>` | Mark job n for a custom resume | none |
 | `python -m resume_tools queue remove <n>` | Remove job n | none |

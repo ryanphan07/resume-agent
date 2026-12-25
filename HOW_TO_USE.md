@@ -348,6 +348,9 @@ Claude.
   - Apply now: `applyto <link>`
   - Put it next in line: `python -m resume_tools queue add <link> --top`
   - Put it at the end: `python -m resume_tools queue add <link>`
+  - The company, title and place are read from the posting (v9.69). What you type with `--company` and `--role`
+    wins, and running `queue add <link>` again with them corrects a job already on the list. If the company can't
+    be read, no resume or letter is made for that job: the agent prints the line to type.
 - **Remove a job:** `joblist`, then `python -m resume_tools queue remove <number>`.
 - **Move a job to the front:** `python -m resume_tools queue top <number>`.
 - **Search settings:** `config.toml`, section `[findjobs]`:
@@ -419,6 +422,8 @@ availability, demographics, and a **Learned answers** section.
   graduation month and year, never the date you can start a job (v9.68).
 - Ashby's "select all that apply" questions and Lever's extra uploads (a transcript, say) are listed under their own
   question (v9.68). A transcript is still yours to attach.
+- The outline shows even where the site's own styling hides outlines, and a required choose-one question is
+  outlined as a whole, not just its first option (v9.69). Update the userscript to 2.5 to get this.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -637,6 +642,17 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.69: a job added by its link gets its company, title and place**
+- `queue add <link>` used to keep "?" as the company and title, so an employer could get a file named
+  `Ryan_Phan_Resume_Company.pdf`. They are now read from the posting. What you type with `--company` and `--role` wins.
+- If the company can't be read, no resume or letter is made or sent for that job: the agent prints the line to type.
+- On a form, the outline now shows where the site's styling hid it, and a required choose-one question is outlined
+  as a whole.
+- Your files: nothing in `data\` changes. A job in `jobs\` that still says "?" is filled from its posting when its
+  turn comes, and its `resumes\Company` folder is renamed; a cover letter made before that is set aside as
+  `cover_letter_before_name`. The userscript is now 2.5: run `python -m resume_tools autofill install` and click
+  Install.
 
 **v9.68: real Ashby and Lever forms are read right**
 - Ashby's "select all that apply" questions were read as separate boxes, so a required one was not outlined or listed.

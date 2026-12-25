@@ -57,7 +57,7 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import checks
+from . import added, checks
 from .data import company_key, same_company, BASE_FILES, ROOT, Config, listening, load_config, load_project, parse_rules
 from .oneshot import UsageLimit
 from .fetch import FetchError, fetch_posting
@@ -196,7 +196,9 @@ def describe(store: Store, pf, job: Job) -> None:
     done = [f"{s} ({job.steps[s][:16]})" for s in STEPS if s in job.steps]
     if done:
         out("DONE SO FAR: " + ", ".join(done))
-    if step in STEP_HELP:
+    if not added.known(job.company):
+        out(f"\n{added.need_company(job.url)}")
+    elif step in STEP_HELP:
         title, help_ = STEP_HELP[step]
         out(f"\nNEXT STEP {title}: " + help_.format(folder=job.folder, tex=job.tex, url=job.url or "the application page",
                                                      pdf=job.pdf))
@@ -231,6 +233,8 @@ def fetch_into(job: Job) -> bool:
     write_atomic(p, f"Source: {job.url}\n\n{post.text}")
     save_questions(job, post.questions)
     job.mark("posting")
+    if not (added.known(job.company) and added.known(job.role)):
+        added.change_job(Store(load_config()), job, added.read(load_config(), job.url, post))
     if not job.location and post.location:
         job.location = post.location
     return True
@@ -285,6 +289,7 @@ def cmd_flow(a, cfg):
         sync_sheet(store, quiet=True)
         job = store.current()
         if job:
+            added.name_job(cfg, store, job)
             out("RESUMING the job already in progress (nothing is lost; continue from the next step).\n")
             describe(store, pf, job)
             return
@@ -309,6 +314,7 @@ def cmd_flow(a, cfg):
                     continue
                 break
             job = open_job(store, row)
+        added.name_job(cfg, store, job)
         store.log("started", id=job.id, company=job.company, role=job.role, url=job.url)
         if row.get("flags"):
             out(f"FLAGS: {row['flags']}")
@@ -373,6 +379,8 @@ def cmd_flow(a, cfg):
 
     job = require_current(store)
 
+    if sub in ("resume", "publish", "cover") and not added.known(job.company):
+        sys.exit(added.need_company(job.url))
     if sub == "posting":
         if not fetch_into(job):
             sys.exit(f"No usable posting yet. Write the full description to {job.folder / 'posting.md'} first.")
@@ -452,6 +460,8 @@ def cmd_flow(a, cfg):
 
 def publish_cover(cfg, job, body: str):
     """Render the letter body with the template, check it, and publish the PDF + plain text when it passes."""
+    if not added.known(job.company):
+        sys.exit(added.need_company(job.url))
     pf = load_project(cfg)
     tmpl = (cfg.data_dir / "cover_letter_template.tex").read_text(encoding="utf-8")
     when = f"{date.today():%B} {date.today().day}, {date.today().year}"
@@ -1902,7 +1912,7 @@ def _add_applied(store: Store, row: dict) -> bool:
 def cmd_done(a, cfg):
     store, pf = ctx(cfg)
     job = store.current()
-    if job and a.company and not same_company(a.company, job.company):
+    if job and a.company and added.known(job.company) and not same_company(a.company, job.company):
         sys.exit(f"Nothing recorded: the job in progress is {job.company} | {job.role}, not {a.company}.\n"
                  "If you submitted the open one: python -m resume_tools done\n"
                  f"To record {a.company}: python -m resume_tools park (keeps the open job's progress), then "
@@ -1926,6 +1936,13 @@ def cmd_done(a, cfg):
             out(f"No job in progress. The last one recorded was {last[-1].get('company')} | {last[-1].get('role')}.")
         out("To record an application you made yourself: python -m resume_tools done --company \"X\" --role \"Y\" [--url U]")
         sys.exit(1)
+    if not added.known(job.company):
+        added.name_job(cfg, store, job)
+        if a.company:
+            added.change_job(store, job, {"company": a.company, "role": a.role or ""}, typed=True)
+        if not added.known(job.company):
+            sys.exit("Nothing recorded: the company for this job isn't known. Type: "
+                     "python -m resume_tools done --company \"<Company>\" --role \"<Role>\"")
     if "application" not in job.steps:
         out("(The form wasn't marked as filled, but recording it as submitted since Ryan says it's done.)")
     qrow = next((r for r in store.queue() if r["id"] == job.id), {})
@@ -2066,6 +2083,44 @@ def cmd_status(a, cfg):
     show_selfcheck(cfg)
 
 
+def add_link(store: Store, a, found: dict) -> None:
+    """`queue add <link>`. For a link already listed or started, what was typed (and what was missing) is filled in."""
+    typed = {k: v.strip() for k, v in (("company", a.company), ("role", a.role)) if v and added.known(v)}
+    row = {"id": store.stored_id(a.arg) or job_id(a.arg, a.company or "", a.role or ""),
+           "company": typed.get("company", "?"), "role": typed.get("role", "?"),
+           "url": a.arg, "base_hint": a.base or "", "source": "added by Ryan", "score": "50",
+           "reason": "added by Ryan"}
+    added.fill_row(row, found)
+    if store.add_to_queue(row, top=a.top):
+        out(f"Added: {row['company']} | {row['role']}" + (f" | {row['location']}" if row.get("location") else ""))
+        if not added.known(row["company"]):
+            out(added.need_company(a.arg))
+        return
+    changed = []
+    job = None if store.is_applied(row["id"], a.arg) else store.find_job(row["id"])
+    if job and job.status in ("in_progress", "parked"):
+        before = (job.company, job.role, job.location)
+        added.change_job(store, job, found)
+        added.change_job(store, job, typed, typed=True)
+        if before != (job.company, job.role, job.location):
+            changed.append(job)
+    rows = store.queue()
+    for r in rows:
+        if r.get("id") == row["id"] or added.same_link(r, a.arg):
+            before = dict(r)
+            r.update(typed)
+            added.fill_row(r, found)
+            if r != before:
+                changed.append(r)
+                store.save_queue(rows)
+    if changed:
+        c = changed[-1]
+        c = c if isinstance(c, dict) else vars(c)
+        out(f"Updated: {c['company']} | {c['role']}")
+    else:
+        out("Already in the queue or already applied.")
+
+
 def cmd_queue(a, cfg):
     store = Store(cfg)
     if a.action in (None, "list"):
@@ -2076,17 +2131,15 @@ def cmd_queue(a, cfg):
             out(f"{i:>3}. [{effective_score(r):.1f}] {r['company']} | {r['role']} | {r.get('location', '')} | base {r.get('base_hint', '')}"
                 + (f" | {r['flags']}" if r.get("flags") else "") + f"\n     {r.get('url', '')}")
         return
+    found = {}
+    if a.action == "add":
+        if not a.arg:
+            sys.exit("Usage: queue add <url> [--company C --role R --base B --top]")
+        found = added.read(cfg, a.arg)  # outside the lock: it asks the job site
     with store.locked():  # read again inside, so a job added by another run stays
         q = store.queue()
         if a.action == "add":
-            if not a.arg:
-                sys.exit("Usage: queue add <url> [--company C --role R --base B --top]")
-            row = {"id": store.stored_id(a.arg) or job_id(a.arg, a.company or "", a.role or ""),
-                   "company": a.company or "?", "role": a.role or "?",
-                   "url": a.arg, "base_hint": a.base or "", "source": "added by Ryan", "score": "50",
-                   "reason": "added by Ryan"}
-            ok = store.add_to_queue(row, top=a.top)
-            out("Added." if ok else "Already in the queue or already applied.")
+            add_link(store, a, found)
         elif a.action == "custom":
             try:
                 r = q[int(a.arg) - 1]
@@ -2527,6 +2580,8 @@ def cmd_usage(a, cfg):
 
 def do_fast(cfg, store, job, archetype=None) -> dict:
     """Fast tier for the current job: archetype adapted on this PC, checked, published. No Claude."""
+    if not added.known(job.company):
+        sys.exit(added.need_company(job.url))
     from .fast import fast_tailor
     res = fast_tailor(cfg, job, run_check, archetype)
     job.base = res["family"]
@@ -2546,6 +2601,8 @@ def cmd_fast(a, cfg):
     job = store.current()
     if not job:
         sys.exit("No job in progress. Start one with: python -m resume_tools flow next")
+    if not added.known(job.company):
+        sys.exit(added.need_company(job.url))
     if not (job.folder / "posting.md").exists():
         sys.exit("No posting.md yet. Save the job description to " + str(job.folder / "posting.md"))
     if "posting" not in job.steps:
@@ -3081,6 +3138,7 @@ def _prep(a, cfg):
             if ryans(r["id"]) or not any(x["id"] == r["id"] for x in Store(cfg).queue()):
                 continue  # he opened, skipped or removed it since the list was read
             job = use_prep_pointer(open_job, Store(cfg), r)
+        use_prep_pointer(added.name_job, cfg, Store(cfg), job)
         why = pre_apply_skip(cfg, Store(cfg), job)
         if ryans(job.id):
             let_go()
@@ -3102,6 +3160,11 @@ def _prep(a, cfg):
         if "posting" not in job.steps:
             job.mark("posting")
         job.save()
+        if not added.known(job.company):
+            out(added.need_company(job.url))
+            park(job)
+            unreadable += 1
+            continue
         scr = screen_job(cfg, job)
         if scr and scr.hard and cfg.auto_skip_dealbreakers:
             out(f"Skipped {job.company} | {job.role}: {scr.hard[0][0]} (\"{scr.hard[0][1][:100]}\")")
@@ -3647,6 +3710,8 @@ def cmd_write(a, cfg):
     job = store.current()
     if not job:
         sys.exit("No job in progress.")
+    if not added.known(job.company):
+        sys.exit(added.need_company(job.url))
     env = dict(os.environ)
     env.pop("ANTHROPIC_API_KEY", None)
     questions = None
@@ -3975,6 +4040,7 @@ def cmd_autopilot(a, cfg):
             if not job:
                 out(r[-400:] or "Job list is empty. Run findjobs.")
                 break
+        added.name_job(cfg, store, job)
         out(f"\n=== {job.company} | {job.role}  (next step: {job.next_step})")
         # 0. Before any work (no Claude): still open? company limits? already interviewing there?
         why = pre_apply_skip(cfg, Store(cfg), job)
@@ -3990,6 +4056,9 @@ def cmd_autopilot(a, cfg):
                     out("Couldn't skip this job automatically; stopping so you can look (jobstatus).")
                     break
                 continue
+        if not added.known(job.company):  # no file or letter may hold "?" or "Company" in the employer's place
+            out(added.need_company(job.url))
+            break
         # 1. Posting: fetched by `flow next`; if that failed, Ryan pastes it (no browser session).
         if not (job.folder / "posting.md").exists():
             pasted = paste_posting(cfg, job, env)

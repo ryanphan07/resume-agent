@@ -694,6 +694,34 @@ def test_ashbys_checkbox_groups_are_read_by_their_box(open_form, agent, site):
     assert needs.get_by_text(OFFICES, exact=True).count() == 0
 
 
+# Greenhouse's style sheet takes the outline off its dropdowns, and each option of a question sits in its own box.
+NO_OUTLINE = "<style>*, .select__control { outline: 0px !important; }</style>"
+WRAPPED = ('<fieldset><legend>Which shift can you work?*</legend>'
+           '<div><input type="radio" id="early" name="shift" required><label for="early">Early</label></div>'
+           '<div><input type="radio" id="late" name="shift"><label for="late">Late</label></div></fieldset>')
+
+
+def outlined_boxes(form: Form) -> list[dict]:
+    """The marked boxes, as the browser draws them."""
+    return form.page.evaluate("""() => [...document.querySelectorAll('[data-ra-marked]')].map(b => ({
+        style: getComputedStyle(b).outlineStyle, width: getComputedStyle(b).outlineWidth,
+        ids: [...b.querySelectorAll('input, select, textarea')].map(i => i.id) }))""")
+
+
+@pytest.mark.parametrize("site", ["greenhouse"])
+def test_the_outline_shows_over_the_sites_css_and_goes_again(open_form, site):
+    form = open_form(site, before=lambda f: add_markup(f, NO_OUTLINE + WRAPPED))
+    form.filled()
+    boxes = outlined_boxes(form)
+    assert boxes and all((b["style"], b["width"]) == ("solid", "3px") for b in boxes), boxes
+    group = [b for b in boxes if "early" in b["ids"]]
+    assert len(group) == 1 and group[0]["ids"] == ["early", "late"]  # the whole question, not its first option
+    form.page.locator("#late").check()
+    form.fill_again()
+    assert not [b for b in outlined_boxes(form) if "late" in b["ids"]]
+    assert form.page.evaluate("() => document.querySelector('#late').closest('fieldset').style.outline") == ""
+
+
 def ashby_date(label: str) -> str:
     months = "".join(f"<option>{m}</option>" for m in ("Month...", "May", "June"))
     years = "".join(f"<option>{y}</option>" for y in ("Year...", "2026", "2027"))
