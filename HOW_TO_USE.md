@@ -341,6 +341,12 @@ Claude.
   Amazon and ByteDance/TikTok the agent goes by the site's own posting number, so a job that is on your list, or
   that you applied to or skipped, is not offered again under another link. On other sites it goes by the link, and
   by company and title.
+- **One posting, one row (v9.70):** when a posting is on your list twice, the two rows become one. That is two rows
+  with the same link or posting number, or two rows on two different sites of one company with the same title whose
+  saved postings ask for the same skills. The row with work done stays, else the one that needs no account, else the
+  better score; it takes over the best score, the earliest posting date and the flags about the job. The other row
+  leaves the list (not a skip) and is not offered again. Two numbers on one site are always two jobs, and no resume
+  folder is deleted. The hourly check, the night job, `findjobs` and top-choice checks do this; no Claude.
 - **Order:** best score first. Scores lose 0.1 a day after a job is a week old (counted from the posting date),
   at most 3, so stale jobs sink. `joblist` shows the current score in brackets. Old hand-ranked rows (scores
   100, 99, 98...) are re-scored on the same scale once, automatically.
@@ -642,6 +648,14 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.70: one posting is one row on the job list**
+- A posting that is on your list twice becomes one row, and keeps the work already done for it (section 4).
+- Titles that differ only in new-grad wording now count as the same title ("New Grad 2027: X", "[2027] X, Early
+  Career").
+- Your files: the next hourly check or night job merges the doubles already in `jobs\queue.csv` and adds a `merged`
+  line per removed row to `jobs\history.jsonl`; the Google Sheet's Job Queue follows. Two rows on two different
+  sites merge only when both have a saved posting. Nothing in `data\` changes and no folder in `resumes\` is deleted.
 
 **v9.69: a job added by its link gets its company, title and place**
 - `queue add <link>` used to keep "?" as the company and title, so an employer could get a file named

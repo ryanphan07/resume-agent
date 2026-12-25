@@ -272,13 +272,25 @@ def rescore_row(cfg: Config, row: dict) -> float:
     return round(score, 2)
 
 
-SHORT_TITLE = re.compile(r"^\s*(new grad(uate)?|university grad(uate)?|early career|entry[- ]level)\s*(20\d\d)?\s*[:\-–|]\s*", re.I)
+_YEAR = r"(?:20[23]\d|['’]\d\d)"
+_NEW_GRAD = r"(?:new(?:\s+college)?\s+grad(?:uate)?|university\s+grad(?:uate)?|early\s+career|entry[- ]level)"
+_LEVEL = rf"(?:(?:{_YEAR}\s+)?{_NEW_GRAD}(?:\s+{_YEAR})?)"
+_BRACKETED = rf"[\[(]\s*(?:{_LEVEL}|{_YEAR})\s*[\])]"
+TITLE_FRONT = re.compile(rf"^\s*(?:{_BRACKETED}|{_LEVEL}\b|20[23]\d\b)[\s:\-–—|,]*", re.I)
+TITLE_END = re.compile(rf"[\s,:\-–—|]*(?:{_BRACKETED}|(?<!\w)(?:{_LEVEL}|20[23]\d))\s*$", re.I)
 
 
 def norm_title(t: str) -> str:
-    """'New Grad 2027: Software Engineer 🛂' and 'Software Engineer' are the same role in two lists."""
-    t = SHORT_TITLE.sub("", t or "")
-    t = re.sub(r"\s*[\(\[]?(20(26|27)|new grad)[\)\]]?\s*$", "", t, flags=re.I)
+    """'New Grad 2027: Software Engineer 🛂', 'Software Engineer - New College Grad 2027' and '[2027] Software
+    Engineer, Early Career' are the same role in three lists. Only the year and the new-grad wording are dropped."""
+    t, before = t or "", None
+    while t != before:
+        before = t
+        t = re.sub(r"[^\w\])+#]+$", "", t)  # a list's emoji
+        for part in (TITLE_FRONT, TITLE_END):
+            shorter = part.sub("", t)
+            if re.search(r"[A-Za-z]", shorter):  # "New Grad" alone is still a title
+                t = shorter
     return re.sub(r"[^a-z0-9]", "", t.lower())
 
 
@@ -384,9 +396,11 @@ def candidates(cfg: Config, store: Store, rules_text: str, listings: list[dict])
     queue = store.queue()
     queued = {r["id"] for r in queue}
     # The same links compared as links too: an id stored by an older version can differ from today's job_id(url).
-    seen_urls = {norm_url(r["url"]) for r in queue if r.get("url")} | store.skipped_urls()
+    merged = store.merged_urls()  # the second link of a posting that is, or was, on the list
+    seen_urls = {norm_url(r["url"]) for r in queue if r.get("url")} | store.skipped_urls() | {norm_url(u) for u in merged}
     # And by the site's own posting number: another source may give the same posting another link and title.
     seen_postings = {posting_key(r.get("url", "")) for r in queue + applied} | store.skipped_postings()
+    seen_postings |= {posting_key(u) for u in merged}
     seen_postings.discard("")
     role_key = lambda c, t: (company_key(c), norm_title(t))
     queued_roles = {role_key(r["company"], r["role"]) for r in queue}
