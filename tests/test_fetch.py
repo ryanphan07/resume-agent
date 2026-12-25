@@ -93,7 +93,7 @@ def test_ashby_picks_the_right_job_from_the_board():
     url = "https://jobs.ashbyhq.com/exampleco/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
     c = client({"https://api.ashbyhq.com/posting-api/job-board/exampleco": load("ashby_board.json")})
     p = fetch._ashby(url, c)
-    assert p.title == "Software Engineer, New Grad" and p.company == "exampleco"
+    assert p.title == "Software Engineer, New Grad" and p.company == ""  # the board's address name is no employer name
     assert "Compensation: $140K – $170K" in p.text and "Workplace: Hybrid" in p.text
 
 

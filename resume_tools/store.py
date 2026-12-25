@@ -468,7 +468,7 @@ class Store:
 
     def company_names(self) -> list[str]:
         """Every company on the job list or the applied list."""
-        return sorted({r["company"] for r in self.queue() + self.applied() if r.get("company")})
+        return sorted({r["company"] for r in self.queue() + self.applied() if r.get("company") not in (None, "", "?")})
 
     def add_applied(self, row: dict) -> bool:
         with self.locked():
