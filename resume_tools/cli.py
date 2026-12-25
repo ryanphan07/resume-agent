@@ -982,6 +982,7 @@ def cmd_priority(a, cfg):
     except Exception as e:  # noqa: BLE001
         sys.exit(f"Couldn't read the job lists ({e}).")
     added = add_priority(cfg, Store(cfg), pf.rules, listings, log=out)
+    merge_doubles(cfg)
     if added:
         push_queue(Store(cfg))
         sync_sheet(Store(cfg), quiet=True)
@@ -1315,6 +1316,17 @@ def drop_misfits(cfg) -> None:
         out("\n".join(f"   {line}" for line in out_of_reach))
 
 
+def merge_doubles(cfg, own: str = "") -> None:
+    """One posting is one row: say which second rows left the list (doubles.py; no web, no Claude)."""
+    from .doubles import merge
+    gone = merge(cfg, Store(cfg), own=own)
+    if not gone:
+        return
+    out(f"Took {len(gone)} job(s) off your list that were on it twice:")
+    out("\n".join(f"   {line}" for line in gone))
+    push_queue(Store(cfg))
+
+
 def cmd_fresh(a, cfg):
     """Hourly (no Claude except reply drafts): sweep when due, move fresh strong matches to the front and ping your
     phone, build their fast resumes, find startup boards weekly, and draft replies to recruiter emails."""
@@ -1376,6 +1388,7 @@ def cmd_fresh(a, cfg):
         except (OSError, json.JSONDecodeError):
             pass
         write_atomic(seen_p, json.dumps(sorted(seen)[-5000:]))
+    merge_doubles(cfg)
     if added:
         push_queue(Store(cfg))
         sync_sheet(Store(cfg), quiet=True)
@@ -2212,6 +2225,7 @@ def cmd_findjobs(a, cfg):
                    "source": c["source"], "date_posted": c["posted"], "flags": "; ".join(c["flags"]),
                    "reason": p.get("reason", "")}
             added += store.add_to_queue(row)
+        merge_doubles(cfg)
         store.log("findjobs_added", count=added)
         push_queue(store)
         sync_sheet(store, quiet=True)
@@ -2220,6 +2234,7 @@ def cmd_findjobs(a, cfg):
     pulled = pull_sheet(store)
     if pulled:
         out(f"(Picked up {pulled} application(s) you added in the Google Sheet.)")
+    merge_doubles(cfg)
     try:
         listings = fetch_listings(cfg, log=out)
     except Exception as e:
@@ -3094,6 +3109,7 @@ def _prep(a, cfg):
                 job.save()
 
     ready, unreadable, skipped, renewed, needs, to_write = 0, 0, 0, 0, [], []
+    merge_doubles(cfg)
     for r in Store(cfg).queue():
         store = Store(cfg)
         if ryans(r["id"]) or store.is_applied(r["id"], r.get("url", "")):
@@ -3174,6 +3190,11 @@ def _prep(a, cfg):
         if ryans(job.id):
             let_go()
             continue
+        merge_doubles(cfg, own=job.id)  # now that its posting is read: a second row gets no resume of its own
+        if not any(x["id"] == job.id for x in Store(cfg).queue()):
+            park(job)
+            let_go()
+            continue
         try:
             res = use_prep_pointer(do_fast, cfg, Store(cfg), job)
         except Exception as e:  # noqa: BLE001
@@ -3211,6 +3232,10 @@ def _prep(a, cfg):
         overnight(cfg, f"{renewed} prepared resume(s) were older than your last resume update and were made again")
     out(f"Pass 1 (no Claude): {ready} fast resume(s) ready, {len(needs)} need custom tailoring, "
         f"{skipped} skipped (deal-breakers, closed postings, company limits), {unreadable} posting(s) to paste at apply time.")
+
+    listed = {r["id"] for r in Store(cfg).queue()}  # a job that turned out to be a second row has left
+    needs = [(jid, reason) for jid, reason in needs if jid in listed]
+    to_write = [jid for jid in to_write if jid in listed]
 
     # Claude works only for the jobs he would reach next. Without this, 40 of the first 44 custom resumes were made for
     # jobs that never came up. A number he gives himself (`prepjobs 15`) counts for the whole list.

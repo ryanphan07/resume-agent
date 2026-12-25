@@ -372,6 +372,11 @@ class Store:
         """posting_key of every skipped link that has one."""
         return {k for h in self.history() if h.get("event") == "skipped" and (k := posting_key(h.get("url", "")))}
 
+    def merged_urls(self) -> list[str]:
+        """Links of rows that left the list as a second row of one posting (doubles.py). Not skipped by Ryan: they
+        are only never offered again."""
+        return [h["url"] for h in self.history() if h.get("event") == "merged" and h.get("url")]
+
     def stored_id(self, url: str) -> str:
         """The id this link is already stored under (queue, applied list or a job folder), or ''. Ids are never
         recomputed: a link with pid=, job= or req= saved before norm_url kept those keeps the id it got then."""
