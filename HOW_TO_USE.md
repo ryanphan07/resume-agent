@@ -129,7 +129,7 @@ It takes seconds. Its `notes.md` lists the posting terms you have that this resu
   bachelor's degree or N years"), is only a warning. Years in a posting titled new grad / early career / "I" are also only a warning.
 - Check one yourself: `python -m resume_tools screen` (current job) or `screen <company>`.
 - Also skipped before any work (v8.6): postings that have **closed** (checked on the job board, the page says so, or the link now goes
-  to a job list),
+  to a job list; Workday, Oracle and Workable are asked directly since v9.65),
   companies at a **limit** (yours in `data\company_rules.md`, plus known ones shipped in
   `resume_tools\data\company_limits.md`: OpenAI 5 per 180 days, Cognition 1 per 90 days...), and new roles at a
   company where you're **already interviewing** (`skip_while_interviewing`). A prepared job is checked again when its
@@ -631,6 +631,13 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.65: closed jobs on Workday, Oracle and Workable are skipped**
+- These three sites show an almost empty page for a job that is gone, so it counted as open. Now the site itself is
+  asked. A job counts as closed only on a clear answer; otherwise the page is checked as before.
+- The first night run may skip several prepared jobs on these sites, each with the reason. A job whose form is already
+  filled is not skipped. Skipped one that is still open? `applyto <link>` brings it back.
+- Your files: nothing in `data\` changes, and no file in `jobs\` changes format.
 
 **v9.64: required fields on Ashby are outlined, and the panel lists what needs you**
 - Ashby shows a required question only by the star its label is styled with. The userscript now reads that, and

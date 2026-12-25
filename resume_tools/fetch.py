@@ -233,13 +233,27 @@ def _retry_after(r: httpx.Response, default: float) -> float:
         return default
 
 
+def _workday_api(url: str) -> str | None:
+    """The API address of a Workday posting (None = not a Workday posting's link)."""
+    locale = r"(?:[a-z]{2}-[A-Za-z]{2}/)?"
+    m = re.search(rf"https?://(([\w-]+)\.wd\d+\.myworkdayjobs\.com)/{locale}([^/?#]+)/job/([^?#]+)", url)
+    if m:
+        host, tenant, site, rest = m.groups()
+    else:  # the other host: the company is in the path, not the host name
+        m = re.search(rf"https?://(wd\d+\.myworkdaysite\.com)/{locale}recruiting/([\w-]+)/([^/?#]+)/job/([^?#]+)", url)
+        if not m:
+            return None
+        host, tenant, site, rest = m.groups()
+    rest = re.sub(r"/apply(/.*)?$", "", rest.rstrip("/"))  # the form's address: the API answers it with 406
+    return f"https://{host}/wday/cxs/{tenant}/{site}/job/{rest}"
+
+
 def _workday(url: str, c: httpx.Client) -> Posting | None:
-    m = re.search(r"https?://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+?)(?:[?#]|$)", url)
-    if not m:
+    api = _workday_api(url)
+    if not api:
         return None
-    tenant, wd, site, rest = m.groups()
-    origin = f"https://{tenant}.{wd}.myworkdayjobs.com"
-    api = f"{origin}/wday/cxs/{tenant}/{site}/job/{rest}"
+    u = urlparse(api)
+    origin, tenant = f"https://{u.netloc}", u.path.split("/")[3]
     r = c.get(api, headers={"Accept": "application/json"})
     page = ""
     if r.status_code in WORKDAY_RETRY_STATUS:
@@ -269,13 +283,20 @@ def _workday(url: str, c: httpx.Client) -> Posting | None:
 
 
 # ---------------------------------------------------------------- Oracle HCM
-def _oracle(url: str, c: httpx.Client) -> Posting | None:
+def _oracle_api(url: str) -> str | None:
+    """The API address of an Oracle posting (None = not an Oracle posting's link)."""
     m = re.search(r"https?://([\w.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/[^/]+/sites/([^/]+)/job/(\d+)", url)
     if not m:
         return None
     host, site, jid = m.groups()
-    api = (f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
-           f'?expand=all&onlyData=true&finder=ById;Id="{jid}",siteNumber={site}')
+    return (f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+            f'?expand=all&onlyData=true&finder=ById;Id="{jid}",siteNumber={site}')
+
+
+def _oracle(url: str, c: httpx.Client) -> Posting | None:
+    api = _oracle_api(url)
+    if not api:
+        return None
     r = c.get(api, headers={"Accept": "application/json"})
     r.raise_for_status()
     items = r.json().get("items", [])
@@ -460,6 +481,48 @@ def redirected_to_list(url: str, r: httpx.Response) -> bool:
     return is_list_page(final) and not asks_sign_in(r.text) and not _jsonld_posting(final, r.text)
 
 
+def _ask(c: httpx.Client, api: str) -> tuple[httpx.Response | None, dict]:
+    """A job-board API's reply and its JSON object. No reply is (None, {}); a body that isn't an object is {}."""
+    try:
+        r = c.get(api, headers={"Accept": "application/json"})
+    except httpx.HTTPError:
+        return None, {}
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    return r, data if isinstance(data, dict) else {}
+
+
+def _asked_open(url: str, c: httpx.Client) -> tuple[str, str] | None:
+    """Workday, Oracle and Workable serve an almost empty page with status 200 for a job that is gone, so their APIs
+    are asked. None = no clear answer, so the page decides: skipping an open job costs more than opening a closed one."""
+    if api := _workday_api(url):
+        r, d = _ask(c, api)
+        if r is not None and r.status_code == 429:
+            _sleep(_retry_after(r, 2.0))
+            r, d = _ask(c, api)
+        if r is None:
+            return None
+        if r.status_code == 200 and d.get("jobPostingInfo"):
+            return "open", "workday"
+        # Only the codes seen on closed jobs: a site that blocks robots answers 403 too.
+        if r.status_code in (403, 404) and d.get("errorCode") in ("S21", "S22"):
+            return "closed", "no longer on the company's Workday site"
+    elif api := _oracle_api(url):
+        r, d = _ask(c, api)
+        items = d.get("items")
+        if r is not None and r.status_code == 200 and isinstance(items, list):
+            return ("open", "oracle") if items else ("closed", "no longer on the company's Oracle site")
+    elif m := re.search(r"https?://apply\.workable\.com/([^/?#]+)/j/([^/?#]+)", url):
+        r, d = _ask(c, f"https://apply.workable.com/api/v2/accounts/{m.group(1)}/jobs/{m.group(2)}")
+        if r is not None and r.status_code == 200 and d.get("state") == "published":
+            return "open", "workable"
+        if r is not None and r.status_code == 404 and "Job not found" in r.text:
+            return "closed", "no longer on the company's Workable site"
+    return None
+
+
 def check_open(url: str) -> tuple[str, str]:
     """Is the posting still open? ('open' | 'closed' | 'unknown', why). Job-board APIs where possible, else the page."""
     try:
@@ -488,6 +551,8 @@ def check_open(url: str) -> tuple[str, str]:
                 if r.status_code == 200:
                     return "open", "lever"
                 return ("closed", "no longer on the company's Lever board") if r.status_code == 404 else ("unknown", f"lever {r.status_code}")
+            if answer := _asked_open(url, c):
+                return answer
             r = c.get(url)
             if r.status_code in (404, 410):
                 return "closed", f"the page returns {r.status_code}"
