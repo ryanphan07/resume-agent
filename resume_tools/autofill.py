@@ -201,7 +201,8 @@ PERMISSION_WORDS = frozenset(
     "permit permitted please point position posted posting proof provide related require required requirement "
     "requirements requires requiring restriction restrictions right rights role s select so sponsor sponsored "
     "sponsoring sponsorship start status such support t that the this time to transfer true type unrestricted upon us "
-    "verification verify visa we when where whether which will with without won work working would yes you your"
+    "verification verify visa we when where whether which will with without won work working would yes you your "
+    "applied commence ie maintain re retain stated"
     .split())
 # Cities abroad that a job's location may give with a code that is also a US state's: "Berlin, DE", "Toronto, CA".
 ABROAD = re.compile(r"\b(toronto|vancouver|montreal|waterloo|ottawa|london|dublin|berlin|munich|bangalore|bengaluru|"
@@ -321,11 +322,18 @@ def _yes_no(s: str) -> str:
     return m.group(1).lower() if m else ""
 
 
+# "Do you require work authorization?" asks whether he needs it: a saved "authorized: Yes" would say the opposite.
+# Some employers mean sponsorship and some a permit, so it is neither Yes nor No.
+NEEDS_IT = re.compile(r"\b(do|will|would) you\b[^?.]{0,60}\b(require|need)\b", re.I)
+
+
 def _work_rights(lab: str, key: str, prof: dict) -> str:
     if not _asks_about_us(lab, prof.get("job_company", ""), bool(prof.get("job_in_us"))):
         return ""
     rest = WITHOUT.sub(" ", lab)
     if OTHER_VISA_QUESTION.search(rest) or NEGATED.search(rest) or TWO_PART.search(rest):
+        return ""
+    if key == "authorized" and NEEDS_IT.search(rest):
         return ""
     if rest == lab:
         return prof.get(key, "")

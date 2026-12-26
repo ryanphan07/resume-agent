@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from resume_tools import autofill, cli, writer
+from resume_tools.store import Job
 from resume_tools.cli import open_job
 from resume_tools.store import Store
 
@@ -497,6 +498,47 @@ def test_a_start_date_outside_an_education_block_is_the_jobs(cfg):
 def test_harmless_words_leave_a_sponsorship_question_answered(label, answer):
     prof = {"sponsorship": "No", "job_in_us": True, "job_company": "Examplecorp"}
     assert autofill.value_for(label, prof, [], True) == answer
+
+
+PERMIT = {"authorized": "Yes", "sponsorship": "No", "job_in_us": True, "job_company": "Examplecorp"}
+
+
+@pytest.mark.parametrize("label, answer", [
+    ("Will you now or in the future require company sponsorship to retain or extend your work authorization in the "
+     "country where the job is located?", "No"),
+    ("Will you require sponsorship to maintain your work authorization?", "No"),
+    ("Will you now or in the future require Examplecorp to commence (\u201csponsor\u201d) an immigration case in order "
+     "to employ you?", "No"),
+    ("Will you require sponsorship for the location where you applied?", "No"),
+    ("Will you require sponsorship for the location stated in the job posting?", "No"),
+    ("Please indicate if you\u2019re requiring visa sponsorship now or in the future.", "No"),
+    ("Will you require visa sponsorship (ie, H-1B) now or in the future?", "No"),
+    ("Are you authorized to work in the country for which you applied?", "Yes"),
+    ("Do you have the required work authorization?", "Yes"),
+    ("Are you legally authorized to work in the United States?", "Yes"),
+    ("Do you have authorization to work in the United States without the need for sponsorship?", "Yes"),
+    ("Will you require sponsorship to maintain your authorization to work in Germany?", ""),
+    ("Will you require sponsorship to maintain your current work authorization?", ""),
+    ("Do you require work authorization?", ""),
+    ("Will you now or in the future require work authorization?", ""),
+    ("Will you require support to obtain work authorization?", ""),
+    ("Would you need work authorization to work in the United States?", ""),
+])
+def test_a_permission_question_is_answered_only_when_yes_and_no_are_clear(label, answer):
+    assert autofill.value_for(label, PERMIT, [], True) == answer
+
+
+@pytest.mark.parametrize("label", ["Do you require work authorization?",
+                                   "Will you now or in the future require work authorization?",
+                                   "Will you require support to obtain work authorization?"])
+def test_asking_whether_he_needs_a_permit_is_left_for_him(cfg, label):
+    (cfg.data_dir / "application_answers.md").write_text(
+        "- Authorized to work in the US: Yes\n- Sponsorship required: No\n", encoding="utf-8")
+    job = Job(id="a1", company="Examplecorp", role="Engineer", folder=cfg.resumes_dir / "Examplecorp",
+              location="Testville, CA")
+    field = {"id": "b1", "label": label, "type": "radio", "required": True, "options": ["Yes", "No", "Unknown"]}
+    plan = autofill.build_plan(cfg, job, [field], None, {})
+    assert plan["fills"] == [] and plan["missing"] == ["b1"]
 
 
 @pytest.mark.parametrize("when", ["following", "after"])

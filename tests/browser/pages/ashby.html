@@ -11,6 +11,8 @@
 </head>
 <body>
 <form>
+  <div class="_autofill_a1 ashby-application-form-autofill-input-root"><h4>Autofill from resume</h4><input type="file"></div>
+
   <div class="_fieldEntry_a1"><label class="_label_a1" for="full_name">Name</label><input id="full_name" name="_systemfield_name" type="text" required></div>
   <div class="_fieldEntry_a1"><label class="_label_a1" for="email">Email</label><input id="email" name="_systemfield_email" type="email" required></div>
   <div class="_fieldEntry_a1"><label class="_label_a1" for="phone">Phone Number</label><input id="phone" type="tel"></div>
@@ -18,6 +20,9 @@
   <div class="_fieldEntry_a1"><label class="_label_a1" for="resume">Resume</label><input id="resume" name="_systemfield_resume" type="file" required></div>
   <div class="_fieldEntry_a1"><label class="_label_a1" for="cover">Cover Letter</label><input id="cover" type="file"></div>
   <div class="_fieldEntry_a1"><label class="_label_a1" for="sample">Writing sample</label><input id="sample" type="file" required></div>
+
+  <div class="_fieldEntry_a1"><label class="_label_a1" for="grad">Expected graduation date</label>
+    <div class="react-datepicker-wrapper"><div class="react-datepicker__input-container"><input id="grad" type="text" autocomplete="off"></div></div></div>
 
   <div class="_fieldEntry_a1"><label class="_label_a1" for="location">Location</label>
     <div class="_inputContainer_a1"><input id="location" type="text" role="combobox" autocomplete="off"
@@ -76,6 +81,18 @@
   <button type="submit">Submit Application</button>
 </form>
 <script src="/widgets.js"></script>
-<script>wire(document);</script>
+<script>
+wire(document);
+// A stand-in for Ashby's calendar: it opens on focus, ignores blur, and closes on an Escape keydown.
+const grad = document.getElementById('grad');
+grad.addEventListener('focus', () => {
+  if (document.querySelector('.react-datepicker')) return;
+  const panel = document.createElement('div');
+  panel.className = 'react-datepicker';
+  panel.textContent = 'Pick a day';
+  grad.closest('.react-datepicker-wrapper').append(panel);
+});
+grad.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelector('.react-datepicker')?.remove(); });
+</script>
 </body>
 </html>

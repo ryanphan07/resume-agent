@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.5
+// @version      2.6
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -165,6 +165,8 @@
       const type = (el.type || el.tagName).toLowerCase();
       if (['hidden', 'submit', 'button', 'image', 'reset', 'search'].includes(type)) continue;
       if (el.closest('#ra-panel') || el.closest('[aria-hidden="true"]') && type !== 'file') continue;
+      // Ashby's "Autofill from resume" box would fill in fields itself, over the script's: it is not the Resume field.
+      if (type === 'file' && el.closest('.ashby-application-form-autofill-input-root')) continue;
       // Ashby keeps a checkbox of its own beside a pair of Yes/No buttons: the buttons are the field.
       if (type === 'checkbox' && el.tabIndex === -1 && yesNo(el.parentElement).length === 2) continue;
       if (!visible(el) && type !== 'file') continue;
@@ -258,6 +260,10 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el.dispatchEvent(new Event('blur', { bubbles: true }));
+    // Ashby's calendar ignores the blur and stays over the next questions. Only there: Escape can close a dialog.
+    if (el.closest('.react-datepicker__input-container')) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    }
   }
 
   // Tells a file the script attached from one Ryan chose.
