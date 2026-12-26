@@ -430,6 +430,9 @@ availability, demographics, and a **Learned answers** section.
   question (v9.68). A transcript is still yours to attach.
 - The outline shows even where the site's own styling hides outlines, and a required choose-one question is
   outlined as a whole, not just its first option (v9.69). Update the userscript to 2.5 to get this.
+- "Do you require work authorization?" and its variants are left for you: some employers mean sponsorship and some a
+  permit, so neither Yes nor No is safe. Ashby's "Autofill from resume" box is left empty, and its calendar is closed
+  after a date. The last two need userscript 2.6 (v9.71).
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -648,6 +651,16 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.71: no reversed work-permit answer, and Ashby's resume box and calendar**
+- "Do you require work authorization?" got "Yes" from your saved "authorized: Yes", which says you need a permit. It
+  is now left for you.
+- Sponsorship questions worded with "retain", "maintain", "commence", "applied", "stated", "you're" or "ie" are
+  answered from your saved answers instead of being left empty.
+- Ashby's "Autofill from resume" box no longer gets your resume, so Ashby doesn't fill fields over the script's. The
+  calendar Ashby opens for a date is closed again.
+- Your files: nothing in `data\` or `jobs\` changes. The userscript is now 2.6: run
+  `python -m resume_tools autofill install` and click Update or Install.
 
 **v9.70: one posting is one row on the job list**
 - A posting that is on your list twice becomes one row, and keeps the work already done for it (section 4).

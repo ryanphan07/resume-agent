@@ -264,7 +264,9 @@ ONLY = {
                    "school": "Example State University - Testville", "degree": "Bachelor's Degree", "eligible": "Yes",
                    "visa": "No", "graduating": "May - Aug 2027", "hispanic_ethnicity": "No", "race_detail": "Asian"},
     "lever": {**FULL_NAME, "location": "Testville, CA, USA", "sponsor": "No"},
-    "ashby": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No", "weekends": ""},
+    "ashby": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No", "weekends": "",
+              "grad": "May 2027",
+              "": ""},  # the "Autofill from resume" input, which has no id or name
     "workday": {**NAMES, "country": "United States", "source": "Job board", "sponsor": "No"},
 }
 # Required, and nothing saved answers it.
@@ -800,6 +802,28 @@ def test_where_he_will_work_is_answered_only_from_a_saved_line(open_form, agent,
     state = form.state()
     assert [state["from"], state["in_us"], state["move"]] == ["Otherton, California, United States", "Yes", "No"]
     assert not {"from", "in_us", "move"} & form.marked()
+
+
+# ------------------------------------------------------------------------------------------------ Ashby's own extras
+@pytest.mark.parametrize("site", ["ashby"])  # the parameter tells `agent` which job is current
+def test_ashbys_autofill_from_resume_box_is_left_alone(open_form, site):
+    form = open_form(site)
+    form.filled()
+    box = ".ashby-application-form-autofill-input-root"
+    assert form.page.eval_on_selector(f"{box} input", "el => el.files.length") == 0
+    assert outlines(form, box) == 0
+    assert form.file_text("resume") == RESUME
+
+
+@pytest.mark.parametrize("site", ["ashby"])
+def test_ashbys_calendar_is_closed_once_the_date_is_in(open_form, site):
+    form = open_form(site)
+    form.filled()
+    assert form.page.locator(".react-datepicker").count() == 0
+    assert form.page.input_value("#grad") == "May 2027" and form.state()["grad"] == "May 2027"
+    form.page.locator("#grad").focus()  # the stand-in does open, and a blur does not close it
+    form.page.locator("#grad").blur()
+    assert form.page.locator(".react-datepicker").count() == 1
 
 
 # ------------------------------------------------------------------------------------------------ graduation by typing
