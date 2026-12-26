@@ -869,6 +869,25 @@ def test_the_panel_counts_what_the_page_holds(open_form, site):
     assert counts(form) == (held, len(form.marked())), "a second fill counts what is still there"
 
 
+# As Discord's and Databricks' own style sheets do to every button on the page.
+DARK_BUTTONS = "button { background: transparent !important; color: #111 !important; border: 0 !important }"
+
+
+def test_the_panels_buttons_keep_their_look_over_the_sites_css(open_form, monkeypatch):
+    served = autofill.userscript  # an old copy of the script, so that the panel offers the install button too
+    monkeypatch.setattr(autofill, "userscript", lambda: re.sub(r"const VERSION = '[^']*'", "const VERSION = '1.0'", served()))
+    form = open_form("greenhouse", before=lambda f: f.page.add_style_tag(content=DARK_BUTTONS))
+    form.filled()
+    looks = form.page.eval_on_selector_all("#ra-panel button", """buttons => buttons.map(b => {
+        const s = getComputedStyle(b);
+        return [b.id || b.className, s.color, s.backgroundColor, s.borderTopStyle];
+    })""")
+    white, yellow, dark = "rgb(255, 255, 255)", "rgb(255, 204, 0)", "rgb(34, 34, 34)"
+    assert {name for name, *_ in looks} == {"ra-fill", "ra-hide", "ra-update", "ra-need"}
+    for name, color, background, border in looks:
+        assert (color, background, border) == (yellow if name == "ra-need" else white, dark, "solid"), name
+
+
 def test_a_click_in_the_panel_goes_to_the_field(open_form):
     form = open_form("greenhouse")
     form.filled()

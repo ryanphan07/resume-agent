@@ -109,37 +109,60 @@ def profile(cfg: Config, answers: list[tuple[str, str]] | None = None) -> dict:
     return p
 
 
+# A built-in "No" (clearance, non-compete) is safe only when the question can be read one way. It goes to a question that
+# starts by asking what he has or is bound by now, and not to one that also asks about citizenship, or turns it around.
+NOT_PLAIN = r"citizen|\bever\b|\bnot\b(?! limited)|n['’]t\b|\bnever\b|\bfree (of|from)\b|\binactive\b|\bwithout\b|\bno longer\b"
+HAS_CLEARANCE = (r"are you (currently )?an? ((current|active) )?(security )?clearance holder|"
+                 r"(do you (currently |now |presently )?(have|hold|possess)|are you (currently )?(holding|in possession of)) "
+                 r"((an?|any|active|current|valid|us|u\.s\.|government|federal|dod|doe|secret|top|ts|ts/sci|sci) )*"
+                 r"(security )?clearance")
+IS_BOUND = (r"(are you (currently |now |presently )?(still )?(subject to|bound by|a party to|party to|under|restricted by)|"
+            r"do you (currently |now |presently )?have|have you (signed|entered into))\b")
+# A label that asks about pay may mention graduates; one that asks for a month and a year wants the whole date.
+PAY = r"salary|compensation|\bpay\b|\bwages?\b"
+MONTH_AND_YEAR = r"month ?(and|&|/|,) ?year|year ?(and|&|/|,) ?month"
+# The "how do you say it" questions: pronunciation, pronounce, pronounced.
+SAY_IT = r"pronunc|pronounc"
+
 # (label pattern, profile key or literal, wordings that look alike but ask something else); first match wins. Order
 # matters (specific before general). A wrong match goes to an employer: when in doubt, leave the field for Ryan.
 RULES = [
     (r"18 years|age of 18|at least 18", "literal:Yes",
-     r"\bunder\b|younger|less than|below|months|weeks|credit|years of (\w+ ){0,2}experience"),
-    (r"security clearance|active clearance", "literal:No", r"obtain|eligib|willing|able to|level|which|what"),
-    (r"non-?compete|non-?solicit", "literal:No", r"\b(agree|sign|willing|accept)\b"),
+     r"\bunder\b|younger|less than|below|months|weeks|credit|years of (\w+ ){0,2}experience|^if\b|"
+     r"work(ing)?[ -](permits?|papers)"),
+    (r"security clearance|active clearance", "literal:No",
+     rf"^(?!{HAS_CLEARANCE})|{NOT_PLAIN}|obtain|eligib|willing|able to|level|which|what|\bget(ting)?\b|apply"),
+    (r"non-?compete|non-?solicit", "literal:No",
+     rf"^(?!{IS_BOUND})|{NOT_PLAIN}|\b(agree|sign|signing|willing|accept)\b|notice period|"
+     r"\b(concerns?|questions?|objections?|issues?|problems?|experience)\b"),
     (r"(previously|ever) (been )?(employed|worked|interned) (for|at|by|here)\b|former employee|"
      r"current or former .{0,30}employee|worked (for|at) [^?]{1,40}\bbefore\b", "previously",
-     r"\b(for|at|in) an? |government|military|applied"),
+     r"\b(for|at|in) an? |government|military|applied|"
+     # somebody he knows or a relative, not him ("the Acme family of companies" is an employer)
+     r"\b(know|anyone|anybody|someone|somebody|relatives?|related to|family members?|your (immediate )?family|"
+     r"your (spouse|partner))\b"),
     (r"how did you (first )?(hear|(learn|find out) (about|of)|find (this|us|our|out about))|how were you referred|"
      r"how you (first )?(heard|learned|found out) (about|of)|"
      r"where did you (first )?(hear|find|see|learn about)|^(referral |application |candidate )?source\b", "heard", r"\bcode\b"),
-    (r"first (and|&) last", "full_name", ""),
-    (r"\bfirst name|given name|legal first", "first_name", ""),
-    (r"\blast name|family name|surname|legal last", "last_name", ""),
-    (r"preferred (first )?name", "first_name", r"pronunc"),
-    (r"^(full )?name\b(?! of)|your name|legal name", "full_name", r"pronunc"),
+    (r"first (and|&) last", "full_name", SAY_IT),
+    (r"\bfirst name|given name|legal first", "first_name", SAY_IT),
+    (r"\blast name|family name|surname|legal last", "last_name", SAY_IT),
+    (r"preferred (first )?name", "first_name", SAY_IT),
+    (r"^(full )?name\b(?! of)|your name|legal name", "full_name", SAY_IT),
     (r"e-?mail", "email", r"experience|marketing"),
     (r"\bphone\b|telephone|\bmobile (number|phone)|^mobile\W*$", "phone", r"^country|^phone (country|code)|phone code|extension|device|type|screen|interview|"
      r"(consent|agree|opt[ -]?in|would you like|may we)\b.{0,80}(\bsms\b|text messag|\btexts?\b)"),
     (r"linkedin", "linkedin", r"experience|years"),
     (r"github", "github", r"experience|years|actions|copilot"),
-    (r"website|portfolio|personal (site|url)|other (url|link)", "website", r"experience|years|password"),
+    (r"website|portfolio|personal (site|url)|other (url|link)", "website", r"experience|years|password|\buid\b"),
     (r"sponsor|\bvisa\b", "sponsorship", ""),
     (r"authori[sz]ed|legally (able|eligible|permitted)|eligib(le|ility) to work|right to work|work authori", "authorized", r"remote"),
     (r"\bhispanic|\blatin", "hispanic", r"experience"), (r"\brace\b(?! condition)|ethnic", "race", r"experience"),
     (r"gender|\bsex\b", "gender", r"pronoun|transgender|pay gap|experience"),
     (r"veteran", "veteran", r"spouse|family|experience"),
     (r"disabilit", "disability", r"accommodat|experience|software|accessib"),
-    (r"\bgpa\b|grade point", "gpa", r"high school|major|minimum"),
+    (r"\bgpa\b|grade point", "gpa",  # the saved one is undergraduate
+     r"high school|major|minimum|(?<!under[ -])\bgraduate\b|grad school|master|doctora|ph\.?d|\bmba\b"),
     (r"^(current )?(school|university|college|institution)\b|(school|university|college|institution) (name|attended)|"
      r"name of (your |the )?(school|university|college|institution)|educational? institution|"
      r"(which|what|your|current|most recent) (school|university|college|institution)\b|"
@@ -148,16 +171,19 @@ RULES = [
     (r"^(highest |current )?degree\b|(your|highest|current) (\w+ )?degree\b|(what|which) degree\b|type of degree|"
      r"degree (type|level|pursued|earned|program|name)|level of (education|degree)|education level", "degree",
      r"^to what|degree in\b|major|discipline|high school|obtained|completed|subject|field of study|"
-     r"graduation (date|month|year)|date of graduation"),
+     r"graduation (date|month|year)|date of graduation|\bgpa\b|grade point|"
+     # asks for the date itself; "the degree you will have by your start date" still asks for the degree
+     r"(?<!by your )(?<!of your )(?<!by the )\b(start|end)(ing)? (date|month|year)\b"),
     (r"^(academic |college |university )?(major|discipline)s?\b|field of study|area of study|did you major|"
      r"(your|declared|college|academic|university|undergraduate|intended) (major|discipline)\b|"
      r"degree (major|discipline)|major ?/ ?(minor|field)|your degree in\b", "discipline",
      r"project|challenge|accomplishment|achievement|contribution|high school|gpa"),
-    (r"graduation month(?! ?(and|&|/))|month of graduation", "grad_month", r"high school"),
-    (r"graduation year|year of graduation|class of|what year.*graduat", "grad_year", r"high school"),
+    (r"graduation month(?! ?(and|&|/))|month of graduation", "grad_month", rf"high school|{MONTH_AND_YEAR}|{PAY}"),
+    (r"graduation year|year of graduation|class of|what year.*graduat", "grad_year",
+     rf"high school|{MONTH_AND_YEAR}|{PAY}"),
     (r"\bgraduation\b|\bgraduat(e|ing)\b|expected (completion|grad)|\bgrad (date|year|month)", "grad",
      r"high school|\bgraduate (student|degree|school|program|course|research|studies)|"
-     r"post-?\s?graduat|(following|after) graduation|years of[^?]{0,60}experience"),
+     rf"post-?\s?graduat|(following|after) graduation|years of[^?]{{0,60}}experience|\bgpa\b|grade point|{PAY}"),
     (r"^((your|desired|preferred|earliest|anticipated|expected|available|potential|target|possible) )*start date\b|"
      r"earliest .{0,20}(start|available)|when (can|could|would|will) you (be (able|available) to )?(start|begin|join)|"
      r"when are you (able|available) to (start|begin|join)|date .{0,20}(available|can you) (to )?(start|begin)|"
@@ -459,7 +485,7 @@ def _rule_value(lab: str, prof: dict, required: bool, answers: list[tuple[str, s
         if key == "country" and not prof.get(key):
             continue  # no US location saved: an answer saved for "Country" still counts
         if key.startswith("literal:"):
-            return key.split(":", 1)[1]
+            return _saved(lab, answers) or key.split(":", 1)[1]  # his own line beats the built-in answer
         if key in ("sponsorship", "authorized"):
             return _work_rights(lab, key, prof)
         if key == "heard":
