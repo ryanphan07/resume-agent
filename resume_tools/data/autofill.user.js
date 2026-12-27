@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.6
+// @version      2.7
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -66,8 +66,7 @@
       go.type = 'button';
       go.className = 'ra-need';
       go.textContent = n.label.length > 60 ? n.label.slice(0, 57) + '...' : n.label;
-      go.style.cssText = 'display:block;width:100%;text-align:left;margin-top:4px;padding:2px 6px;cursor:pointer;' +
-        'background:#222;color:#ffcc00;border:1px solid #555;border-radius:4px;font:inherit';
+      go.style.cssText = 'display:block;width:100%;text-align:left;margin-top:4px';
       go.onclick = () => visibleBox(n.el).scrollIntoView({ block: 'center' });
       panel.insertBefore(go, first);
     });
@@ -80,6 +79,14 @@
     }
     if (!hs) panel.querySelector('#ra-fill').onclick = () => { filled = false; run(true); };
     panel.querySelector('#ra-hide').onclick = () => { panel.remove(); panel = null; };
+    panel.querySelectorAll('button').forEach(dress);
+  }
+
+  // A site's style sheet can turn every button dark or see-through with !important; only an inline important beats it.
+  function dress(button) {
+    Object.assign(button.style, { padding: '2px 6px', cursor: 'pointer', borderRadius: '4px', font: 'inherit' });
+    [['color', button.className === 'ra-need' ? '#ffcc00' : '#fff'], ['background', '#222'], ['border', '1px solid #555']]
+      .forEach(([name, value]) => button.style.setProperty(name, value, 'important'));
   }
 
   // ---------------------------------------------------------------- reading the form

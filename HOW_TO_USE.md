@@ -433,6 +433,10 @@ availability, demographics, and a **Learned answers** section.
 - "Do you require work authorization?" and its variants are left for you: some employers mean sponsorship and some a
   permit, so neither Yes nor No is safe. Ashby's "Autofill from resume" box is left empty, and its calendar is closed
   after a date. The last two need userscript 2.6 (v9.71).
+- "No" to a security clearance or non-compete question is given only to a plain "do you have" or "are you bound by"
+  question. A line you saved for that question wins over the built-in answer, and so it does for the "at least 18"
+  question (v9.72). Questions about someone you know, how to say your name, a graduate GPA or a degree's dates are left
+  for you.
 - Note: the application email is the one in `data\application_answers.md`.
 
 **Checking forms before you open them (`formcheck`).** Greenhouse and Lever publish a form's questions, so the
@@ -651,6 +655,22 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.72: the form filler leaves questions it could answer wrong, and its buttons can be read**
+- Some questions that used to be filled, wrongly, are now left for you and outlined when required: whether you know
+  an employee (or a relative of yours is one), how to pronounce your name, a current salary that mentions graduates
+  (it got "May 2027"), a degree's start or end date, a graduate or doctoral GPA, a "Website UID", and a non-compete's
+  length or comment box.
+- "No" for a security clearance or non-compete now goes only to a plain question about what you have or are bound by.
+  One that also asks about citizenship, is about getting a clearance, is turned around ("free of", "not") or is only
+  a heading such as "Security Clearance" is left for you. So is an age question that starts with "If" or mentions a
+  work permit.
+- A line you saved for a clearance, non-compete or age question is now used instead of the built-in answer.
+- "Graduation year and month" gets "May 2027", not just "2027".
+- "Fill again", "Hide" and "install" in the panel have their own colors, which a site's styling cannot override.
+- Your files: nothing in `data\` or `jobs\` changes. Saved lines in `data\application_answers.md` about clearance,
+  non-compete or age now take effect. The userscript is now 2.7: run `python -m resume_tools autofill install` and
+  click Update.
 
 **v9.71: no reversed work-permit answer, and Ashby's resume box and calendar**
 - "Do you require work authorization?" got "Yes" from your saved "authorized: Yes", which says you need a permit. It

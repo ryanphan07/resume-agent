@@ -191,6 +191,37 @@ WORDINGS: list[tuple[str, str | None]] = [
     ("Are you not legally authorized to work in the US?", LEFT),
     # country (the phone field's)
     ("Country", "United States"), ("Country*", "United States"),
+    # real Greenhouse questions that look like one with a built-in answer and ask something else
+    ("Do you know any current or former employee or consultant of Point72 or any of its affiliates?", LEFT),
+    ('What is your current salary (AUD)? If you are a recent graduate or not currently employed full-time, please write "N/A"',
+     LEFT),
+    ("How do you pronounce your name? (e.g., 'An-na' or 'Ah-na')", LEFT),
+    ("We care about addressing everyone correctly. To help us get it right, please write out how your name is "
+     "pronounced phonetically to share with the hiring team.", LEFT),
+    ("Non-compete length (in months)", LEFT), ("Non-compete/Notice period comments", LEFT),
+    ("Current degree start date", LEFT), ("Current degree end date", LEFT), ("Website UID", LEFT),
+    ("Graduation year and month for your highest education.", GRAD),
+    # made-up wordings of the same
+    ("Do you have an active security clearance or are you a U.S. citizen?", LEFT),
+    ("This role requires a security clearance. Are you a US citizen?", LEFT),
+    ("Can you get a security clearance?", LEFT), ("Would you be comfortable applying for a security clearance?", LEFT),
+    ("Is your security clearance currently inactive?", LEFT), ("Are you free of any non-compete agreements?", LEFT),
+    ("Are you bound by any agreement (non-compete, NDA) that would not prevent you from working here?", LEFT),
+    ("If you are not at least 18 years of age, can you provide a work permit?", LEFT),
+    ("Is anyone in your family a current or former Acme employee?", LEFT),
+    # and the plain questions next to them, still answered
+    ("Are you currently subject to any non-compete or non-solicitation agreement that would impact your ability to "
+     "work at Airbnb or prevent you from accepting a job offer from Airbnb?", "No"),
+    ("Are you currently subject to any agreement with a former employer/third party (such as a non-solicitation or "
+     "non-compete agreement) that may potentially limit your ability to perform the duties of the position you are "
+     "applying for", "No"),
+    ("Do you have a security clearance?", "No"), ("Do you currently hold an active US security clearance?", "No"),
+    ("Have you ever worked for the Acme family of companies?", "No"),
+    ("Are you a current or former employee of Acme or a related company?", "No"),
+    ("Are you a current security clearance holder?", "No"), ("Have you signed a non-compete agreement?", "No"),
+    ("Month and year of graduation", GRAD),
+    ("How do you pronounce your first name?", LEFT), ("Last name pronunciation", LEFT),
+    ("What degree will you have by your start date?", DEGREE), ("Start date of your current degree", LEFT),
     # must be left blank
     ("Signature", LEFT), ("Today's date", LEFT), ("Social Security Number", LEFT), ("Date of birth", LEFT),
     ("Country of citizenship", LEFT), ("Nickname", LEFT), ("Twitter handle", LEFT), ("References", LEFT),
@@ -251,7 +282,9 @@ def test_checkbox(answers_cfg, label, ticked):
 
 @pytest.mark.parametrize("label,expected", [
     ("GPA", "3.42"), ("Undergraduate GPA", "3.42"), ("Cumulative GPA", "3.42"), ("College GPA", "3.42"),
-    ("What was your GPA at graduation?", "3.42"), ("High school GPA", LEFT), ("Major GPA", LEFT)])
+    ("What was your GPA at graduation?", "3.42"), ("High school GPA", LEFT), ("Major GPA", LEFT),
+    ("GPA (Graduate)", LEFT), ("GPA (Doctorate)", LEFT), ("Graduate GPA", LEFT), ("Master's GPA", LEFT),
+    ("What is your graduate degree GPA?", LEFT), ("What was your GPA in your graduate program?", LEFT)])
 def test_required_gpa(answers_cfg, label, expected):
     assert fill(answers_cfg, label, required=True) == expected
 
@@ -306,6 +339,18 @@ def test_dropdown(answers_cfg, label, options, expected):
 ])
 def test_choose(want, options, expected):
     assert autofill.choose(options, want) == expected
+
+
+@pytest.mark.parametrize("label,saved,expected", [
+    ("Do you have an active security clearance?", "Yes", "Yes"),
+    ("Are you at least 18 years of age?", "No", "No"),
+    ("Are you currently subject to a non-compete agreement?", "Yes", "Yes"),
+    ("Non-compete length (in months)", "6", "6"),
+    ("Do you have an active security clearance?", "leave blank", LEFT),
+])
+def test_a_saved_answer_beats_the_built_in_one(cfg, label, saved, expected):
+    (cfg.data_dir / "application_answers.md").write_text(f"{ANSWERS}- {label}: {saved}\n", encoding="utf-8")
+    assert fill(cfg, label) == expected
 
 
 def test_an_unmatched_known_answer_is_left_for_ryan(answers_cfg):
