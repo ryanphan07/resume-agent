@@ -32,7 +32,7 @@ FOR_OTHERS = re.compile(r"^\W*(for )?(experienced|senior|mid[- ]level) (hires|ca
 NO_STUDY = re.compile(r"\b(excluding|excludes?|exclusive of|not (including|counting)|do(es)? not (include|count)|beyond|outside( of)?|"
                       r"other than|post|after|non)[- ]+(your |any |of )?(intern|academic|coursework|graduat|school)", re.I)
 WISH = re.compile(r"prefer|nice[- ]to[- ]have|bonus|\ba plus\b|\bideally\b|desir", re.I)
-SCREEN_VERSION = 3  # raise it when scan() changes what it skips: saved postings are then read again (findjobs.check_postings)
+SCREEN_VERSION = 4  # raise it when scan() changes what it skips: saved postings are then read again (findjobs.check_postings)
 NEW_GRAD_TEXT = re.compile(r"new[- ]?(college )?grad|recent(ly)? grad|university grad|graduating|class of 20|early[- ]career|entry[- ]level|"
                            r"\b0\s*(-|–|to)\s*[1-3]\+? years", re.I)
 # Numbers that aren't a requirement: a maximum, the length of a degree, someone else's experience, time at the company.
@@ -48,8 +48,11 @@ DEGREE_LENGTH = re.compile(r"^\s*(college |university |bachelor'?s )?degree\b", 
 SOMEONE_ELSE = re.compile(r"\b(team averages|mentor with|manager with)\s+$", re.I)
 AFTER = re.compile(r"\bafter\s+$", re.I)
 AT_COMPANY = re.compile(r"^\s*(of )?(working |service )?(here|with us|with the company|at the company|at our company)\b", re.I)
+# "ideally" after the years, with words still to come, describes the field: "5+ years, ideally in robotics".
+FIELD_IDEALLY = re.compile(r"\bideally\b(?=\W*\w)", re.I)
+BSC = r"\bB\.?(?:Sc|Eng|Tech)\b"  # BSc, B.Sc, BEng, B.Eng, BTech, B.Tech
 # A bachelor's degree offered instead of the years: "bachelor's ... or N years", "N years ... or a bachelor's".
-BACH = r"(?:\bbachelor(?:'?s)?|\bB\.?S\b|\bB\.S\.|\bB\.?A\b|\bundergraduate degree)"
+BACH = rf"(?:{BSC}|\bbachelor(?:'?s)?|\bB\.?S\b|\bB\.S\.|\bB\.?A\b|\bundergraduate degree)"
 DEGREE_OR = re.compile(rf"{BACH}(?P<between>[^;]{{0,80}}?)\bor\s+(?:(?:have|has|a|an|minimum of|at least)\s+)*$", re.I)
 OR_DEGREE = re.compile(rf"\bor\s+(?:(?:a|an|the|relevant|related)\s+)*{BACH}", re.I)
 # "a BA or BS", "a master's or bachelor's": that "or" picks between degrees, not between a degree and the years.
@@ -59,7 +62,7 @@ COMPANY = re.compile(r"\b(since|founded|history|our|we|we've|we have|vest(s|ed|i
 NOT_REQUIREMENT = re.compile(r"\b(over|more than|for|since|founded|history|our|we've|we have)\b.{0,25}$", re.I)
 
 ADV_DEGREE = re.compile(r"master'?s|\bM\.S\.|\bMS (degree|in)\b|\bMS ?/ ?Ph\.?D|\bMS or Ph\.?D|\bPh\.? ?D\b|doctora", re.I)
-BACHELOR = re.compile(r"bachelor|\bB\.?S\b|\bB\.S\.|\bB\.?A\b|\bBS/|undergrad|or equivalent", re.I)
+BACHELOR = re.compile(rf"{BSC}|bachelor|\bB\.?S\b|\bB\.S\.|\bB\.?A\b|\bBS/|undergrad|or equivalent", re.I)
 REQUIRED_WORD = re.compile(r"\brequire|\bmust\b|\bminimum\b|\bneed\b", re.I)
 DEGREE_SOFT = re.compile(r"encourag|welcome|prefer|\bplus\b|bonus|nice|ideal|desir|or equivalent|or related experience", re.I)
 
@@ -197,6 +200,7 @@ def _not_a_requirement(before: str, tail: str, asked: bool = False) -> bool:
 
 def _wish(before: str, after: str) -> bool:
     """These years themselves are only wished for: not "2+ years of experience, with 5 years preferred"."""
+    after = FIELD_IDEALLY.sub("", after)
     own = re.split(r"[,;(]", after, maxsplit=1)
     rest = re.match(r"\s*(?:strongly |highly )?(?:preferred|desired|ideally|a plus|nice)", own[1], re.I) if len(own) > 1 else None
     return bool(WISH.search(re.split(r"[,;]", before)[-1]) or WISH.search(own[0]) or rest)
