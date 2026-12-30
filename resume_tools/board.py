@@ -440,8 +440,11 @@ class Board:
                                  "userscript.json", "whoishiring.json", "replies")]
         files += [d / "application_answers.md", d / "company_rules.md", self._cfg_path()]
         times = [_mtime(p) for p in files]
-        with os.scandir(self.cfg.resumes_dir) as it:
-            times += [_mtime(os.path.join(e.path, "job.json")) for e in it]
+        try:
+            with os.scandir(self.cfg.resumes_dir) as it:
+                times += [_mtime(os.path.join(e.path, "job.json")) for e in it]
+        except OSError:
+            pass  # no folder yet, or it can't be read right now: jobs() shows none then
         seen = [self.bumps, date.today().isoformat(), datetime.now().hour, times]
         return hashlib.sha1(json.dumps(seen).encode()).hexdigest()[:16]
 
@@ -1373,6 +1376,13 @@ class Board:
         store = Store(self.cfg)
         job = store.find_job(jid)
         mine = self.apply.get("id") == jid
+        if job and job.status == "applied":  # reported twice, or recorded somewhere else: never written or counted again
+            if mine:
+                with self.turn:
+                    self.apply = {}
+                    self.toast(f"{job.company} was already recorded.")
+                    self.next_one()
+            return
         try:
             if not job or not added.known(job.company):
                 raise Refuse("Nothing was recorded: this job has no company name yet.")
@@ -1429,7 +1439,11 @@ class Board:
             self.session = {"on": True, "mode": mode, "goal": goal, "done": 0, "skipped": 0, "ids": ids, "passed": set()}
             cur = Store(self.cfg).current()
             if mode == "best" and cur:  # finish the open one first
-                self.get_ready(cur.id)
+                try:
+                    self.get_ready(cur.id)
+                except Refuse:
+                    self.session["on"] = False
+                    raise
             else:
                 self.next_one()
             if not self.session["on"]:

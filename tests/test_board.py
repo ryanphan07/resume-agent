@@ -3,16 +3,18 @@ opened form to a recorded application. No browser, no Claude; steps that would s
 
 import json
 import re
+import shutil
 import threading
 import time
 import tomllib
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from resume_tools import autofill, board, chats, cli, prepare, story
+from resume_tools import autofill, board, chats, cli, prepare, similar, story
 from resume_tools import interview as I
 from resume_tools.board import Refuse
 from resume_tools.data import load_config
@@ -184,6 +186,54 @@ def test_from_start_to_recorded_to_the_next_form(b):
     assert b.apply["id"] == second and b.apply["stage"] == "ready" and b.session["done"] == 1
     b.heard({"type": "submitted", "url": ASHBY.format("acme", 1)})  # the thank-you page loaded again
     assert len(Store(b.cfg).applied()) == 1
+
+
+def test_a_submission_reported_twice_is_written_and_counted_once(b):
+    first, second = listed(b.cfg, "Acme", "Beta")
+    b.act_start({"mode": "best", "goal": 5})
+    b.tasks[-1].end(state="ok")
+    waiting = []
+    b.record = lambda jid, how: waiting.append((jid, how))  # both arrive before the first is written
+    for _ in range(2):
+        b.heard({"type": "submitted", "url": ASHBY.format("acme", 1) + "/application"})
+    for jid, how in waiting:
+        b.write_down(jid, how)
+    assert len(waiting) == 2 and b.session["done"] == 1 and b.apply["id"] == second
+    assert sum(t["text"].startswith("Recorded Acme") for t in b.toasts) == 1
+    history = (b.cfg.jobs_dir / "history.jsonl").read_text(encoding="utf-8")
+    assert sum(json.loads(line)["event"] == "applied" for line in history.splitlines()) == 1
+
+
+def test_a_job_recorded_somewhere_else_is_closed_but_not_counted(b):
+    first, second = listed(b.cfg, "Acme", "Beta")
+    b.act_start({"mode": "best", "goal": 5})
+    b.tasks[-1].end(state="ok")
+    store = Store(b.cfg)
+    cli.record_applied(b.cfg, store, cli.load_project(b.cfg), store.find_job(first), send=False)  # typed /done
+    b.write_down(first, "recorded in the board")
+    assert b.session["done"] == 0 and b.apply["id"] == second
+    assert any(t["text"] == "Acme was already recorded." for t in b.toasts)
+
+
+def test_a_session_that_cannot_start_is_not_left_on(b, monkeypatch):
+    jid = listed(b.cfg, "Acme")[0]
+    b.make_current(jid)
+    monkeypatch.setattr(b, "start_filler", lambda: False)
+    with pytest.raises(Refuse, match="kitpilot is open"):
+        b.act_start({"mode": "best"})
+    assert b.session["on"] is False
+
+
+def test_a_missing_resumes_folder_does_not_break_the_page(b):
+    shutil.rmtree(b.cfg.resumes_dir)
+    assert b.version() and b.jobs() == {}
+
+
+def test_the_build_tool_is_not_read_as_a_skill():
+    pf = SimpleNamespace(bank="", corpus="")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(similar, "vocabulary", lambda bank: ["Make", "CMake", "Python"])
+        assert cli.skill_terms(pf)[0] == ["CMake", "Python"]
 
 
 def test_a_submission_that_matches_no_job_is_not_recorded(b):
@@ -788,7 +838,6 @@ def test_opening_a_job_does_not_end_the_preparing_of_the_others(b):
 
 # ---------------------------------------------------------------- the changed resume, and the clone the board is changed in
 def test_publishing_one_job_keeps_the_good_pdf_when_the_new_one_fails(b, monkeypatch, capsys):
-    from types import SimpleNamespace
     jid, sent = listed(b.cfg, "Zeta", "Yotta")
     job = Store(b.cfg).find_job(jid)
     job.tex.write_text("new", encoding="utf-8")
@@ -813,6 +862,26 @@ def test_publishing_one_job_keeps_the_good_pdf_when_the_new_one_fails(b, monkeyp
     applied(b.cfg, sent, "Yotta")
     with pytest.raises(SystemExit, match="already sent"):
         cli.main(["flow", "publish", "--job", sent])
+
+
+def test_a_cover_letter_goes_to_the_named_job_not_the_open_one(b, monkeypatch, tmp_path):
+    named, opened, sent = listed(b.cfg, "Zeta", "Yotta", "Xenon")
+    b.make_current(opened)
+    letter = tmp_path / "letter.txt"
+    letter.write_text("Dear team", encoding="utf-8")
+    written = []
+
+    def publish(cfg, job, body):
+        written.append((job.id, body))
+        return SimpleNamespace(ok=True, render=lambda: "report")
+    monkeypatch.setattr(cli, "load_config", lambda *a: b.cfg)
+    monkeypatch.setattr(cli, "publish_cover", publish)
+    cli.main(["flow", "cover", str(letter), "--job", named])
+    assert written == [(named, "Dear team")] and Store(b.cfg).current().id == opened
+    applied(b.cfg, sent, "Xenon")
+    with pytest.raises(SystemExit, match="already sent"):
+        cli.main(["flow", "cover", str(letter), "--job", sent])
+    assert len(written) == 1
 
 
 def test_the_workshop_is_a_clean_clone_with_a_no_reply_address(tmp_path):
