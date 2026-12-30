@@ -112,6 +112,12 @@ class Config:
     availability: list[str] = field(default_factory=lambda: ["Mon-Fri 13:00-17:00"])  # interview windows to offer
     timezone_label: str = "PT"
     discover_startups: bool = True      # weekly: find job boards of hiring YC startups in California
+    board_port: int = 8767              # the Apply board's address: http://127.0.0.1:8767
+    chat_model: str = "sonnet"          # the board's chat about one application
+    consult_model: str = "opus"         # its chat about the whole job search
+    board_model: str = "opus"           # its chat that changes the board's own code
+    fact_model: str = "sonnet"          # adds one new fact to the bank from the board
+    gemini_account: str = ""            # the Google account Gemini opens with (e.g. a school one); empty = the default
 
 
 def _expand(v: str) -> Path:

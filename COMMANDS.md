@@ -10,12 +10,12 @@ call; **yes** = more usage.
 
 | When | What happens | Claude |
 |---|---|---|
-| 2 AM nightly (PC on, logged in) | Refills the job list if low; for every queued job: reads the posting, skips deal-breakers, builds the fast resume; writes form answers and cover letters when the form needs them; custom-tailors up to `night_custom` (10) jobs | none, small, and yes |
-| 2 AM nightly, first | Sweeps company job boards and career sites for new roles (once a day) | none |
+| Nightly (PC on, logged in; 2 AM unless you moved the task) | Refills the job list if low; for every queued job: reads the posting, skips deal-breakers, builds the fast resume; writes form answers and cover letters when the form needs them; custom-tailors up to `night_custom` (10) jobs | none, small, and yes |
+| Nightly, first | Sweeps company job boards and career sites for new roles (once a day) | none |
 | Hourly (PC can be off; was daily before v9.0) | The Sheet's script reads job emails forwarded to the Sheet's Google account and updates statuses; it also copies job links from LinkedIn / Handshake / Berkeley alert emails into the Sheet's Job Alerts tab | none |
 | Every hour (PC on) | Strong matches posted in the last day jump to the front of the job list, get their fast resume, and ping your phone; top-choice postings under `priority_days` (3) old jump the line too; company boards are swept every 3 hours and YC startup boards are found weekly; recruiter emails that need an answer get a reply draft in `jobs\replies` | none (small per reply draft) |
 | Every hour (PC can be off) | The Sheet's script checks Gmail; an email about a screen, interview, OA, or offer goes to the Replies tab and pings your phone | none |
-| 2 AM nightly, after tailoring | Interview brief for every application that just reached an interview stage (Technical / Final rounds include web research on the company); refreshes your writing style after 5 edited answers | small per brief |
+| Nightly, after tailoring | Interview brief for every application that just reached an interview stage (Technical / Final rounds include web research on the company); refreshes your writing style after 5 edited answers | small per brief |
 | As you apply | When you edit a drafted answer in the form before submitting, the final text is saved so drafts learn your voice | none |
 | Gmail (both inboxes) | A filter stars application emails from ATS senders (Greenhouse, Lever, Ashby, Workday...) and application subjects, marks them important, and leaves them unread | none |
 
@@ -25,7 +25,8 @@ call; **yes** = more usage.
 |---|---|---|
 | `checkinbox` | Runs the inbox check now and prints status changes; the local model sorts unclear emails; lists what's left for you. `checkinbox --days 30` looks further back | none |
 | `autofillinstall` | One time: install the userscript that fills Greenhouse / Lever / Ashby / Workday (beta) forms (needs Tampermonkey in Edge) | none |
-| `kitpilot` | Main loop: for each job, gets the resume ready and opens the form already filled (Greenhouse, Lever, Ashby; Workday after you sign in). You review and click Submit; it records it and opens the next job. Other sites open with `APPLY_KIT.md` for you to fill | none for fast jobs and ordinary fields; small for written answers; yes for custom |
+| `applyboard` | Opens the Apply board, a page on your PC for everything below: apply, tracker, interviews, messages, answers, numbers, tools. Its desktop icon does the same. `applyboard --no-open` starts it without a browser tab | as each button says |
+| `kitpilot` | The same loop in the terminal: for each job, gets the resume ready and opens the form already filled (Greenhouse, Lever, Ashby; Workday after you sign in). You review and click Submit; it records it and opens the next job. Other sites open with `APPLY_KIT.md` for you to fill | none for fast jobs and ordinary fields; small for written answers; yes for custom |
 | `kitpilot 5` | Same, stop after 5 applications | |
 | `kitpilot fast` | Never use Claude this run (fast resumes only, no written answers) | none |
 | `kitpilot custom` / `kitpilot deep` | Custom-tailor every job this run / with Opus at high effort | yes |
@@ -103,6 +104,7 @@ Withdrawn, No Response.
 | `followups` | Applications quiet 7-21 days (top choices first) and what to do; everything in interviews | none |
 | `thankyou <Company> "notes"` | Thank-you emails after an interview, from your notes | small |
 | `negotiate <Company> "offer details"` | Negotiation plan against the posted pay range, call script, email | small (Opus) |
+| `python -m resume_tools flow publish --job <id>` | Checks a resume you or a chat edited and replaces its PDF only when it passes (`flow cover <file> --job <id>` for a letter). Works for any prepared job that is not sent yet | none |
 | `python -m resume_tools write --clipboard` | Answers the question(s) on your clipboard for the current job | small |
 | `python -m resume_tools write --question "..."` | Answers a typed question (repeatable) | small |
 | `python -m resume_tools write --cover` | Writes a cover letter for the current job | small |
@@ -180,5 +182,9 @@ Withdrawn, No Response.
 | `use_sweeps`, `sweep_minutes` | true, 8 | include company-board finds in refills; sweep time limit |
 | `auto_referral` | true | night job drafts referral messages for big-tech jobs it custom-tailors |
 | `reuse_custom`, `reuse_min_overlap` | true, 0.8 | reuse a custom resume for a near-identical posting (no Claude) |
+| `board_port` | 8767 | the Apply board's address on this PC |
+| `chat_model`, `consult_model`, `board_model` | sonnet, opus, opus | the model of the board's chats: about one application, the whole search, the board's own code |
+| `fact_model` | sonnet | the model that adds one new fact to the bank from the board |
+| `gemini_account` | empty | the Google account the board opens Gemini with (a school account has Neon) |
 | `daily_goal` | 15 | kitpilot shows today's applications against this (0 = off) |
 | `job_sources`, `more_job_sources` | Simplify + vanshb03 lists | where jobs come from |
