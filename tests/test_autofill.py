@@ -132,6 +132,7 @@ WORDINGS: list[tuple[str, str | None]] = [
     ("Do you have a degree in a related field of study?", LEFT),
     ("Graduation date", GRAD), ("Expected graduation date", GRAD), ("When do you expect to graduate?", GRAD),
     ("Expected graduation month and year", GRAD), ("Graduation month", "May"), ("Graduation year", "2027"),
+    ("What year did you graduate from your most recent degree program?", "2027"),  # the year, not the degree
     ("What year will you graduate?", "2027"), ("Will you graduate before June 2027?", LEFT),
     ("Have you graduated?", LEFT), ("Are you a graduate student?", LEFT), ("High school graduation year", LEFT),
     # GPA (the field is optional here; required GPA fields are tested below)

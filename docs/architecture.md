@@ -28,6 +28,12 @@ an action from a fixed list, never a command. It never clicks Submit and never s
 It is started through [apply_board.py](../tools/apply_board.py), because an update waits until no `resume_tools`
 process runs. After an update the board says so and offers a restart.
 
+What was done for an application and what is left is worked out by [story.py](../resume_tools/story.py) from the job's
+folder, without a model. The chats are in [chats.py](../resume_tools/chats.py): the board writes a background file and starts
+Claude Code with it, with no rights beyond the project's own settings. Text for Gemini goes to the clipboard, without
+contact or demographic answers, and Ryan pastes it: nothing here works in Google's page or sends it anything. The board's own code is
+changed in a second clone without personal files, through a pull request.
+
 ## When Claude's usage limit is reached
 
 Claude Code says so, and the run does not retry against it. `kitpilot` and `autopilot` carry on with fast resumes,

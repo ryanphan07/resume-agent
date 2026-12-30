@@ -41,7 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import added, people, prepare
+from . import added, chats, people, prepare, story
 from .data import ROOT, Config, load_config, load_project, parse_rules, same_company
 from .sheet import STATUSES, Sheet, SheetError
 from .store import Job, Store, effective_score, job_id, posting_key, write_atomic
@@ -242,6 +242,11 @@ SETTINGS = {
     "custom_model": ("Model for top choices", ["opus", "sonnet"], "Resumes"),
     "gap_model": ("Model for resumes that miss skills", ["opus", "sonnet"], "Resumes"),
     "night_custom": ("Tailored resumes a night", "int", "Resumes"),
+    "chat_model": ("Chat about one application", ["sonnet", "opus"], "AI models"),
+    "consult_model": ("Career advice chat", ["opus", "sonnet"], "AI models"),
+    "board_model": ("Chat that changes this board", ["opus", "sonnet"], "AI models"),
+    "fact_model": ("Adding a fact to your bank", ["sonnet", "opus"], "AI models"),
+    "gemini_account": ("Google account for Gemini (the school one has Neon)", "text", "AI models"),
     "night_ahead": ("Claude works for this many jobs at the front (0 = all)", "int", "Resumes"),
     "reuse_custom": ("Reuse a tailored resume for a nearly identical posting", "bool", "Resumes"),
     "auto_referral": ("Draft referral messages for top choices at night", "bool", "Resumes"),
@@ -256,6 +261,21 @@ SETTINGS = {
     "auto_interviewprep": ("Write prep guides by itself", "bool", "Interviews"),
     "practice_push": ("Send two practice problems to your phone each morning", "bool", "Interviews"),
 }
+
+
+# Which AI does what, as the Tools tab shows it: (the work, who does it, why). {name} is a setting's value.
+MODELS = [
+    ("Finding, scoring and sorting jobs, most resumes, all checks, filling forms", "Scripts on this PC", "Free and instant. No AI is needed for it"),
+    ("Reading job emails, checking postings for deal-breakers", "The model on this PC", "Free and private, so it can run every hour. It uses no plan"),
+    ("Written answers, cover letters, referral and recruiter messages", "Claude Sonnet", "One short call each. Good writing at half the price of Opus"),
+    ("Tailoring for your top choices", "Claude {custom_model}", "Few and important, so the stronger model plans the edits and Sonnet reviews them"),
+    ("Tailoring when a resume misses skills", "Claude {gap_model}", "Many of these, so the cheaper one"),
+    ("Changing one application with you", "Claude {chat_model}", "It can edit the files. Small edits, checked by script"),
+    ("Talking over an application or your search for a long time", "Gemini, school account, Neon", "Uses none of your Claude plan. Google does not train on chats of a school account"),
+    ("Career advice that needs your files or the web", "Claude {consult_model}", "It reads your bank, tracker and stats by itself"),
+    ("Changing this board", "Claude {board_model}", "Longer code work"),
+    ("General questions with nothing private in them", "Gemini, personal account (AI Plus)", "A second free allowance with longer chats. Google may use these chats, so no resumes there"),
+]
 
 
 def _toml(v) -> str:
@@ -326,6 +346,8 @@ class Board:
         self._facts: dict[str, list] = _json(cfg.jobs_dir / "board_facts.json", {})  # job id -> [files' times, facts]
         self._terms: tuple = (None, None)
         self._gaps: tuple[str, dict] = ("", {})
+        self._pictures: dict[tuple, list[bytes]] = {}  # (PDF, its time) -> its pages as PNG
+        self._drawing = threading.Lock()
         self._last_seen = time.time()
         self._records: queue.Queue = queue.Queue()
         self._sending = threading.Lock()
@@ -817,7 +839,9 @@ class Board:
                        for r in parse_rules(_read(cfg.data_dir / "company_rules.md"))],
              "runs": {"hour": _mtime(j / "fresh.log"), "night": _mtime(j / "prep.log")},
              "tools": [{"name": k, "title": t, "about": d, "claude": c, "group": g} for k, (t, d, _, c, g) in TOOLS.items()],
-             "startup": startup_link().exists() if os.name == "nt" else False, "goal_low": len(rows) < cfg.queue_low}
+             "models": [{"work": w, "who": who.format(**{k: str(getattr(cfg, k)).capitalize() for k in ("custom_model", "gap_model", "chat_model", "consult_model", "board_model")}),
+                         "why": why} for w, who, why in MODELS],
+             "gemini": cfg.gemini_account, "startup": startup_link().exists() if os.name == "nt" else False, "goal_low": len(rows) < cfg.queue_low}
         name = re.sub(r"\s*\(.*$", "", next((a["a"] for a in s["answers"] if a["q"].lower() in ("name", "full name")), ""))
         s["plan"] = people.plan(rows, s["apps"], s["contacts"], name)
         s["startups"], s["fair"] = self.startups(rows, s["apps"], s["contacts"]), self.fair(rows, s["apps"], s["contacts"])
@@ -841,7 +865,7 @@ class Board:
         """One job in full: posting, checks, answers for its form, everything written for it."""
         from . import contacts as C
         from . import formcheck
-        from .autofill import build_plan
+        from .autofill import STATE, build_plan
         from .cli import match_answer, outdated_resume, saved_answers
         from .handshake import alumni_at
         from .screen import pay_range
@@ -863,7 +887,7 @@ class Board:
         if not job:
             return out
         f = job.folder
-        posting = _read(f / "posting.md")
+        posting, live = _read(f / "posting.md"), self.apply if self.apply.get("id") == jid else {}
         out.update(posting=posting, pay=pay_range(posting) if posting else "", resume=job.pdf.exists(), cover=job.cover_pdf.exists(),
                    resume_name=job.pdf.name, resume_path=str(job.pdf), cover_path=str(job.cover_pdf), mode=job.mode, base=job.base,
                    skills=self._skills(job), sent=_json(f / "sent_answers.json", {}), old=outdated_resume(cfg, job), notes=job.notes, step=job.next_step,
@@ -895,7 +919,44 @@ class Board:
                 if line.startswith("- "):
                     out["form"].append({"q": line[2:], "a": match_answer(line, answers), "required": True, "draft": False})
             out["unreadable"] = saved.get("unreadable", "")
+        put = STATE.given.get(jid) if live.get("stage") == "filled" else None
+        if put:  # what the filler really put on the page, and what it left
+            asked = {x["q"]: x for x in out["form"]}
+            out["form"] = [{"q": q, "a": a, "required": asked.get(q, {}).get("required", False), "draft": asked.get(q, {}).get("draft", False)}
+                           for q, a in put.items()] + [x for q, x in asked.items() if q not in put]
+        notes = _read(f / "notes.md")
+        out.update(checked=out["resume"] and "resume" in job.steps, fills=fills_itself(job.url), resume_time=_mtime(job.pdf), cover_time=_mtime(job.cover_pdf),
+                   pages=self.pages(job.pdf), cover_pages=self.pages(job.cover_pdf))
+        out["story"] = story.tell(out, notes, next((a for a in self.applications() if a["id"] == jid), None) if done else None, live)
         return out
+
+    def pages(self, pdf: Path) -> int:
+        return len(self.pictures(pdf)) if pdf.exists() else 0
+
+    def pictures(self, pdf: Path) -> list[bytes]:
+        """Each page of a PDF as a PNG: a picture shows at once and stays put while the page around it changes."""
+        key = (str(pdf), _mtime(pdf))
+        if key not in self._pictures:
+            pages: list[bytes] = []
+            try:
+                import io
+
+                import pypdfium2
+                with self._drawing:  # pdfium works for one thread at a time
+                    doc = pypdfium2.PdfDocument(pdf.read_bytes())
+                    try:
+                        for i in range(min(len(doc), 3)):
+                            buf = io.BytesIO()
+                            doc[i].render(scale=1.9).to_pil().convert("L").save(buf, "PNG", compress_level=2)
+                            pages.append(buf.getvalue())
+                    finally:
+                        doc.close()
+            except Exception:  # noqa: BLE001 - no picture: the page links the PDF instead
+                pages = []
+            while len(self._pictures) > 40:
+                self._pictures.pop(next(iter(self._pictures)))
+            self._pictures[key] = pages
+        return self._pictures[key]
 
     def _skills(self, job: Job) -> dict:
         self.facts([job])
@@ -931,6 +992,37 @@ class Board:
         job = self.jobs().get(jid)
         p = {"resume": job.pdf, "cover": job.cover_pdf}.get(which) if job else None
         return self._inside(str(p)) if p else None
+
+    # ---------------- chats
+    def chat_text(self, who: str, kind: str, jid: str = "", wish: str = "") -> str:
+        """The background a chat starts with (chats.py)."""
+        if kind == "job":
+            view, job = self.job_view(jid), self.jobs().get(jid)
+            if not job:
+                raise Refuse("That job has no folder yet. Press Prepare or Apply first.")
+            resume, notes = self._pdf_text(job.pdf), _read(job.folder / "notes.md")
+            return (chats.job_for_gemini(view, resume, notes) if who == "gemini" else
+                    chats.job_for_claude(view, resume, notes, job.folder, job.tex, wish))
+        if kind == "consult":
+            s = self.state()
+            return (chats.consult_for_gemini(s, {k: self._pdf_text(self.cfg.data_dir / f"ryan_resume_{k}.pdf") for k in ("SWE", "data", "AI")}) if who == "gemini" else
+                    chats.consult_for_claude(s, self.cfg.data_dir))
+        raise Refuse("There is no such chat.")
+
+    def _pdf_text(self, pdf: Path) -> str:
+        if not pdf.exists():
+            return ""
+        import pdfplumber
+        try:
+            with self._drawing, pdfplumber.open(str(pdf)) as doc:
+                return "\n".join((pg.extract_text() or "") for pg in doc.pages)
+        except Exception:  # noqa: BLE001 - a PDF that can't be read: the chat still opens, without its text
+            return ""
+
+    def gemini(self, kind: str, jid: str = "") -> dict:
+        """What Ryan pastes into Gemini, and the page to paste it in. No program types there: Google's terms forbid it."""
+        who = self.cfg.gemini_account.strip()
+        return {"text": self.chat_text("gemini", kind, jid), "url": "https://gemini.google.com/app" + (f"?authuser={quote(who)}" if who else ""), "account": who}
 
     # ---------------- background work
     def run(self, name: str, title: str, argv: list[str], data: dict | None = None, jid: str = "", opens: bool = False, done=None) -> Task:
@@ -1231,7 +1323,7 @@ class Board:
         if kind == "filled":
             if job and self.apply.get("id") == job.id:
                 with self.turn:
-                    self.apply.update(stage="filled", missing=ev.get("missing") or 0)
+                    self.apply.update(stage="filled", missing=ev.get("missing") or 0, filled=time.time())
                 self.bump()
         elif kind == "submitted":
             if not job:
@@ -1626,7 +1718,7 @@ class Board:
             self.open(url)
             return ""
         job = self._known_job(d)
-        self.open({"folder": job.folder, "resume": job.pdf, "form": job.url}.get(what) or job.url)
+        self.open({"folder": job.folder, "resume": job.pdf, "cover": job.cover_pdf, "form": job.url}.get(what) or job.url)
         return ""
 
     def act_block(self, d: dict) -> str:
@@ -1996,9 +2088,12 @@ class Board:
         kind = SETTINGS[key][1]
         ok = {"bool": lambda: isinstance(v, bool), "int": lambda: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1000,
               "float": lambda: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1000,
+              "text": lambda: isinstance(v, str) and len(v) <= 200 and "\n" not in v,
               "list": lambda: isinstance(v, list) and all(isinstance(x, str) and x.strip() and "\n" not in x for x in v)}
         if not (v in kind if isinstance(kind, list) else ok[kind]()):
             raise Refuse("That value does not fit this setting.")
+        if key == "gemini_account" and v.strip() and not re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", v.strip()):
+            raise Refuse("Write the account's email address, or leave it empty.")
         if key == "availability":
             from .replies import parse_availability
             if unread := parse_availability(v)[1]:
@@ -2041,9 +2136,28 @@ class Board:
         self.window("Add to my experience bank", ["update-resume", text])
         return "Claude opens in a new window and asks before it changes anything."
 
-    def act_claude(self, d: dict) -> str:
-        self.window("Claude, in the resume-agent folder", ["talk"])
-        return "Claude Code opens in a new window. It knows your bank, your jobs and the commands."
+    def act_chat(self, d: dict) -> str:
+        """Claude in a window of its own, with the background of this job, of the whole search, or of the board."""
+        kind = d.get("kind")
+        if kind not in chats.KINDS:
+            raise Refuse("There is no such chat.")
+        if not shutil.which("claude"):
+            raise Refuse("Claude Code is not on this PC's PATH.")
+        if kind == "board":
+            self.window("Chat about the Apply board", ["chat", "board"])
+            return "Claude opens in a new window. Ask how something works, or say what should change."
+        if kind == "consult":
+            chats.background(self.cfg, "consult", self.chat_text("claude", "consult"))
+            self.window("Career advice", ["chat", "consult"])
+            return "Claude opens in a new window and has your numbers, your applications and your list."
+        wish = _text(d, "text", 20_000)
+        job = self._known_job(d)
+        text = self.chat_text("claude", "job", job.id, wish)
+        if job.tex.exists() and not Store(self.cfg).is_applied(job.id):
+            shutil.copy2(job.tex, job.folder / "resume_before_chat.tex")
+        chats.background(self.cfg, job.id, text)
+        self.window(f"{job.company}: {job.role}", ["chat", "wish" if wish else "job", job.id])
+        return "Claude opens in a new window and makes the changes with you." if wish else "Claude opens in a new window and knows this application."
 
     def act_install_filler(self, d: dict) -> str:
         if not self.start_filler() or self.filler != "on":
@@ -2090,7 +2204,7 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", headers.pop("Cache_Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in headers.items():
@@ -2149,11 +2263,17 @@ class Page(BaseHTTPRequestHandler):
                 return self._send(200, self.board.state())
             if u.path == "/api/job":
                 return self._send(200, {"ok": True, **self.board.job_view(q.get("id", ""))})
+            if u.path == "/api/gemini":
+                return self._send(200, {"ok": True, **self.board.gemini(q.get("kind", ""), q.get("id", ""))})
             if u.path == "/api/doc":
                 return self._send(200, {"ok": True, **self.board.doc(q.get("kind", ""), q.get("n", ""))})
             if u.path == "/file/applications.csv":
                 return self._send(200, _read(self.board.cfg.jobs_dir / "applied.csv", 10**7).encode("utf-8-sig"), "text/csv; charset=utf-8",
                                   Content_Disposition="attachment; filename=applications.csv")
+            m = re.fullmatch(r"/file/([0-9a-f]{4,40})/(resume|cover)-([1-3])\.png", u.path)
+            p = self.board.pdf(m[1], m[2]) if m else None
+            if p and len(shots := self.board.pictures(p)) >= int(m[3]):
+                return self._send(200, shots[int(m[3]) - 1], "image/png", Cache_Control="private, max-age=86400")  # its address has the PDF's time
             m = re.fullmatch(r"/file/([0-9a-f]{4,40})/(resume|cover)\.pdf", u.path)
             p = self.board.pdf(m[1], m[2]) if m else None
             if p:
@@ -2287,17 +2407,28 @@ def talk_window(cfg: Config, packed: str) -> None:
                 cli.run_form_session(cfg, argparse.Namespace(form_model="sonnet", form_effort="low"), claude, job, env, True)
                 return
             print("Claude Code isn't on PATH." if job else "That job is gone.")
-        elif argv[0] == "talk" and claude:
-            subprocess.call([claude], cwd=ROOT, env=env)
+        elif argv[0] == "chat" and claude:
+            kind = argv[1]
+            where, model = ROOT, {"board": cfg.board_model, "consult": cfg.consult_model}.get(kind, cfg.chat_model)
+            if kind == "board":
+                where = chats.workshop()
+                about = chats.background(cfg, "board", chats.board_for_claude(ROOT, where, cfg.board_port))
+            else:
+                about = cfg.jobs_dir / "chats" / f"{'consult' if kind == 'consult' else argv[2]}.md"
+            subprocess.call([claude, "--model", model, "--append-system-prompt-file", str(about), chats.FIRST[kind]], cwd=where, env=env)
             return
         elif argv[0] == "update-resume" and claude:
-            subprocess.call([claude, f"/update-resume {argv[1]}"], cwd=ROOT, env=env)
+            subprocess.call([claude, "--model", cfg.fact_model, f"/update-resume {argv[1]}"], cwd=ROOT, env=env)
             return
+        elif argv[0] in ("chat", "update-resume"):
+            print("Claude Code isn't on PATH.")
         elif argv[0] in ("mock", "pushsetup"):
             cli.main(argv)
     except SystemExit as e:
         if e.code:
             print(e.code)
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as e:  # the window must not close before he read it
+        print(f"That did not work: {e}")
     input("\nPress Enter to close this window.")
 
 

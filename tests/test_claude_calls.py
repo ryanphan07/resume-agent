@@ -192,7 +192,7 @@ def test_the_powershell_commands_that_start_claude():
         "claude",  # setup opens it once so he can sign in
         'claude --chrome "/apply `$args"',
         'claude --model sonnet --effort low --settings .claude\\runner-settings.json "/findjobs `$args"',
-        'claude "/update-resume `$args"',
+        'claude --model sonnet "/update-resume `$args"',
         "claude --chrome @args"]
 
 

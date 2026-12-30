@@ -239,7 +239,7 @@ function linkedinprofile { Set-Location `$ResumeDir; python -m resume_tools link
 function mockinterview { Set-Location `$ResumeDir; python -m resume_tools mock @args }
 function jobsheet     { Set-Location `$ResumeDir; python -m resume_tools sheet open }
 function jobstats     { Set-Location `$ResumeDir; python -m resume_tools stats }
-function updateresume { Set-Location `$ResumeDir; claude "/update-resume `$args" }
+function updateresume { Set-Location `$ResumeDir; claude --model sonnet "/update-resume `$args" }
 function jobagent     { Set-Location `$ResumeDir; claude --chrome @args }
 function outreach     { Set-Location `$ResumeDir; python -m resume_tools outreach @args }
 function writingstyle { Set-Location `$ResumeDir; python -m resume_tools writingstyle @args }

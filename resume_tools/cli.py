@@ -377,7 +377,16 @@ def cmd_flow(a, cfg):
         describe(store, pf, job)
         return
 
-    job = require_current(store)
+    if getattr(a, "job", None):  # a chat about one application (chats.py): that one, whatever is open now
+        job = store.find_job(a.job)
+        if not job:
+            sys.exit(f"No job with the id {a.job} has a folder.")
+        if store.is_applied(job.id):
+            sys.exit("That application was already sent. Its files stay as they were sent.")
+        if sub == "publish":
+            keep_if_bad = job.pdf.read_bytes() if job.pdf.exists() else None
+    else:
+        job = require_current(store)
 
     if sub in ("resume", "publish", "cover") and not added.known(job.company):
         sys.exit(added.need_company(job.url))
@@ -412,6 +421,8 @@ def cmd_flow(a, cfg):
         kw = json.loads(_keywords_file(job).read_text(encoding="utf-8")) if _keywords_file(job).exists() else []
         rep = run_check(cfg, job.tex, kw)
         if not rep.ok and not a.force:
+            if getattr(a, "job", None) and keep_if_bad is not None:
+                job.pdf.write_bytes(keep_if_bad)  # the check compiled over it
             out(rep.render() + "\n\nNOT PUBLISHED: fix the errors first.")
             sys.exit(1)
         if not (job.folder / "notes.md").exists():
@@ -4282,9 +4293,11 @@ def main(argv=None):
     r.add_argument("--no-reuse", action="store_true", help="always start from the base, never from a similar job")
     pb = fs.add_parser("publish")
     pb.add_argument("--force", action="store_true")
+    pb.add_argument("--job", help="the id of a prepared job, instead of the one in progress")
     cv = fs.add_parser("cover")
     cv.add_argument("file", nargs="?")
     cv.add_argument("--none", action="store_true")
+    cv.add_argument("--job", help="the id of a prepared job, instead of the one in progress")
     fl = fs.add_parser("filled")
     fl.add_argument("--cover", choices=["uploaded", "pasted", "not offered", "skipped"])
     fl.add_argument("--note")

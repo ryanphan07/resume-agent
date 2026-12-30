@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from resume_tools import autofill, board, cli, prepare
+from resume_tools import autofill, board, chats, cli, prepare, story
 from resume_tools import interview as I
 from resume_tools.board import Refuse
 from resume_tools.data import load_config
@@ -466,15 +466,21 @@ def test_what_the_filler_puts_in_a_form_is_kept():
     assert autofill.given_answers(fields, plan) == {"Name": "Ryan", "CV": "Your resume", "Why us?": "Because", "I agree": "Checked"}
 
 
-@pytest.mark.parametrize("argv,line", [(["talk"], ["claude"]), (["update-resume", "built a thing"], ["claude", "/update-resume built a thing"])])
-def test_a_claude_window_gets_no_extra_rights(argv, line, cfg, monkeypatch):
-    """The same command lines as the jobagent and updateresume shortcuts: Claude asks before it changes a file."""
+@pytest.mark.parametrize("argv,name,first,model", [
+    (["chat", "job", "ab12"], "ab12.md", "job", "sonnet"), (["chat", "wish", "ab12"], "ab12.md", "wish", "sonnet"),
+    (["chat", "consult"], "consult.md", "consult", "opus"), (["chat", "board"], "board.md", "board", "opus"),
+    (["update-resume", "built a thing"], "", "", "sonnet")])
+def test_a_claude_window_gets_no_extra_rights(argv, name, first, model, cfg, tmp_path, monkeypatch):
+    """A model, the background file and a first line, nothing else: the project's own settings decide what Claude may do."""
     import base64
-    ran = []
+    ran, where = [], []
+    monkeypatch.setattr(chats, "workshop", lambda: tmp_path)
+    monkeypatch.setattr(board.subprocess, "call", lambda args, **kw: (ran.append(args), where.append(kw["cwd"])))
+    line = (["claude", "--model", model, "--append-system-prompt-file", str(cfg.jobs_dir / "chats" / name), chats.FIRST[first]] if name
+            else ["claude", "--model", model, "/update-resume built a thing"])
     monkeypatch.setattr(prepare, "claude_env", lambda: ("claude", {}))
-    monkeypatch.setattr(board.subprocess, "call", lambda args, **kw: ran.append(args))
     board.talk_window(cfg, base64.urlsafe_b64encode(json.dumps({"title": "t", "argv": argv}).encode()).decode())
-    assert ran == [line]
+    assert ran == [line] and where == [tmp_path if argv[1] == "board" else board.ROOT]
 
 
 def test_a_step_ends_with_one_result_line(cfg, monkeypatch, capsys):
@@ -598,3 +604,189 @@ def test_a_company_with_two_recent_applications_waits(b, monkeypatch):
     assert b.pick()["id"] == second and b.pick(skip={second})["id"] == first
     b.session.update(mode="chosen", ids=[first, second])
     assert b.pick()["id"] == first
+
+
+# ---------------------------------------------------------------- one application told in full, and the chats about it
+CUSTOM_NOTES = """# Acme: Engineer
+**Tier:** custom (Claude opus, edit plan + checks on this PC; review sonnet)
+**Keyword coverage:** 13/15; targets: Python
+
+## Changes
+- E1.1: headline leads with **data** work,
+  as the posting does
+- Skills reordered
+
+## Gaps
+- **C++** (nice-to-have): not on the page
+
+## Talking points
+- One recursive CTE
+"""
+
+
+def view(**more):
+    return {"id": "ab12", "company": "Acme", "role": "Engineer", "url": "https://x.test/1", "posting": "We want Python.", "pay": "$1", "resume": True,
+            "checked": True, "cover": False, "base": "SWE", "mode": "custom", "listed": True, "applied": False, "fills": True, "check": [], "docs": [],
+            "form": [], "resume_time": 0, "status": "", "location": "", **more}
+
+
+def test_the_story_of_an_application_says_what_changed_and_what_is_left():
+    form = [{"q": "Name", "a": "Ryan", "required": True, "draft": False}, {"q": "Why us?", "a": "Because", "required": True, "draft": True},
+            {"q": "Security clearance?", "a": "", "required": True, "draft": False}, {"q": "Twitter", "a": "", "required": False, "draft": False}]
+    s = story.tell(view(form=form, check=["asks for 2 years"]), CUSTOM_NOTES)
+    made = next(x for x in s["done"] if x["t"] == "Made the resume")
+    assert "Claude (Opus)" in made["d"] and "13 of 15" in made["d"]
+    assert made["items"] == ["headline leads with data work, as the posting does", "Skills reordered"]
+    assert next(x for x in s["done"] if "answers" in x["t"])["d"] == "2 of 4 questions, 1 of them written for this job"
+    assert [x["t"] for x in s["left"]] == ["Press Apply", "Check these against the posting", "Read the answers written for this job", "Answer 1 question yourself"]
+    assert s["left"][-1]["items"] == ["Security clearance?"] and s["know"] == ["C++ (nice-to-have): not on the page"]
+
+
+def test_a_resume_made_without_ai_says_so():
+    s = story.tell(view(mode="fast:swe_backend"), "## Keyword coverage\n- Posting asks for things not in your bank (gaps, never added): c++, rust\n\n"
+                   "## Changes from the archetype\n- Skills moved")
+    assert "no AI was used" in s["done"][1]["d"] and s["done"][1]["items"] == ["Skills moved"] and s["know"] == ["c++", "rust"]
+
+
+def test_the_open_form_ends_with_submit_and_notices_a_newer_resume():
+    v = view(resume_time=200.0)
+    assert [x["t"] for x in story.left(v, "", None, {"stage": "filled", "filled": 300.0, "missing": 2})] == ["Fill in 2 fields on the page", "Click Submit on the page"]
+    assert "Press Open the form again" in [x["t"] for x in story.left(v, "", None, {"stage": "filled", "filled": 100.0})]
+
+
+def test_a_sent_application_is_only_followed_up():
+    v = view(applied=True)
+    assert [x["t"] for x in story.left(v, "", {"status": "Online Assessment", "next": "2027-01-05"})] == ["Your date for it: 2027-01-05", "Do the assessment"]
+    assert story.left(v, "", {"status": "Applied", "next": ""}) == []
+
+
+def test_gemini_gets_no_contact_or_demographic_answers():
+    form = [{"q": q, "a": a, "required": True, "draft": False} for q, a in
+            [("Email", "me@school.edu"), ("Phone number", "415-555-0134"), ("What is your gender?", "secret-g"), ("Veteran status", "secret-v"),
+             ("Legal first name", "secret-n"), ("Why us?", "Because of Python")]]
+    v = view(form=form)
+    v["story"] = story.tell(v, CUSTOM_NOTES)
+    text = chats.job_for_gemini(v, "Ryan Phan me@school.edu | (415) 555-0134 | built 12,345,678 rows in 2024-2025", CUSTOM_NOTES)
+    assert "Because of Python" in text and "12,345,678 rows in 2024-2025" in text and "One recursive CTE" in text
+    assert not re.search(r"school\.edu|555|secret", text)
+    assert len(chats.job_for_gemini({**v, "posting": "x" * 10**6}, "r" * 10**6, "")) <= chats.GEMINI_MAX
+
+
+def test_claude_may_change_an_open_application_but_not_a_sent_one(b):
+    first, second = listed(b.cfg, "Zeta", "Yotta")
+    (Store(b.cfg).find_job(first).folder / "resume_before_chat.tex").unlink(missing_ok=True)
+    Store(b.cfg).find_job(first).tex.write_text("tex", encoding="utf-8")
+    b.act_chat({"kind": "job", "id": first, "text": "Lead with Python"})
+    said = (b.cfg.jobs_dir / "chats" / f"{first}.md").read_text(encoding="utf-8")
+    assert f"flow publish --job {first}" in said and "Lead with Python" in said and b.windows[-1] == ["chat", "wish", first]
+    assert (Store(b.cfg).find_job(first).folder / "resume_before_chat.tex").read_text(encoding="utf-8") == "tex"
+    applied(b.cfg, second, "Yotta")
+    b.act_chat({"kind": "job", "id": second})
+    said = (b.cfg.jobs_dir / "chats" / f"{second}.md").read_text(encoding="utf-8")
+    assert "do not edit them" in said and "flow publish" not in said and b.windows[-1] == ["chat", "job", second]
+
+
+@pytest.fixture(autouse=True)
+def claude_is_here(monkeypatch):
+    real = board.shutil.which
+    monkeypatch.setattr(board.shutil, "which", lambda name, *a, **k: "claude" if name == "claude" else real(name, *a, **k))
+    monkeypatch.setattr(prepare, "claude_env", lambda: ("claude", {}))
+
+
+def test_the_other_chats_open_and_an_unknown_one_does_not(b):
+    listed(b.cfg, "Zeta")
+    b.act_chat({"kind": "consult"})
+    b.act_chat({"kind": "board"})
+    assert b.windows == [["chat", "consult"], ["chat", "board"]] and "Zeta" in (b.cfg.jobs_dir / "chats" / "consult.md").read_text(encoding="utf-8")
+    with pytest.raises(Refuse):
+        b.act_chat({"kind": "shell"})
+
+
+def test_gemini_opens_with_the_account_from_the_settings(web):
+    c, b = web
+    jid, = listed(b.cfg, "Zeta")
+    c.get(f"/?key={b.key}")
+    d = c.get(f"/api/gemini?kind=job&id={jid}").json()
+    assert d["url"] == "https://gemini.google.com/app" and "Zeta" in d["text"]
+    with pytest.raises(Refuse):
+        b.act_setting({"key": "gemini_account", "value": "not an address"})
+    b.act_setting({"key": "gemini_account", "value": "me@school.edu"})
+    assert c.get("/api/gemini?kind=consult").json()["url"].endswith("?authuser=me%40school.edu")
+    assert not c.get("/api/gemini?kind=board").json()["ok"]
+
+
+def test_the_preview_is_a_picture_of_the_pdf(web):
+    from PIL import Image
+    c, b = web
+    jid, bare = listed(b.cfg, "Zeta", "Yotta")
+    Image.new("RGB", (850, 1100), "white").save(b.jobs()[jid].pdf, "PDF")
+    c.get(f"/?key={b.key}")
+    assert b.job_view(jid)["pages"] == 1 and b.job_view(bare)["pages"] == 0  # the second is not a real PDF: the page links it instead
+    r = c.get(f"/file/{jid}/resume-1.png")
+    assert r.headers["content-type"] == "image/png" and r.content.startswith(b"\x89PNG")
+    assert c.get(f"/file/{jid}/resume-2.png").status_code == 404
+    with httpx.Client(base_url=str(c.base_url)) as stranger:
+        assert stranger.get(f"/file/{jid}/resume-1.png").status_code == 403
+
+
+def test_the_form_shows_what_the_filler_put_there(b):
+    jid, = listed(b.cfg, "Zeta")
+    b.apply = {"id": jid, "stage": "filled", "missing": 0, "filled": time.time()}
+    autofill.STATE.given[jid] = {"Why us?": "Because"}
+    v = b.job_view(jid)
+    assert v["form"][0] == {"q": "Why us?", "a": "Because", "required": False, "draft": False}
+    assert "Filled in the form" in [x["t"] for x in v["story"]["done"]]
+
+
+def test_the_model_table_follows_the_settings(b):
+    b.act_setting({"key": "chat_model", "value": "opus"})
+    assert "Claude Opus" in [m["who"] for m in b.state()["models"] if m["work"].startswith("Changing one")]
+
+
+# ---------------------------------------------------------------- the changed resume, and the clone the board is changed in
+def test_publishing_one_job_keeps_the_good_pdf_when_the_new_one_fails(b, monkeypatch, capsys):
+    from types import SimpleNamespace
+    jid, sent = listed(b.cfg, "Zeta", "Yotta")
+    job = Store(b.cfg).find_job(jid)
+    job.tex.write_text("new", encoding="utf-8")
+
+    def check(ok):
+        def run(cfg, tex, kw=None):
+            tex.with_suffix(".pdf").write_bytes(b"new pdf")
+            return SimpleNamespace(ok=ok, warnings=[], pdf_path=tex.with_suffix(".pdf"), render=lambda: "report")
+        return run
+    monkeypatch.setattr(cli, "load_config", lambda *a: b.cfg)
+    monkeypatch.setattr(cli, "run_check", check(False))
+    with pytest.raises(SystemExit):
+        cli.main(["flow", "publish", "--job", jid])
+    assert job.pdf.read_bytes() == b"%PDF-1.4 test"
+    monkeypatch.setattr(cli, "run_check", check(True))
+    cli.main(["flow", "publish", "--job", jid])
+    assert job.pdf.read_bytes() == b"new pdf" and Store(b.cfg).current() is None
+    applied(b.cfg, sent, "Yotta")
+    with pytest.raises(SystemExit, match="already sent"):
+        cli.main(["flow", "publish", "--job", sent])
+
+
+def test_the_workshop_is_a_clean_clone_with_a_no_reply_address(tmp_path):
+    def git(*a, cwd):
+        board.subprocess.run(["git", "-c", "user.name=R", "-c", "user.email=1+r@users.noreply.github.com", *a], cwd=cwd, check=True, capture_output=True)
+    up, live = tmp_path / "up", tmp_path / "live"
+    up.mkdir()
+    git("init", "-q", "-b", "main", cwd=up)
+    git("commit", "-q", "--allow-empty", "-m", "one", cwd=up)
+    git("clone", "-q", str(up), str(live), cwd=tmp_path)
+    w = chats.workshop(live, say=lambda *a: None)
+    assert w == tmp_path / "live-workshop" and chats._git(w, "config", "--local", "user.email") == "1+r@users.noreply.github.com"
+    assert chats._git(w, "config", "core.hooksPath") == "tools/hooks"
+    git("commit", "-q", "--allow-empty", "-m", "two", cwd=up)
+    chats.workshop(live)
+    assert chats._git(w, "log", "-1", "--format=%s") == "two"
+    (w / "draft.txt").write_text("in progress", encoding="utf-8")
+    git("commit", "-q", "--allow-empty", "-m", "three", cwd=up)
+    chats.workshop(live)
+    assert chats._git(w, "log", "-1", "--format=%s") == "two"  # work in progress is left alone
+    (tmp_path / "live2-workshop").mkdir()
+    (tmp_path / "live2-workshop" / "mine.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="not a clone"):
+        chats.workshop(live, tmp_path / "live2-workshop")

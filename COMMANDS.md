@@ -104,6 +104,7 @@ Withdrawn, No Response.
 | `followups` | Applications quiet 7-21 days (top choices first) and what to do; everything in interviews | none |
 | `thankyou <Company> "notes"` | Thank-you emails after an interview, from your notes | small |
 | `negotiate <Company> "offer details"` | Negotiation plan against the posted pay range, call script, email | small (Opus) |
+| `python -m resume_tools flow publish --job <id>` | Checks a resume you or a chat edited and replaces its PDF only when it passes (`flow cover <file> --job <id>` for a letter). Works for any prepared job that is not sent yet | none |
 | `python -m resume_tools write --clipboard` | Answers the question(s) on your clipboard for the current job | small |
 | `python -m resume_tools write --question "..."` | Answers a typed question (repeatable) | small |
 | `python -m resume_tools write --cover` | Writes a cover letter for the current job | small |
@@ -182,5 +183,8 @@ Withdrawn, No Response.
 | `auto_referral` | true | night job drafts referral messages for big-tech jobs it custom-tailors |
 | `reuse_custom`, `reuse_min_overlap` | true, 0.8 | reuse a custom resume for a near-identical posting (no Claude) |
 | `board_port` | 8767 | the Apply board's address on this PC |
+| `chat_model`, `consult_model`, `board_model` | sonnet, opus, opus | the model of the board's chats: about one application, the whole search, the board's own code |
+| `fact_model` | sonnet | the model that adds one new fact to the bank from the board |
+| `gemini_account` | empty | the Google account the board opens Gemini with (a school account has Neon) |
 | `daily_goal` | 15 | kitpilot shows today's applications against this (0 = off) |
 | `job_sources`, `more_job_sources` | Simplify + vanshb03 lists | where jobs come from |

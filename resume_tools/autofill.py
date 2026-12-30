@@ -171,7 +171,7 @@ RULES = [
     (r"^(highest |current )?degree\b|(your|highest|current) (\w+ )?degree\b|(what|which) degree\b|type of degree|"
      r"degree (type|level|pursued|earned|program|name)|level of (education|degree)|education level", "degree",
      r"^to what|degree in\b|major|discipline|high school|obtained|completed|subject|field of study|"
-     r"graduation (date|month|year)|date of graduation|\bgpa\b|grade point|"
+     r"graduation (date|month|year)|date of graduation|\b(what|which) year\b|^when (did|do|will) you|\bgpa\b|grade point|"
      # asks for the date itself; "the degree you will have by your start date" still asks for the degree
      r"(?<!by your )(?<!of your )(?<!by the )\b(start|end)(ing)? (date|month|year)\b"),
     (r"^(academic |college |university )?(major|discipline)s?\b|field of study|area of study|did you major|"

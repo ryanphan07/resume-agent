@@ -19,8 +19,8 @@ Open it with the **Apply board** icon on your desktop, or type `applyboard`. It 
   Below it: what needs you, the most urgent first.
 - **Jobs**: the list, with pay and how many of the asked-for skills you have. Search, sort, tick several, apply, skip
   (with Undo). Paste a link, or drag **Save to Apply board** to your bookmarks bar and click it on any job page.
-  **Remove closed postings** asks the job boards. Click a job for its posting, resume, answers, and to ask Claude
-  about it. Click a company name for everything about that company.
+  **Remove closed postings** asks the job boards. Click a job for all of it (next list). Click a company name for
+  everything about that company.
 - **Tracker**: change a status in place or drag cards between columns; it goes to the Google Sheet too. Notes, next
   dates, follow-up emails, and what each form was filled with.
 - **Interviews**: times, prep guides, mock interviews, Google Calendar, how it went, practice.
@@ -31,6 +31,24 @@ Open it with the **Apply board** icon on your desktop, or type `applyboard`. It 
 - **Answers**: the questions forms ask that you have no saved answer for, the most asked first.
 - **Insights**: applications a day, how far they got, what gets answers, which skills you miss.
 - **Tools**: every job that runs by itself, by hand; settings; backup; start with Windows.
+
+Every application, before and after you open its form, shows the same things in one place:
+
+- **What you do**: what is left, in order, ending with Submit. **What was done**: how the resume was made, what changed
+  on it, the checks it passed, how many of the form's questions have an answer.
+- **The preview**: a picture of the resume (and the cover letter) next to the form with its answers. Boxes with a dashed
+  line are yours. **Open the PDF** opens the file.
+- **Discuss with Claude**: a window that already knows this application and can change its files. A changed resume must
+  pass the same checks before it replaces the PDF, and the preview then shows it. A sent application is never edited.
+- **Discuss with Gemini**: opens Gemini with your school account and puts everything on your clipboard: pick Neon, press
+  Ctrl+V, send. Your phone, email and demographic answers are left out. It uses none of your Claude plan.
+- **Change something**: write it, or paste the CHANGES list Gemini ended with, and Claude makes the edits with you.
+
+At the top right: **Career chat** talks about the whole search (Claude reads your files, Gemini gets a summary and your
+three resumes). **Board chat** answers questions about the board and changes it. That happens in a clean copy of the
+code, `resume-agent-workshop` next to this folder; it shows you the result and asks before the pull request, and you
+merge. The first time in that folder Claude asks whether you trust it: say yes. **Tools > Which AI does what** says which
+model does which work, and the settings above it change that.
 
 It uses the same files as the commands, so you can mix them. Only one of the board and `kitpilot` can fill forms at a
 time: with the board open, `kitpilot` opens the board. Claude is used only where a button says so, and for the longer
@@ -247,7 +265,8 @@ only when you'd rather not fill a long form yourself.
 | Job-list refills (automatic) | none: local scoring + local model (Qwen4) | n/a |
 | `findjobs` (when you run it) | Sonnet | low |
 | `checkinbox`, `track` | none: Sheet script + local model | n/a |
-| `updateresume`, `applyto` | your default | default |
+| `updateresume` | Sonnet | default |
+| `applyto` | your default | default |
 
 ## 2. Daily commands
 
@@ -695,10 +714,17 @@ Playwright these tests are skipped. CI runs them in their own job.
   for your bookmarks bar, notes and next dates per application, a follow-up email draft, how far applications got,
   a backup, and a copy of the answers each form was filled with.
 - **People**, without Claude: who to write to today, startups from Hacker News' hiring thread, a career fair planner.
+- **Every application in one view**: what you do, what was done, a picture of the resume next to the filled form, and
+  buttons to talk it over or change it with Claude or Gemini. **Career chat** and **Board chat** at the top.
+- `flow publish --job <id>` and `flow cover <file> --job <id>` check and replace one prepared job's files, whatever job is
+  open. A resume that fails its checks no longer leaves its PDF behind there.
+- `updateresume` runs on Sonnet (half the price of Opus). `claude --model opus "/update-resume ..."` is the old way.
+- The form filler no longer answers "What year did you graduate from your degree program?" with the degree.
 - `skillgaps` no longer counts the verb "make" as the build tool Make.
 - `kitpilot` opens the board when the board is already filling forms. Nothing else about the commands changed.
 - Your files: new in `jobs\` are `board.json`, `board_key.txt`, `board_facts.json` and `whoishiring.json`; an application's folder gets
-  `sent_answers.json`. Saving a setting in the board changes that one line in `config.toml`.
+  `sent_answers.json`. The chats' background files are in `jobs\chats\`; `resume_before_chat.tex` in an application's folder is
+  its resume from before the last chat. Saving a setting in the board changes that one line in `config.toml`.
 
 **v9.72: the form filler leaves questions it could answer wrong, and its buttons can be read**
 - Some questions that used to be filled, wrongly, are now left for you and outlined when required: whether you know
