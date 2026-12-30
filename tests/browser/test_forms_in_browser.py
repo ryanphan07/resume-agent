@@ -263,7 +263,8 @@ ONLY = {
                    "candidate-location": "Testville, California, United States",
                    "school": "Example State University - Testville", "degree": "Bachelor's Degree", "eligible": "Yes",
                    "visa": "No", "graduating": "May - Aug 2027", "hispanic_ethnicity": "No", "race_detail": "Asian"},
-    "lever": {**FULL_NAME, "location": "Testville, CA, USA", "sponsor": "No"},
+    "lever": {**FULL_NAME, "location": "Testville, CA, USA", "sponsor": "No",
+              "university": "Example State University - Testville", "decoy": ""},
     "ashby": {**FULL_NAME, "location": "Testville, California, United States", "sponsor": "No", "weekends": "",
               "grad": "May 2027",
               "": ""},  # the "Autofill from resume" input, which has no id or name
@@ -430,6 +431,54 @@ def test_a_dropdown_without_a_clear_match_is_emptied_and_marked(open_form, agent
         assert form.state()[key] == "", key
         assert form.page.input_value(f"#{key}") == "", f"{key}: typed text left looking like a choice"
         assert key in form.marked()
+
+
+def need_lines(form: Form) -> list[str]:
+    return form.page.locator(".ra-need").all_inner_texts()
+
+
+@pytest.mark.parametrize("site", ["lever"])  # the parameter tells `agent` which job is current
+def test_levers_university_list_takes_the_saved_school_and_shows_it(open_form, site):
+    form = fill_all(open_form, "lever")
+    assert form.state()["university"] == "Example State University - Testville"
+    assert form.page.locator(".select2-selection__rendered").inner_text() == "Example State University - Testville"
+    assert "university" not in form.marked()
+    assert not any("university" in line for line in need_lines(form))
+    assert form.state()["decoy"] == "", "an input hidden from screen readers was filled"
+    assert "School" not in need_lines(form)
+
+
+@pytest.mark.parametrize("site", ["lever"])
+@pytest.mark.parametrize("school", ["University, Nowhere", "Berkeley", ""])
+def test_levers_university_list_without_the_saved_school_is_left_and_marked(open_form, agent, site, school):
+    """"Berkeley" must not become "Berkeley College"."""
+    answers = CONTACT + SELF_ID
+    agent.answers(answers.replace("Example State University, Testville", school))
+    form = fill_all(open_form, "lever")
+    assert form.state()["university"] == ""
+    assert "university" in form.marked()  # an outline around the box he sees, not the one-pixel list
+    assert "What university did you attend?" in need_lines(form)
+    assert "School" not in need_lines(form)
+
+
+@pytest.mark.parametrize("site", ["lever"])
+def test_levers_university_chosen_by_hand_stays(open_form, site):
+    form = fill_all(open_form, "lever")
+    form.page.select_option("#university", label="Other")
+    form.fill_again()
+    assert form.state()["university"] == "Other"
+
+
+@pytest.mark.parametrize("site", ["lever"])
+def test_levers_university_is_marked_when_its_box_does_not_show_the_choice(open_form, site):
+    def deaf(form):  # a search box that no longer redraws from its list
+        form.page.evaluate("""() => { const s = document.getElementById('university'), copy = s.cloneNode(true);
+                             s.replaceWith(copy); }""")
+
+    form = open_form("lever", before=deaf)
+    form.filled()
+    assert form.page.input_value("#university") == ""
+    assert "university" in form.marked()
 
 
 def add_dropdown(form: Form, key: str, label: str, options: list[str]) -> None:

@@ -708,6 +708,13 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
+**v9.76: Lever's university dropdown is filled or flagged instead of skipped**
+- "What university did you attend?" on Lever forms was left blank with no outline and no line in the panel. The form
+  filler now picks your saved school in it, only when the list has that exact name (punctuation aside). Otherwise the
+  box is outlined in yellow and listed in the panel.
+- Browser script 2.9: click "Install or update the browser script" under Tools (or run `autofillinstall`), then Update
+  in Tampermonkey. Nothing in `data/` or `jobs/` changes.
+
 **v9.75: the Apply board**
 - A page on your PC for the whole application process: apply, tracker, interviews, messages, answers, numbers, tools.
   Icon on the desktop, or `applyboard`. See the top of this guide.
