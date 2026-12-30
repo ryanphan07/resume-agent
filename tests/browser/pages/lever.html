@@ -26,6 +26,10 @@
     <div class="application-field"><input type="text" id="location" class="location-input" data-qa="location-input" name="location" autocomplete="off"
       data-places="West Testville, CA, USA|Testville, OH, USA|Testville, Minas Gerais, BRA|Testville, CA, USA|Elsewhere, CA, USA"><input type="hidden" id="selected-location" name="selectedLocation">
       <div class="dropdown-container"><div class="dropdown-results"></div><div class="dropdown-no-results">No location found. Try entering a different location</div><div class="dropdown-loading-results">Loading</div></div></div></label></li>
+  <li class="application-question custom-question"><div><div class="application-label full-width university"><div class="text">What university did you attend?<span class="required">✱</span></div></div>
+    <div class="application-field full-width required-field"><div class="application-university"><select id="university" data-qa="university-dropdown" data-placeholder="Select a university or college" required><option value="">Select a university or college</option><option>Berkeley College</option><option>Example State College</option><option>Example State University - Testville</option><option>Other</option></select></div></div></div></li>
+  <!-- hidden from screen readers and not a university list: nothing for the script -->
+  <li class="application-question" aria-hidden="false"><input type="text" id="decoy" name="school" aria-label="School" aria-hidden="true" required></li>
   <li class="application-question"><label><div class="application-label">Preferred office<span class="required">✱</span></div>
     <div class="application-field"><input type="text" id="office" role="combobox" autocomplete="off" required data-ac="Testville|Elsewhere"></div></label></li>
 
@@ -93,6 +97,30 @@
 <button type="submit">Submit application</button>
 </form>
 <script src="/widgets.js"></script>
-<script>wire(document);</script>
+<script>
+  wire(document);
+  // As Lever's select2 leaves its university list: the list shrunk and hidden from screen readers, a box of its own
+  // beside it that redraws when the list says it changed.
+  document.querySelectorAll('.application-university select').forEach(select => {
+    const box = document.createElement('span');
+    box.className = 'select2 select2-container';
+    box.style.cssText = 'display:block;height:40px;border:1px solid #999';
+    box.innerHTML = '<span class="selection"><span class="select2-selection" role="combobox" tabindex="0">' +
+      '<span class="select2-selection__rendered"></span></span></span>';
+    select.after(box);
+    select.setAttribute('aria-hidden', 'true');
+    select.tabIndex = -1;
+    select.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)';
+    const redraw = () => {
+      window.state[select.id] = select.value;
+      box.querySelector('.select2-selection__rendered').textContent =
+        select.value ? select.selectedOptions[0].text : select.dataset.placeholder;
+    };
+    select.addEventListener('change', redraw);
+    redraw();
+  });
+  window.state.decoy = '';
+  document.getElementById('decoy').addEventListener('input', e => { window.state.decoy = e.target.value; });
+</script>
 </body>
 </html>

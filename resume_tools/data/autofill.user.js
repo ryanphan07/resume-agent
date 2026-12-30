@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.8
+// @version      2.9
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -144,6 +144,11 @@
   const isLeverPlace = el => el.matches('input.location-input, input[data-qa="location-input"]');  // no role on it
   const isCombo = el => el.getAttribute('role') === 'combobox' || isReactSelect(el) || isLeverPlace(el);
 
+  // Lever's university question: a library (select2) hides the real list from screen readers behind a search box of
+  // its own. It is still what the form sends, so it is a field, unlike whatever else is marked hidden.
+  const isSchoolList = el => el.matches('.application-university select') &&
+    [...el.parentElement.querySelectorAll('.select2-container')].some(visible);
+
   // The headings of the blocks around a field ("Work Experience 1"): its own label doesn't say whose details it asks.
   // A heading that is the field's label is the question itself, not a block.
   function sectionsOf(el, label) {
@@ -171,7 +176,8 @@
     for (const el of controls) {
       const type = (el.type || el.tagName).toLowerCase();
       if (['hidden', 'submit', 'button', 'image', 'reset', 'search'].includes(type)) continue;
-      if (el.closest('#ra-panel') || el.closest('[aria-hidden="true"]') && type !== 'file') continue;
+      const school = isSchoolList(el);  // hidden itself, but not if a block around it is
+      if (el.closest('#ra-panel') || (school ? el.parentElement : el).closest('[aria-hidden="true"]') && type !== 'file') continue;
       // Ashby's "Autofill from resume" box would fill in fields itself, over the script's: it is not the Resume field.
       if (type === 'file' && el.closest('.ashby-application-form-autofill-input-root')) continue;
       // Ashby keeps a checkbox of its own beside a pair of Yes/No buttons: the buttons are the field.
@@ -219,7 +225,8 @@
         continue;
       }
       const label = labelOf(el), raw = rawLabelOf(el), name = el.id || el.name || '';
-      if (isCombo(el)) {
+      // As a combobox the server sends the saved school and not a guess from the list, which only an exact name takes.
+      if (school || isCombo(el)) {
         add(el, { id: tag(el), label, type: 'combobox', name, required: requiredOf(el, raw) });
         continue;
       }
@@ -526,6 +533,18 @@
     return false;
   }
 
+  // The saved school's own entry in the hidden list, and only that: "Berkeley College" is another school. The search
+  // box redraws from the list's change event; one that doesn't show the name has not taken it.
+  function pickSchool(el, text) {
+    const o = [...el.options].find(o => words(o.text) === words(text));
+    if (!o) return false;
+    setValue(el, o.value);
+    const shown = el.parentElement.querySelector('.select2-selection__rendered');
+    if (shown && words(shown.textContent) === words(o.text)) return true;
+    setValue(el, '');
+    return false;
+  }
+
   // react-select's input sits in a box a few pixels wide: an outline goes around the whole control.
   const boxOf = el => el.dataset.raGroup !== undefined ? groupBox(el)
     : el.closest('.select__control') || el.closest('.field, .application-question, fieldset, div') || el;
@@ -657,7 +676,8 @@
             if (b) { b.click(); el.dataset.raClicked = '1'; done(); } else missed.push(el);
           }
         } else if (f.type_text !== undefined) {
-          const took = el.tagName === 'BUTTON' ? await pickListbox(el, f, notes) : await chooseIn(el, f, notes);
+          const took = el.tagName === 'BUTTON' ? await pickListbox(el, f, notes)
+            : el.tagName === 'SELECT' ? pickSchool(el, f.type_text) : await chooseIn(el, f, notes);
           // Should a box keep our text anyway, it is not an answer: the next fill tries again and outlines it.
           if (!took && el.tagName !== 'BUTTON') el.dataset.raTyped = el.value;
           if (took) { chosen++; done(); } else missed.push(el);
