@@ -343,3 +343,61 @@ def test_obtaining_and_maintaining_a_clearance_is_only_a_warning():
     hard, soft = labels("Requirements\n- This role requires successfully obtaining and maintaining an active Secret "
                         "clearance")
     assert hard == [] and soft == ["must be able to get a security clearance (usually U.S. citizens only)"]
+
+
+# ------------------------------------------------------------------ "ideally" after the years, and BSc / BEng / BTech
+@pytest.mark.parametrize("line", [
+    "5+ years of software engineering experience, ideally building production systems.",
+    "3+ years of experience ideally in robotics",
+    "3 to 6 years of experience deploying software, ideally with regulated customers",
+    "4+ years of experience ideally, on embedded devices",
+    "2+ years of experience, with 5 years preferred",
+])
+def test_ideally_about_the_field_keeps_the_years_hard(line):
+    hard, _ = labels(f"Requirements\n- {line}")
+    assert any("years of experience required" in h for h in hard), hard
+
+
+@pytest.mark.parametrize("line", [
+    "Ideally 5+ years of experience",
+    "5+ years of experience, ideally",
+    "5+ years of experience ideally.",
+    "5+ years of experience (ideally)",
+    "3+ years of experience with Go preferred",
+])
+def test_years_that_are_only_wished_for_stay_soft(line):
+    hard, soft = labels(f"Requirements\n- {line}")
+    assert hard == []
+    assert any("years of experience" in s for s in soft)
+
+
+@pytest.mark.parametrize("line", [
+    "You hold a degree (BSc, MSc or PhD) in Computer Science.",
+    "BEng, MEng or PhD in Computer Science",
+    "BTech, MTech or PhD in Computer Science",
+    "B.Sc, M.S. or PhD in Physics is required",
+])
+def test_a_bsc_beng_or_btech_counts_as_a_bachelors(line):
+    hard, _ = labels(f"Requirements\n- {line}")
+    assert hard == []
+
+
+def test_an_advanced_degree_alone_is_still_hard():
+    hard, _ = labels("Requirements\n- MSc or PhD in Computer Science")
+    assert hard == ["MS/PhD required"]
+
+
+@pytest.mark.parametrize("line", [
+    "BSc or 3+ years of experience",
+    "BEng in Computer Science, or 3+ years of industry experience",
+    "3+ years of industry experience or a BTech",
+])
+def test_a_bsc_offered_instead_of_years_is_only_a_warning(line):
+    hard, soft = labels(f"Requirements\n- {line}")
+    assert hard == []
+    assert any("3+ years" in s for s in soft)
+
+
+def test_a_bsc_and_years_is_still_hard():
+    hard, _ = labels("Requirements\n- BSc and 3+ years of experience")
+    assert hard == ["3+ years of experience required"]

@@ -726,6 +726,16 @@ Playwright these tests are skipped. CI runs them in their own job.
   `sent_answers.json`. The chats' background files are in `jobs\chats\`; `resume_before_chat.tex` in an application's folder is
   its resume from before the last chat. Saving a setting in the board changes that one line in `config.toml`.
 
+**v9.73: jobs asking for years "ideally in X" are skipped, and a BSc counts as a bachelor's**
+- "5+ years of experience, ideally building production systems" is now a required 5+ years: "ideally" there describes
+  the field. "Ideally 5+ years" and "5+ years of experience, ideally" are still only warnings.
+- "BSc", "BEng" and "BTech" are read as bachelor's degrees. "BSc, MSc or PhD" is no longer skipped as "MS/PhD
+  required", and "BSc or 3+ years of experience" is only a warning.
+- Your files: the next check reads the saved postings of queued jobs once more. A job that now shows a deal-breaker
+  leaves `jobs\queue.csv` and gets a "skipped" line in `jobs\history.jsonl`. Jobs added by hand, the current job and
+  jobs whose form is already filled stay. A job skipped earlier because of "BSc" does not come back by itself.
+  Nothing in `data\` changes.
+
 **v9.72: the form filler leaves questions it could answer wrong, and its buttons can be read**
 - Some questions that used to be filled, wrongly, are now left for you and outlined when required: whether you know
   an employee (or a relative of yours is one), how to pronounce your name, a current salary that mentions graduates
