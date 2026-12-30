@@ -1838,34 +1838,53 @@ def cmd_followups(a, cfg):
             out(f"    {r['company']} | {r.get('role', '')[:50]}: {r.get('status')}")
 
 
-def cmd_skillgaps(a, cfg):
-    """Which skills your target postings ask for that you don't have (or don't show), counted on this PC."""
-    from collections import Counter
+NOT_A_SKILL = {"Make"}  # the build tool can't be told from the verb that starts half of all sentences
+
+
+def skill_terms(pf) -> tuple[list[str], list[str]]:
+    """(the bank's skills, common skills the bank doesn't name): what job_skills looks for, worked out once."""
     from .fast import COMMON_TERMS, _has, _norm
     from .similar import vocabulary
-    pf = load_project(cfg)
-    have_text = _norm(pf.corpus)
-    vocab = vocabulary(pf.bank)
-    posts = sorted(cfg.resumes_dir.glob("*/posting.md"), key=lambda p: p.stat().st_mtime, reverse=True)[: a.last]
-    if len(posts) < 5:
-        sys.exit("Fewer than 5 saved postings: apply to a few more first.")
+    known = _norm(pf.corpus)
+    return [t for t in vocabulary(pf.bank) if t not in NOT_A_SKILL], [t for t in COMMON_TERMS if not _has(known, t)]
+
+
+def job_skills(posting: str, resume: str, terms: tuple[list[str], list[str]]) -> dict[str, list[str]]:
+    """The skills a posting names: shown on the resume, only in the bank ("hidden"), or in neither ("lack")."""
+    from .fast import _has, _norm
+    text, shown = _norm(posting), _norm(resume)
+    mine = [t for t in terms[0] if _has(text, t)]
+    here = {t for t in mine if _has(shown, t)}
+    return {"shown": [t for t in mine if t in here], "hidden": [t for t in mine if t not in here],
+            "lack": [t for t in terms[1] if _has(text, t)]}
+
+
+def skill_gaps(cfg, last: int = 100) -> tuple[int, list[tuple[str, int]], list[tuple[str, int]]]:
+    """(postings read, skills they ask for that aren't in the bank, skills in the bank that the resumes left out)."""
+    from collections import Counter
+    terms = skill_terms(load_project(cfg))
+    posts = sorted(cfg.resumes_dir.glob("*/posting.md"), key=lambda p: p.stat().st_mtime, reverse=True)[:last]
     lack, shown_missing = Counter(), Counter()
     for p in posts:
-        text = _norm(p.read_text(encoding="utf-8", errors="replace"))
         tex = next(p.parent.glob("*.tex"), None)
-        resume = _norm(tex.read_text(encoding="utf-8", errors="replace")) if tex else ""
-        for t in COMMON_TERMS:
-            if _has(text, t) and not _has(have_text, t):
-                lack[t] += 1
-        for t in vocab:
-            if _has(text, t) and resume and not _has(resume, t):
-                shown_missing[t] += 1
-    n = len(posts)
+        resume = tex.read_text(encoding="utf-8", errors="replace") if tex else ""
+        found = job_skills(p.read_text(encoding="utf-8", errors="replace"), resume, terms)
+        lack.update(found["lack"])
+        if resume:
+            shown_missing.update(found["hidden"])
+    return len(posts), lack.most_common(12), shown_missing.most_common(10)
+
+
+def cmd_skillgaps(a, cfg):
+    """Which skills your target postings ask for that you don't have (or don't show), counted on this PC."""
+    n, lack, shown_missing = skill_gaps(cfg, a.last)
+    if n < 5:
+        sys.exit("Fewer than 5 saved postings: apply to a few more first.")
     out(f"Across your last {n} postings:\n\nSkills they ask for that aren't in your bank (learn or build a project):")
-    for t, c in lack.most_common(12):
+    for t, c in lack:
         out(f"  {t:22} {c:>4} postings ({100 * c // n}%)")
     out("\nSkills you have that your resumes often leave out (worth a bullet or a skills-line spot):")
-    for t, c in shown_missing.most_common(10):
+    for t, c in shown_missing:
         out(f"  {t:22} {c:>4} postings ({100 * c // n}%)")
     out("\nAdd a real new skill or project with: updateresume \"<what you built and with what>\"")
 
@@ -1956,6 +1975,12 @@ def cmd_done(a, cfg):
         if not added.known(job.company):
             sys.exit("Nothing recorded: the company for this job isn't known. Type: "
                      "python -m resume_tools done --company \"<Company>\" --role \"<Role>\"")
+    record_applied(cfg, store, pf, job, a.notes or "")
+
+
+def record_applied(cfg, store: Store, pf, job: Job, notes: str = "", send: bool = True) -> bool:
+    """Write down that Ryan submitted this job: applied.csv, its folder, the list, the Sheet. False: it already was.
+    send=False leaves the Sheet's changes in the outbox for the caller to send."""
     if "application" not in job.steps:
         out("(The form wasn't marked as filled, but recording it as submitted since Ryan says it's done.)")
     qrow = next((r for r in store.queue() if r["id"] == job.id), {})
@@ -1972,10 +1997,10 @@ def cmd_done(a, cfg):
     fresh = _add_applied(store, row)  # first: if it fails, the job stays in progress
     job.mark("submitted")
     job.status = "applied"
-    if a.notes:
-        job.notes = (job.notes + "\n" + a.notes).strip()
+    if notes:
+        job.notes = (job.notes + "\n" + notes).strip()
     job.save()
-    store.set_current(None)
+    _let_go(store, job)
     store.log("applied", id=job.id, company=job.company, role=job.role, url=job.url)
     if fresh:
         Sheet(store).record_application({**row, "notes": job.notes})
@@ -1986,11 +2011,20 @@ def cmd_done(a, cfg):
     push_queue(store)
     out(f"APPLIED: {job.company} | {job.role}  ({date.today():%b} {date.today().day})"
         + (f"  ({lag} day(s) after it was posted)" if lag else ""))
-    sync_sheet(store)
+    if send:
+        sync_sheet(store)
     for note in store.rule_blocks(job.company, pf.rules):
         out(f"COMPANY RULE NOW: {note}")
     left = len(store.queue())
     out(f"QUEUE: {left} job(s) left" + (" (LOW: run /findjobs)" if left < cfg.queue_low else ""))
+    return fresh
+
+
+def _let_go(store: Store, job: Job) -> None:
+    """The job is no longer the open one. Another job that is open stays open."""
+    cur = store.current()
+    if not cur or cur.id == job.id:
+        store.set_current(None)
 
 
 def cmd_skip(a, cfg):
@@ -2005,8 +2039,13 @@ def cmd_skip(a, cfg):
             out(f"Skipped {a.url}: {a.reason}")
             return
         sys.exit("No job in progress to skip.")
-    store.set_current(None)
-    if a.later:
+    skip_job(store, job, a.reason, a.later)
+
+
+def skip_job(store: Store, job: Job, reason: str, later: bool = False, send: bool = True) -> None:
+    """Take a job off the list for good, or (later) move it to the end."""
+    _let_go(store, job)
+    if later:
         job.status = "parked"
         job.save()
         with store.locked():
@@ -2014,21 +2053,22 @@ def cmd_skip(a, cfg):
             low = str(round(min([effective_score(x) for x in q] + [0]) - 1, 2))
             if not any(r["id"] == job.id for r in q):
                 q.append({"id": job.id, "company": job.company, "role": job.role, "location": job.location, "url": job.url,
-                          "base_hint": job.base, "source": job.source, "reason": f"deferred: {a.reason}"})
+                          "base_hint": job.base, "source": job.source, "reason": f"deferred: {reason}"})
             for r in q:
                 if r["id"] == job.id:
                     r["score"] = low
             store.save_queue(q)
-        store.log("deferred", id=job.id, company=job.company, reason=a.reason)
+        store.log("deferred", id=job.id, company=job.company, reason=reason)
         out(f"Moved to the end of the queue: {job.company} | {job.role}")
     else:
         job.status = "skipped"
         job.save()
         store.remove_from_queue(job.id)
-        store.log("skipped", id=job.id, company=job.company, role=job.role, url=job.url, reason=a.reason)
-        out(with_link(f"Skipped: {job.company} | {job.role} ({a.reason})", job.url))
+        store.log("skipped", id=job.id, company=job.company, role=job.role, url=job.url, reason=reason)
+        out(with_link(f"Skipped: {job.company} | {job.role} ({reason})", job.url))
     push_queue(store)
-    sync_sheet(store, quiet=True)
+    if send:
+        sync_sheet(store, quiet=True)
 
 
 def cmd_park(a, cfg):
@@ -2494,7 +2534,7 @@ def cmd_doctor(a, cfg):
     if os.name == "nt":
         try:
             r = subprocess.run(["schtasks", "/Query", "/TN", "resume-agent nightly prep"], capture_output=True, text=True)
-            out("  OK   Nightly resume prep scheduled (2 AM)" if r.returncode == 0 else
+            out("  OK   Nightly resume prep scheduled" if r.returncode == 0 else
                 "  --   Nightly resume prep not scheduled (optional; run setup.ps1 again)")
         except OSError:
             pass
@@ -2516,6 +2556,46 @@ def cmd_doctor(a, cfg):
 POSITIVE = {"online assessment", "recruiter screen", "technical interview", "final round", "offer", "accepted"}
 
 
+def outcome(r: dict, today: date) -> str:
+    """positive, rejected, silent (21 days without an answer) or waiting."""
+    st = (r.get("status") or "Applied").strip().lower()
+    if st in POSITIVE:
+        return "positive"
+    if st == "rejected":
+        return "rejected"
+    try:
+        age = (today - date.fromisoformat((r.get("date_applied") or "")[:10])).days
+    except ValueError:
+        age = 0
+    return "silent" if age >= 21 or st == "no response" else "waiting"
+
+
+def _lag_bucket(r: dict) -> str:
+    try:
+        d = int(r.get("lag_days") or "")
+    except ValueError:
+        return ""
+    return "0-2 days" if d <= 2 else "3-7 days" if d <= 7 else "8-14 days" if d <= 14 else "15+ days"
+
+
+def outcome_tables(rows: list[dict], today: date) -> list[tuple[str, list[tuple[str, list[str]]]]]:
+    """(title, [(group, its outcomes)]) for each way of splitting the applications, the biggest group first."""
+    keys = [("By resume base", lambda r: r.get("base", "").split(" (")[0]),
+            ("By how the resume was made", lambda r: r.get("mode", "")),
+            ("By source", lambda r: r.get("source", "")),
+            ("By cover letter", lambda r: "yes" if (r.get("cover_letter") or "").lower() in (
+                "yes", "uploaded", "pasted", "ready") else "no")]
+    if any(r.get("lag_days") for r in rows):
+        keys.append(("By days from posting to applying", _lag_bucket))
+    out_ = []
+    for title, key in keys:
+        groups: dict[str, list] = {}
+        for r in rows:
+            groups.setdefault(key(r) or "(unknown)", []).append(outcome(r, today))
+        out_.append((title, sorted(groups.items(), key=lambda kv: -len(kv[1]))))
+    return out_
+
+
 def cmd_stats(a, cfg):
     """Which kinds of applications get responses: by resume base, how the resume was made, source, cover letter."""
     store = Store(cfg)
@@ -2524,49 +2604,17 @@ def cmd_stats(a, cfg):
     if not rows:
         out("No applications yet.")
         return
-    today = date.today()
-
-    def bucket(r):
-        st = (r.get("status") or "Applied").strip().lower()
-        if st in POSITIVE:
-            return "positive"
-        if st == "rejected":
-            return "rejected"
-        try:
-            age = (today - date.fromisoformat((r.get("date_applied") or "")[:10])).days
-        except ValueError:
-            age = 0
-        return "silent" if age >= 21 or st == "no response" else "waiting"
-
-    def table(title, key):
-        groups: dict[str, list] = {}
-        for r in rows:
-            groups.setdefault(key(r) or "(unknown)", []).append(bucket(r))
+    out(f"{len(rows)} applications" + (f" ({pulled} new from the Sheet)" if pulled else "") +
+        ". Positive = assessment, screen, interview, or offer. Positive % counts only decided applications "
+        "(not those still under 21 days with no answer).")
+    for title, groups in outcome_tables(rows, date.today()):
         out(f"\n{title}")
         out(f"  {'':24}{'apps':>5}{'positive':>10}{'rejected':>10}{'silent 21d+':>13}{'waiting':>9}{'positive %':>12}")
-        for g, bs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        for g, bs in groups:
             decided = len(bs) - bs.count("waiting")
             pct = f"{100 * bs.count('positive') / decided:.0f}%" if decided else "-"
             out(f"  {g[:24]:24}{len(bs):>5}{bs.count('positive'):>10}{bs.count('rejected'):>10}"
                 f"{bs.count('silent'):>13}{bs.count('waiting'):>9}{pct:>12}")
-
-    out(f"{len(rows)} applications" + (f" ({pulled} new from the Sheet)" if pulled else "") +
-        ". Positive = assessment, screen, interview, or offer. Positive % counts only decided applications "
-        "(not those still under 21 days with no answer).")
-    table("By resume base", lambda r: r.get("base", "").split(" (")[0])
-    table("By how the resume was made", lambda r: r.get("mode", ""))
-    table("By source", lambda r: r.get("source", ""))
-    table("By cover letter", lambda r: "yes" if (r.get("cover_letter") or "").lower() in ("yes", "uploaded", "pasted",
-                                                                                     "ready") else "no")
-
-    def lag_bucket(r):
-        try:
-            d = int(r.get("lag_days") or "")
-        except ValueError:
-            return ""
-        return "0-2 days" if d <= 2 else "3-7 days" if d <= 7 else "8-14 days" if d <= 14 else "15+ days"
-    if any(r.get("lag_days") for r in rows):
-        table("By days from posting to applying", lag_bucket)
     out("\nSmall numbers swing a lot: wait for about 10 decided applications per row before acting on a difference.")
 
 
@@ -3434,6 +3482,8 @@ def _kill_tree(proc):
 
 def _open(target) -> None:
     """Open a URL, file, or folder with the default app (Edge for links once it's the default browser)."""
+    if os.environ.get("RESUME_AGENT_NO_OPEN"):  # the Apply board shows the result itself
+        return
     try:
         if os.name == "nt":
             os.startfile(str(target))
@@ -4037,6 +4087,12 @@ def cmd_autopilot(a, cfg):
             out("Autofill is on: Greenhouse, Lever, Ashby, and Workday (beta) forms fill themselves in your browser "
                 "(userscript not installed yet? python -m resume_tools autofill install).")
         else:
+            from .board import running
+            if running(cfg):
+                out("The Apply board is open, and it is the one that fills forms and records them now. Opening it; "
+                    "use Start applying there. (To use kitpilot instead, press Quit in the board under Tools first.)")
+                _open(running(cfg))
+                return
             out(f"(Autofill couldn't start: port {cfg.autofill_port} is busy. Forms won't fill themselves this run.)")
     pull_sheet(Store(cfg))  # statuses changed in the Sheet (interviews, rejections) inform the checks below
     migrate(cfg)
@@ -4543,6 +4599,14 @@ def main(argv=None):
 
     sub.add_parser("selfcheck", help="check settings, resumes, the job list and more; silent when all is well"
                    ).set_defaults(fn=cmd_selfcheck)
+
+    from .board import cmd_board
+    bd = sub.add_parser("board", help="the Apply board: a page on this PC to apply, track and prepare")
+    bd.add_argument("--no-open", action="store_true", help="start it without opening the browser")
+    bd.add_argument("--icon", action="store_true", help="put the Apply board icon on the desktop")
+    bd.add_argument("--step", help=argparse.SUPPRESS)  # one job's work in a process of its own (prepare.py)
+    bd.add_argument("--window", help=argparse.SUPPRESS)  # a command that needs a window of its own
+    bd.set_defaults(fn=cmd_board)
 
     pr = sub.add_parser("prep")
     pr.add_argument("--count", type=int, default=None, help="custom resumes to tailor this run (default: night_custom in config.toml); fast ones: all")

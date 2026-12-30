@@ -208,6 +208,7 @@ $block = @"
 # >>> resume-agent >>>
 `$ResumeDir = "$Root"
 function autopilot    { Set-Location `$ResumeDir; python -m resume_tools autopilot @args }
+function applyboard   { Set-Location `$ResumeDir; python tools\apply_board.py @args }
 function kitpilot     { Set-Location `$ResumeDir; python -m resume_tools autopilot kit @args }
 function jobusage     { Set-Location `$ResumeDir; python -m resume_tools usage @args }
 function nextjob      { Set-Location `$ResumeDir; python -m resume_tools autopilot 1 @args }
@@ -263,12 +264,18 @@ $current = Get-Content $PROFILE -Raw -ErrorAction SilentlyContinue
 if ($null -eq $current) { $current = "" }
 $current = [regex]::Replace($current, '(?s)\r?\n?# >>> resume-agent >>>.*?# <<< resume-agent <<<\r?\n?', '')
 Set-Content $PROFILE ($current.TrimEnd() + "`r`n`r`n" + $block)
-Write-Host "   added: autopilot, kitpilot, jobusage, nextjob, applyto, done, skipjob, laterjob, jobstatus, joblist, findjobs, formcheck, prepjobs,"
+Write-Host "   added: applyboard, autopilot, kitpilot, jobusage, nextjob, applyto, done, skipjob, laterjob, jobstatus, joblist, findjobs, formcheck, prepjobs,"
 Write-Host "          checkinbox, track, referral, interviewprep, jobstrategy, updatesheet, jobsweep, followups, jobweek, skillgaps, thankyou, negotiate, contact, linkedinprofile, mockinterview, autofillinstall, jobsheet, jobstats, updateresume, jobagent,"
 Write-Host "          outreach, writingstyle, jobpriority, githubreview, pushsetup, replies, jobfresh, stories, discover, handshake, agentupdate,"
 Write-Host "          interviews, interview, interviewprep, debrief, questions, practice, mock"
 
+# The Apply board's icon, once: delete it and it stays away (Tools > Desktop icon in the board makes it again).
+if (-not $State.board_icon) {
+  python -m resume_tools board --icon
+  if ($LASTEXITCODE -eq 0) { $State.board_icon = $true; SaveState }
+}
+
 Step "Checkup"
 python -m resume_tools doctor
 
-Write-Host "`nSetup finished. Open a NEW PowerShell window and type:  autopilot" -ForegroundColor Green
+Write-Host "`nSetup finished. Open the Apply board with its icon on your desktop, or open a NEW PowerShell window and type:  applyboard" -ForegroundColor Green

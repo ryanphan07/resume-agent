@@ -18,7 +18,8 @@ from resume_tools.data import ROOT
 WEB = "WebSearch,WebFetch"
 # The functions that write a Claude command line themselves.
 BUILDERS = {("resume_tools/oneshot.py", "call"), ("resume_tools/cli.py", "headless"),
-            ("resume_tools/cli.py", "cmd_mock"), ("resume_tools/cli.py", "run_form_session")}
+            ("resume_tools/cli.py", "cmd_mock"), ("resume_tools/cli.py", "run_form_session"),
+            ("resume_tools/board.py", "talk_window")}
 # Every function that asks one of the shared builders for a call, and the `tools` it hands over (None: no tool).
 CALLERS = {
     ("resume_tools/tailor.py", "run"): None,
@@ -28,6 +29,7 @@ CALLERS = {
     ("resume_tools/coach.py", "run"): "tools",  # passes on what its own caller gave
     ("resume_tools/coach.py", "research"): repr(WEB),
     ("resume_tools/github.py", "write_suggestions"): None,
+    ("resume_tools/prepare.py", "ask"): None,
     **{("resume_tools/coach.py", name): None for name in (
         "outreach", "referral", "interview_prep", "thank_you", "negotiate", "strategy", "linkedin", "stories",
         "prep_guide")},

@@ -8,9 +8,39 @@ Folder: `%USERPROFILE%\Documents\resume-agent`. All commands below work from any
 
 ---
 
+## The Apply board (v9.75): everything in one page
+
+Open it with the **Apply board** icon on your desktop, or type `applyboard`. It runs in a small window of its own
+(keep that open) at http://127.0.0.1:8767, only on this PC.
+
+- **Today**: press **Start applying**. Each form opens filled in; you check it and click **Submit** on the page. The
+  board records it and opens the next one. "Quick ones first" takes the jobs where nothing is left to do but check, "Just
+  posted" those up to three days old. After two applications to one company in two weeks, others come first.
+  Below it: what needs you, the most urgent first.
+- **Jobs**: the list, with pay and how many of the asked-for skills you have. Search, sort, tick several, apply, skip
+  (with Undo). Paste a link, or drag **Save to Apply board** to your bookmarks bar and click it on any job page.
+  **Remove closed postings** asks the job boards. Click a job for its posting, resume, answers, and to ask Claude
+  about it. Click a company name for everything about that company.
+- **Tracker**: change a status in place or drag cards between columns; it goes to the Google Sheet too. Notes, next
+  dates, follow-up emails, and what each form was filled with.
+- **Interviews**: times, prep guides, mock interviews, Google Calendar, how it went, practice.
+- **People**: three companies a day to write to, with LinkedIn searches and a short note to copy; **I wrote to them**
+  makes the board remind you after five days. Startups from Hacker News' monthly "Who is hiring" that could take a new
+  grad, with an email to edit. A career fair's employer list, sorted by where to go first. Everyone you know.
+- **Messages**: reply drafts (you send them), emails the inbox check could not place.
+- **Answers**: the questions forms ask that you have no saved answer for, the most asked first.
+- **Insights**: applications a day, how far they got, what gets answers, which skills you miss.
+- **Tools**: every job that runs by itself, by hand; settings; backup; start with Windows.
+
+It uses the same files as the commands, so you can mix them. Only one of the board and `kitpilot` can fill forms at a
+time: with the board open, `kitpilot` opens the board. Claude is used only where a button says so, and for the longer
+answers a form asks for (Tools > Settings turns that off).
+
+---
+
 ## 0. The short version (v9.3): you review and click Submit
 
-1. `kitpilot` (leave it running).
+1. The Apply board, or `kitpilot` in PowerShell (leave it running).
 2. Each job opens in Edge **already filled**: your details, the tailored resume attached, dropdowns and yes/no
    questions answered, written questions answered by Claude (or from overnight drafts), cover letter attached when
    the form has a field for one.
@@ -223,7 +253,8 @@ only when you'd rather not fill a long form yourself.
 
 | Command | What it does |
 |---|---|
-| `kitpilot` | **The main command.** Fast-tier resume per job (custom for top choices), opens the form and a kit; you fill and submit, press Enter, next job. `kitpilot 10` stops after 10; `kitpilot fast` never uses Claude; `kitpilot custom` custom-tailors every job. |
+| `applyboard` | **The Apply board** (see the top of this guide). |
+| `kitpilot` | The applying loop in the terminal. Fast-tier resume per job (custom for top choices), opens the form and a kit; you fill and submit, press Enter, next job. `kitpilot 10` stops after 10; `kitpilot fast` never uses Claude; `kitpilot custom` custom-tailors every job. |
 | `autopilot` | Applies job after job: tailor, fill, then wait while you review and click Submit. Type `done` in a second PowerShell window and it starts the next job. Refills the job list when it gets low. Keep Edge open. Press **Esc** to stop. |
 | `autopilot 3` | Same, but stops after 3 applications. Shorter sessions use less of your Pro plan. |
 | `nextjob` | One job, then stops (same runner as `autopilot 1`). Also resumes a half-finished job. |
@@ -278,7 +309,7 @@ What autopilot decides on its own:
 
 ## 3. Running in the background
 
-**Nightly prep (2 AM).** A Windows scheduled task gets tomorrow's jobs ready while you sleep:
+**Nightly prep (2 AM unless you moved the task).** A Windows scheduled task gets tomorrow's jobs ready while you sleep:
 1. Refills the job list if it's low (local, no Claude).
 2. **For every job on the list (no Claude):** reads the posting, runs the deal-breaker scan (skips clear
    disqualifiers), and builds the fast resume. Jobs that only need the fast tier are now fully ready.
@@ -627,6 +658,7 @@ data\          YOUR files: experience_bank.md, ryan_resume_SWE/data/AI.tex, arch
                company_rules.md, cover_letter_template.tex, transcript, archive\ (old tracker)
 resumes\       one folder per application (made by the agent)
 jobs\          queue.csv (job list), applied.csv, history.jsonl, current.json / prep.json (job in progress),
+               board.json (the Apply board's notes), board_key.txt (its key),
                prep.log, local_llm.json (local model settings), sheet.json (Sheet connection),
                sheet_refused.jsonl (updates the Sheet didn't take; only there if that happened)
 guide\         how Claude works: job_procedure.md (job flow, forms, autopilot), tailoring.md (resume step),
@@ -655,6 +687,18 @@ Playwright these tests are skipped. CI runs them in their own job.
 ---
 
 ## 13. Change log
+
+**v9.75: the Apply board**
+- A page on your PC for the whole application process: apply, tracker, interviews, messages, answers, numbers, tools.
+  Icon on the desktop, or `applyboard`. See the top of this guide.
+- New with it: pay and matching skills on the list, a check for closed postings, one page per company, a save button
+  for your bookmarks bar, notes and next dates per application, a follow-up email draft, how far applications got,
+  a backup, and a copy of the answers each form was filled with.
+- **People**, without Claude: who to write to today, startups from Hacker News' hiring thread, a career fair planner.
+- `skillgaps` no longer counts the verb "make" as the build tool Make.
+- `kitpilot` opens the board when the board is already filling forms. Nothing else about the commands changed.
+- Your files: new in `jobs\` are `board.json`, `board_key.txt`, `board_facts.json` and `whoishiring.json`; an application's folder gets
+  `sent_answers.json`. Saving a setting in the board changes that one line in `config.toml`.
 
 **v9.72: the form filler leaves questions it could answer wrong, and its buttons can be read**
 - Some questions that used to be filled, wrongly, are now left for you and outlined when required: whether you know

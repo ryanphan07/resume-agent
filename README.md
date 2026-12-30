@@ -64,7 +64,8 @@ Then open a **new** PowerShell window.
 
 | Command | What it does |
 |---|---|
-| `kitpilot` | The main command: a fast resume per job built on your PC (no Claude; Claude tailors top choices), opens the form and a kit; you fill, submit, press Enter. |
+| `applyboard` | The Apply board: a page on your PC for the whole process (apply, tracker, interviews, messages, answers, numbers). Also a desktop icon. |
+| `kitpilot` | The same applying loop in the terminal: a fast resume per job built on your PC (no Claude; Claude tailors top choices), opens the form and a kit; you fill, submit, press Enter. |
 | `formcheck` | Which required questions your saved answers don't cover yet, for every prepared job (no Claude). `formcheck --answer` asks them in the terminal and saves what you type. |
 | `autopilot` | Applies job after job: tailors and fills the form, then waits. Click Submit, type `done` in a second PowerShell window, and it starts the next job. `autopilot 3` stops after 3. Press Esc to stop. |
 | `nextjob` | One job: tailor + fill, then stops. Also resumes a job left halfway. `nextjob deep` for a top-choice company. |
@@ -72,7 +73,7 @@ Then open a **new** PowerShell window.
 | `done` | You clicked Submit (autopilot does this for you). |
 | `skipjob <reason>` / `laterjob <reason>` | Drop the current job / move it to the end of the list. |
 | `findjobs` | Refill the job list (new-grad SWE/Data/AI, California). |
-| `prepjobs [n]` | Pre-tailor the next n resumes now, no browser (nightly does this at 2 AM). |
+| `prepjobs [n]` | Pre-tailor the next n resumes now, no browser (the night job does this). |
 | `checkinbox` | Reads your Gmail (read-only) and updates statuses: rejections, OAs, interviews, offers. |
 | `track Stripe moved to final round` | Update one application by hand. |
 | `jobstatus`, `joblist`, `jobsheet` | Where things stand, the job list, open the Google Sheet. |

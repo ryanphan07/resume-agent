@@ -51,6 +51,8 @@ gap_model = "sonnet"
 review_model = "sonnet"
 # kitpilot fills Greenhouse / Lever / Ashby forms in your browser (Tampermonkey userscript; autofillinstall).
 autofill = true
+# The Apply board's address: http://127.0.0.1:8767 (applyboard, or its desktop icon).
+board_port = 8767
 # Sites autofill can't fill (Workday and other account portals): "kit" = you fill them, "claude" = Claude fills them
 # in the browser (much more usage).
 unsupported_forms = "kit"

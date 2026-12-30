@@ -653,6 +653,7 @@ class _State:
     env: dict | None = None
     current = None  # the Job kitpilot is on
     filled: set = set()  # ids of the jobs whose form was filled since this process started
+    given: dict = {}  # job id -> {question: answer} as the form was filled, with his edits: kept with the application
     edits: dict = {}  # question -> {q, draft, final}: drafted answers as Ryan left them (for the writing style)
 
 
@@ -662,6 +663,25 @@ STATE = _State()
 def _ids(url: str) -> set[str]:
     # uuid (Lever/Ashby), long number (Greenhouse), or a Workday requisition id like _JR-0012345 / _R12345
     return set(re.findall(r"[0-9a-f]{8}-[0-9a-f-]{27}|(?<=_)[a-z]{1,4}-?\d{4,}|\d{6,}", (url or "").lower()))
+
+
+def shown_value(fill: dict) -> str:
+    """What a fill leaves in its field, in words. '' when it only leaves a note."""
+    if fill.get("file"):
+        return {"resume": "Your resume", "cover": "Your cover letter"}.get(fill["file"], "")
+    v = fill.get("value") or fill.get("option") or fill.get("type_text") or ("Checked" if fill.get("check") else "")
+    return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+
+
+def given_answers(fields: list[dict], plan: dict) -> dict[str, str]:
+    """question -> what the form was filled with, for the copy kept with the application."""
+    labels = {f.get("id"): str(f.get("label") or "").strip() for f in fields if isinstance(f, dict)}
+    out = {}
+    for x in plan.get("fills") or []:
+        q, v = x.get("q") or labels.get(x.get("id")), shown_value(x)  # a drafted answer's q is what /edits calls it too
+        if q and v:
+            out[q] = v
+    return out
 
 
 def job_for(url: str):
@@ -784,6 +804,7 @@ class Handler(BaseHTTPRequestHandler):
                         cover=_file(job.cover_pdf) if job.cover_pdf.exists() else None,
                         update=older(version, script_version()))
             STATE.filled.add(job.id)
+            STATE.given.setdefault(job.id, {}).update(given_answers(req.get("fields") or [], plan))
             if not req.get("more"):  # questions a dropdown revealed: the same fill, so it is announced once
                 EVENTS.put({"type": "filled", "url": req.get("url"), "missing": len(plan["missing"])})
             return self._send(200, plan)
@@ -812,7 +833,11 @@ class Handler(BaseHTTPRequestHandler):
             if STATE.edits:
                 try:
                     from .style import record_edits
-                    record_edits(STATE.cfg, job_for(req.get("url", "")) or STATE.current, list(STATE.edits.values()))
+                    job = job_for(req.get("url", "")) or STATE.current
+                    if job:
+                        STATE.given.setdefault(job.id, {}).update(
+                            {str(e.get("q")): str(e.get("final")) for e in STATE.edits.values() if e.get("final")})
+                    record_edits(STATE.cfg, job, list(STATE.edits.values()))
                 except Exception:  # noqa: BLE001 - learning the style is a bonus; never break the submit event
                     pass
                 STATE.edits = {}

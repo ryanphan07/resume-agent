@@ -10,11 +10,23 @@ One person, one Windows PC, a Google Sheet. Claude Code is the only paid model; 
 | Job state: list, current job, history | [store.py](../resume_tools/store.py) | `jobs\applied.csv`, `jobs\history.jsonl`, `jobs\current.json`, `jobs\prep.json`, `resumes\<Company>\job.json` |
 | Screening and resumes | [screen.py](../resume_tools/screen.py), [fast.py](../resume_tools/fast.py), [tailor.py](../resume_tools/tailor.py), [checks.py](../resume_tools/checks.py) | `resumes\<Company>\` |
 | Forms: a userscript in the browser, served from the PC | [autofill.py](../resume_tools/autofill.py), [autofill.user.js](../resume_tools/data/autofill.user.js) | a secret token in `jobs\` |
+| The Apply board: a page served from the PC that calls the same functions | [board.py](../resume_tools/board.py), [prepare.py](../resume_tools/prepare.py), [board.html](../resume_tools/data/board.html) | `jobs\board.json` (notes, next dates), `jobs\board_key.txt`, `jobs\board_facts.json` (pay and skills, made again when missing), `sent_answers.json` in a job's folder |
+| Who to write to, startups that hire directly, career fairs (no Claude, nothing is sent) | [people.py](../resume_tools/people.py) | `jobs\contacts.csv`, `jobs\whoishiring.json` |
 | Claude calls and written answers | [oneshot.py](../resume_tools/oneshot.py), [writer.py](../resume_tools/writer.py) | drafts in each job's folder |
 | Tracking and inbox | [sheet.py](../resume_tools/sheet.py), [tracker.gs](../google/tracker.gs) | the Google Sheet, `jobs\sheet_outbox.jsonl` |
 
 The user's own files (`data\`, `config.toml`) are inputs. The agent writes to `data\` too, for example when it saves
 a form answer, adds a fact with `updateresume` or installs an imported update.
+
+## The Apply board
+
+It takes `kitpilot`'s place while it is open: it serves the form filler and hears when an application was submitted, so
+only one of the two runs at a time. Reading and small changes happen in the board; preparing a job and every other
+command run as their own process. It listens on 127.0.0.1 only, wants a key (kept in a cookie), and its page can name
+an action from a fixed list, never a command. It never clicks Submit and never sends a message.
+
+It is started through [apply_board.py](../tools/apply_board.py), because an update waits until no `resume_tools`
+process runs. After an update the board says so and offers a restart.
 
 ## When Claude's usage limit is reached
 

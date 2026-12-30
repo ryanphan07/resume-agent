@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apply board</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='5' fill='%2315734a'/%3E%3Cpath d='M9 16.5l5 5 9.5-11' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+/* The Build board's colors and type: the two pages are one pair */
+:root {
+  --paper: #f3f6f6; --sheet: #ffffff; --ink: #12262b; --quiet: #55676c; --rule: #cfd9db; --track: #b9c6c9;
+  --you: #a85503; --go: #15734a; --fix: #b3283b; --busy: #1f62ad; --idle: #6b7b80; --wash: #e6efec;
+  --sign: Bahnschrift, "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --code: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1a1d; --sheet: #17262a; --ink: #e4edee; --quiet: #9db0b5; --rule: #2b3d42; --track: #48606680;
+    --you: #f0a553; --go: #58c48c; --fix: #f0808e; --busy: #74b0f0; --idle: #93a5aa; --wash: #1b302c;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--text); padding-bottom: 90px; }
+h1, h2, h3, h4 { font-family: var(--sign); font-weight: 600; margin: 0; line-height: 1.2; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
+a { color: var(--busy); }
+p { margin: 0; }
+:focus-visible { outline: 3px solid var(--busy); outline-offset: 2px; border-radius: 3px; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+
+header.top { position: sticky; top: 0; z-index: 5; background: var(--paper); border-bottom: 1px solid var(--rule); }
+header.top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px; padding-top: 14px; }
+h1 { font-size: 24px; }
+nav { display: flex; flex-wrap: wrap; gap: 0 20px; flex: 1 1 auto; }
+nav button { background: none; border: 0; border-bottom: 4px solid transparent; padding: 8px 0 9px; color: var(--quiet); }
+nav button:hover { color: var(--ink); }
+nav button[aria-current] { color: var(--ink); font-weight: 600; border-color: var(--go); }
+nav .n { font: 600 12.5px/1 var(--text); color: var(--you); margin-left: 5px; }
+.find { position: relative; width: 230px; margin-bottom: 6px; }
+.find input { width: 100%; }
+.found { position: absolute; right: 0; top: 100%; width: 420px; max-width: 92vw; background: var(--sheet); border: 1.5px solid var(--ink); z-index: 9; max-height: 60vh; overflow: auto; }
+.found button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--rule); padding: 8px 12px; }
+.found button:hover, .found button:focus { background: var(--wash); }
+
+input[type=text], input[type=url], input[type=search], input[type=number], input[type=date], input[type=datetime-local], input[type=email], select, textarea {
+  border: 1.5px solid var(--rule); background: var(--sheet); border-radius: 4px; padding: 6px 10px; min-width: 0; }
+input:hover, select:hover, textarea:hover { border-color: var(--quiet); }
+textarea { width: 100%; resize: vertical; min-height: 76px; line-height: 1.5; }
+input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--go); margin: 0; }
+.b { border: 1.5px solid var(--rule); background: var(--sheet); border-radius: 4px; padding: 5px 13px; white-space: nowrap; text-decoration: none; color: inherit; display: inline-block; }
+.b:hover:not(:disabled) { border-color: var(--ink); }
+.b.main { background: var(--go); border-color: var(--go); color: var(--sheet); font-weight: 600; }
+.b.main:hover:not(:disabled) { filter: brightness(1.12); border-color: var(--go); }
+.b.big { font-size: 17px; padding: 9px 22px; }
+.b.sure { border-color: var(--fix); color: var(--fix); font-weight: 600; }
+.b.plain { border-color: transparent; background: none; color: var(--busy); text-decoration: underline; padding: 5px 4px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.quiet { color: var(--quiet); } .small { font-size: 13.5px; } .grow { flex: 1 1 260px; min-width: 0; }
+.tone-go { color: var(--go); } .tone-you { color: var(--you); } .tone-fix { color: var(--fix); } .tone-busy { color: var(--busy); } .tone-idle { color: var(--idle); }
+
+.notice { margin-top: 18px; padding: 11px 18px; background: var(--sheet); border-left: 5px solid var(--you); display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+section { margin-top: 34px; }
+section > .head { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; padding-bottom: 7px; border-bottom: 2px solid var(--ink); }
+section h2 { font-size: 21px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 0 44px; align-items: start; }
+@media (max-width: 1000px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.empty { padding: 14px 0; color: var(--quiet); }
+
+/* Today: one box for each application of the day's goal */
+.hero { margin-top: 26px; background: var(--sheet); border-top: 5px solid var(--go); border-bottom: 1px solid var(--rule); padding: 22px 26px 22px; }
+.hero h2 { font-size: 27px; }
+.boxes { display: flex; flex-wrap: wrap; gap: 5px; margin: 14px 0 18px; }
+.boxes span { width: 46px; height: 34px; border: 1.5px dashed var(--track); border-radius: 3px; display: grid; place-items: center; font: 600 13px/1 var(--sign); overflow: hidden; }
+.boxes .full { background: var(--go); border: 1.5px solid var(--go); color: var(--sheet); }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.mode { display: grid; grid-template-columns: auto 1fr; gap: 0 11px; align-content: start; border: 1.5px solid var(--rule); border-radius: 4px; padding: 11px 14px; cursor: pointer; }
+.mode:has(:checked) { border-color: var(--go); background: var(--wash); }
+.mode:has(:focus-visible) { outline: 3px solid var(--busy); outline-offset: 2px; }
+.mode input { accent-color: var(--go); width: 17px; height: 17px; margin: 3px 0 0; } .mode b { font-size: 16px; } .mode span { grid-column: 2; color: var(--quiet); font-size: 13.5px; line-height: 1.4; }
+
+/* The application on screen, along its four stations */
+.panel h2 { font-size: 25px; } .panel .role { font-size: 17px; margin-top: 3px; }
+.track { display: grid; grid-template-columns: repeat(4, 1fr); position: relative; margin: 18px 0 16px; max-width: 620px; text-align: center; font-size: 13.5px; color: var(--quiet); --tone: var(--go); }
+.track::before, .track::after { content: ""; position: absolute; left: 12.5%; top: 9px; height: 3px; background: var(--track); }
+.track::before { right: 12.5%; } .track::after { background: var(--tone); width: calc(var(--at) * 25%); }
+.track span { position: relative; padding-top: 25px; } .track span::before { content: ""; position: absolute; left: 50%; top: 10.5px; translate: -50% -50%; width: 10px; height: 10px; border-radius: 50%; background: var(--track); z-index: 1; }
+.track .past::before { background: var(--tone); } .track .here { color: var(--ink); font-weight: 600; } .track .here::before { width: 20px; height: 20px; background: var(--sheet); border: 5px solid var(--tone); }
+.track.t-busy { --tone: var(--busy); } .track.t-fix { --tone: var(--fix); } .track.t-you { --tone: var(--you); }
+@media (prefers-reduced-motion: no-preference) { .track.t-busy .here::before { animation: beat 1.6s ease-in-out infinite; } @keyframes beat { 50% { border-width: 8px; } } }
+.panel .say { font-size: 17px; margin-bottom: 12px; } .panel .line { font: 13.5px/1.5 var(--code); color: var(--quiet); margin: -4px 0 12px; overflow-wrap: anywhere; }
+.warn { border-left: 5px solid var(--you); padding: 5px 0 5px 14px; margin: 10px 0; } .warn li, .warn p { margin: 2px 0; } .warn ul { margin: 0; padding-left: 18px; }
+.under { border-top: 1px solid var(--rule); margin-top: 18px; padding-top: 14px; }
+
+ol.needs { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+ol.needs li { counter-increment: s; display: grid; grid-template-columns: 28px 1fr auto; gap: 1px 8px; padding: 12px 0; border-bottom: 1px solid var(--rule); align-items: center; }
+ol.needs li::before { content: counter(s); font: 600 19px/1 var(--sign); color: var(--quiet); }
+ol.needs b { font: 600 16.5px/1.3 var(--sign); } ol.needs .t-fix b { color: var(--fix); }
+
+.list { list-style: none; margin: 0; padding: 0; }
+.list > li { display: flex; flex-wrap: wrap; gap: 5px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.list > li.pick { background: var(--wash); }
+.who { background: none; border: 0; padding: 0; text-align: left; } .who:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.who b { margin-right: 8px; } .meta { display: block; color: var(--quiet); font-size: 13.5px; }
+.tag { display: inline-block; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--rule); border-radius: 3px; padding: 0 6px; margin: 2px 5px 0 0; color: var(--quiet); }
+.tag.go { color: var(--go); border-color: currentColor; } .tag.you { color: var(--you); border-color: currentColor; } .tag.fix { color: var(--fix); border-color: currentColor; } .tag.busy { color: var(--busy); border-color: currentColor; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { border: 1.5px solid var(--rule); background: none; border-radius: 99px; padding: 3px 13px; font-size: 14px; }
+.chip:hover { border-color: var(--ink); } .chip[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--paper); } .chip i { font-style: normal; opacity: .7; margin-left: 4px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 14px 0; }
+.picked { position: sticky; top: 66px; z-index: 3; background: var(--ink); color: var(--paper); padding: 9px 16px; border-radius: 4px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.picked .b { color: var(--ink); } .picked .b.main { color: var(--sheet); }
+.more { min-width: 34px; padding: 5px 9px; }
+.menu { position: absolute; z-index: 30; background: var(--sheet); border: 1.5px solid var(--ink); min-width: 240px; padding: 5px 0; box-shadow: 0 8px 24px #0f1a1d33; }
+.menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 15px; } .menu button:hover, .menu button:focus { background: var(--wash); outline-offset: -3px; }
+.menu hr { border: 0; border-top: 1px solid var(--rule); margin: 5px 0; }
+
+.stages { display: grid; grid-template-columns: repeat(7, minmax(150px, 1fr)); gap: 12px; overflow-x: auto; padding: 14px 0; }
+.stage { background: #0000; border-top: 4px solid var(--track); padding-top: 8px; min-height: 170px; } .stage.over { background: var(--wash); border-color: var(--go); }
+.stage h3 { font-size: 14.5px; margin-bottom: 8px; } .card { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 8px 10px; margin-bottom: 7px; cursor: grab; } .card .meta { line-height: 1.35; }
+.card select { margin-top: 6px; width: 100%; padding: 2px 5px; font-size: 13px; }
+
+form.fields, .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 14px; align-items: end; padding: 12px 0; }
+.fields label { display: grid; gap: 3px; font-size: 13.5px; color: var(--quiet); } .fields label > * { color: var(--ink); font-size: 15px; } .fields .wide { grid-column: 1 / -1; }
+.block { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 16px 18px; margin-top: 14px; }
+.block > h3 { font-size: 17px; } .block .acts { margin-top: 10px; }
+details > summary { cursor: pointer; color: var(--busy); padding: 4px 0; } details > summary:hover { text-decoration: underline; }
+.sheetrows { width: 100%; border-collapse: collapse; } .sheetrows td { border-bottom: 1px solid var(--rule); padding: 7px 10px 7px 0; vertical-align: top; } .sheetrows td:first-child { width: 42%; color: var(--quiet); } .sheetrows td:last-child { width: 1%; padding-right: 0; }
+.sheetrows .none { color: var(--you); }
+
+#drawer { position: fixed; inset: 0 0 0 auto; width: min(760px, 100vw); background: var(--paper); border-left: 2px solid var(--ink); z-index: 20; overflow: auto; padding: 22px 28px 90px; box-shadow: -12px 0 40px #0f1a1d2e; }
+#drawer h2 { font-size: 23px; padding-right: 60px; } #drawer .shut { position: absolute; right: 22px; top: 18px; } #drawer section { margin-top: 24px; } #drawer section h3 { font-size: 17px; padding-bottom: 5px; border-bottom: 1.5px solid var(--ink); margin-bottom: 8px; }
+.pdf { width: 100%; height: 640px; border: 1px solid var(--rule); background: var(--sheet); }
+.long { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; background: var(--sheet); border: 1px solid var(--rule); padding: 14px 16px; }
+.code { font: 13px/1.55 var(--code); }
+dialog { width: min(900px, 94vw); max-height: 90vh; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); padding: 0; } dialog::backdrop { background: #0f1a1d80; }
+dialog .in { padding: 22px 30px 40px; } dialog .dh { position: sticky; top: 0; background: var(--paper); display: flex; gap: 14px; justify-content: space-between; align-items: center; padding: 14px 30px; border-bottom: 1px solid var(--rule); }
+.md h1, .md h2 { font-size: 20px; margin: 22px 0 8px; } .md h3, .md h4 { font-size: 16.5px; margin: 16px 0 6px; } .md p { margin: 8px 0; max-width: 74ch; } .md ul, .md ol { margin: 6px 0; padding-left: 24px; max-width: 74ch; } .md li { margin: 3px 0; }
+.md pre { background: var(--sheet); border: 1px solid var(--rule); padding: 10px 14px; overflow: auto; font: 13px/1.5 var(--code); } .md code { font: 13px/1.5 var(--code); background: var(--wash); padding: 0 4px; } .md table { border-collapse: collapse; margin: 10px 0; display: block; overflow: auto; } .md td, .md th { border: 1px solid var(--rule); padding: 5px 10px; text-align: left; vertical-align: top; } .md blockquote { margin: 8px 0; padding-left: 14px; border-left: 4px solid var(--rule); color: var(--quiet); }
+
+#dock { position: fixed; left: 0; right: 0; bottom: 0; background: var(--ink); color: var(--paper); z-index: 10; } #dock .wrap { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding-top: 10px; padding-bottom: 10px; } #dock .b { color: var(--ink); } #dock .b.main { color: var(--sheet); } #dock .b.sure { color: var(--fix); }
+#toasts { position: fixed; right: 20px; bottom: 74px; z-index: 40; display: grid; gap: 8px; width: min(420px, 92vw); } .toast { background: var(--sheet); border: 1.5px solid var(--ink); border-left: 6px solid var(--go); padding: 10px 14px; display: flex; gap: 12px; align-items: start; box-shadow: 0 6px 20px #0f1a1d33; } .toast.fix { border-left-color: var(--fix); } .toast.you { border-left-color: var(--you); } .toast.idle { border-left-color: var(--idle); } .toast span { flex: 1; overflow-wrap: anywhere; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 18px; padding: 18px 0 6px; } .stats b { display: block; font: 600 34px/1.1 var(--sign); }
+.days { display: flex; align-items: flex-end; gap: 2px; height: 150px; border-bottom: 1.5px solid var(--ink); position: relative; margin-top: 18px; } .days .d { flex: 1; height: 100%; display: flex; align-items: flex-end; position: relative; } .days .d i { display: block; width: 100%; max-width: 22px; margin: 0 auto; background: var(--go); border-radius: 4px 4px 0 0; } .days .d:hover, .days .d:focus { background: var(--wash); outline-offset: -2px; }
+.days .d:hover::after, .days .d:focus::after { content: attr(data-tip); position: absolute; bottom: 100%; left: 50%; translate: -50% 0; background: var(--ink); color: var(--paper); padding: 3px 9px; white-space: nowrap; font-size: 13px; z-index: 2; } .days .d:nth-child(-n+5)::after { left: 0 !important; translate: 0 !important; } .days .d:nth-last-child(-n+6)::after { left: auto !important; right: 0; translate: 0 !important; }
+.days .goal { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--quiet); font-size: 12.5px; color: var(--quiet); pointer-events: none; } .axis { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--quiet); padding-top: 4px; }
+.outs { width: 100%; border-collapse: collapse; margin: 6px 0 22px; font-variant-numeric: tabular-nums; } .outs th { text-align: right; font-weight: 400; color: var(--quiet); font-size: 13px; padding: 4px 0 4px 12px; } .outs th:first-child, .outs td:first-child { text-align: left; padding-left: 0; } .outs td { text-align: right; padding: 6px 0 6px 12px; border-top: 1px solid var(--rule); } .outs .split { width: 34%; }
+.split span { display: flex; gap: 2px; height: 12px; } .split i { display: block; min-width: 3px; border-radius: 2px; } .o-positive { background: var(--go); } .o-rejected { background: var(--fix); } .o-silent { background: var(--idle); } .o-waiting { background: var(--track); }
+.key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; color: var(--quiet); padding: 10px 0 2px; } .key i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.meter { display: grid; grid-template-columns: minmax(0, 1fr) minmax(50px, 1.5fr) 84px; gap: 3px 12px; align-items: center; padding: 4px 0; font-size: 14px; } .meter > i { display: block; height: 10px; background: var(--rule); border-radius: 3px; overflow: hidden; } .meter > i > i { display: block; height: 100%; background: var(--busy); border-radius: 0 3px 3px 0; } .meter > :last-child { text-align: right; color: var(--quiet); }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 44px; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <h1>Apply board</h1>
+  <nav id="nav" aria-label="Sections"></nav>
+  <div class="find"><input type="search" id="find" placeholder="Find a company or role  ( / )" aria-label="Find a company or role" autocomplete="off"><div class="found" id="found" hidden></div></div>
+</div></header>
+<div class="wrap"><div id="notices"></div><main id="main"><p class="empty">Reading your jobs...</p></main></div>
+<div id="drawer" role="dialog" aria-label="Job" tabindex="-1" hidden></div>
+<dialog id="reader"></dialog>
+<div id="dock" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script nonce="__NONCE__">
+"use strict";
+/* Everything shown comes from /api/state (all of it, when something changed) and /api/pulse (every two seconds). Text
+   from postings and emails is only ever put in as text, never as HTML. */
+const $ = id => document.getElementById(id);
+let S = null, P = null, born = null, lastToast = null, lost = 0;
+const ui = { tab: "today", jobs: "all", base: "", sort: "best", q: "", app: "open", look: "list", appq: "", aq: "", picked: new Set(), open: null, job: null, kit: null, goal: null, tasks: false };
+
+function h(spec, props, ...kids) {
+  const [tag, ...cls] = spec.split("."), el = document.createElement(tag || "div");
+  if (cls.length) el.className = cls.join(" ");
+  if (props instanceof Node || typeof props !== "object" || Array.isArray(props) || props === null) { kids.unshift(props); props = {}; }
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style") for (const [a, b] of Object.entries(v)) el.style.setProperty(a, b);
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else if (k === "cls") el.className += " " + v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(9)) if (kid !== undefined && kid !== null && kid !== false && kid !== "") el.append(kid);
+  return el;
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+const day = iso => iso ? new Date(iso.slice(0, 10) + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+const clock = iso => iso ? new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+const ago = iso => { if (!iso) return ""; const n = Math.round((new Date(S.today + "T12:00") - new Date(iso.slice(0, 10) + "T12:00")) / 864e5); return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`; };
+const since = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return !t ? "never" : m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const web = url => /^https?:\/\//i.test(url || "") ? url : null;
+const link = (url, text, cls = "a") => web(url) ? h(cls, { href: url, target: "_blank", rel: "noreferrer noopener" }, text) : null;
+
+/* ---------------------------------------------------------------- talking to the board */
+async function get(path) {
+  const r = await fetch(path);
+  const d = await r.json();
+  if (d.key === false) throw new Error("nokey");
+  if (d.ok === false) throw new Error(d.error || "That did not work.");
+  return d;
+}
+async function act(name, data = {}, quiet) {
+  let d;
+  try {
+    const r = await fetch("/api/do", { method: "POST", headers: { "Content-Type": "application/json", "X-Board": "1" }, body: JSON.stringify({ ...data, do: name }) });
+    d = await r.json();
+  } catch { d = { ok: false, error: "The board does not answer. Is its window still open?" }; }
+  if (!d.ok) toast(d.error || "That did not work.", "fix");
+  else if (d.said && !quiet) toast(d.said, "go", d.undo);
+  pulse(true);
+  return d.ok;
+}
+function toast(text, tone = "go", undo) {
+  const el = h("div.toast." + tone, h("span", text),
+    undo && h("button.b", { type: "button", onclick: () => { el.remove(); const { do: name, ...rest } = undo; act(name, rest); } }, "Undo"),
+    h("button.b.plain", { type: "button", "aria-label": "Dismiss", onclick: () => el.remove() }, "×"));
+  $("toasts").append(el);
+  while ($("toasts").children.length > 5) $("toasts").firstChild.remove();
+  setTimeout(() => el.remove(), undo ? 15000 : tone === "fix" ? 14000 : 6500);
+}
+const btn = (label, fn, cls = "", more = {}) => h("button.b", { type: "button", cls, ...more, onclick: async e => { const el = e.currentTarget; el.disabled = true; try { await fn(e); } finally { el.disabled = false; } } }, label);
+/* Two clicks for what can't be taken back */
+function sure(label, again, fn, cls = "") {
+  let armed = 0;
+  const el = h("button.b", { type: "button", cls, onclick: async () => {
+    if (!armed) { armed = setTimeout(() => { armed = 0; el.textContent = label; el.classList.remove("sure"); }, 4000); el.textContent = again; el.classList.add("sure"); return; }
+    clearTimeout(armed); armed = 0; el.disabled = true; await fn(); el.disabled = false; el.textContent = label; el.classList.remove("sure");
+  } }, label);
+  return el;
+}
+const copy = (text, what = "Copied") => navigator.clipboard.writeText(text).then(() => toast(what + ".", "idle"), () => toast("The browser did not allow copying.", "fix"));
+const copyBtn = (text, label = "Copy") => btn(label, () => copy(text), "small");
+
+/* ---------------------------------------------------------------- drawing without losing what he typed */
+function redraw(root, make) {
+  const kept = {}, at = document.activeElement, name = root.contains(at) ? at.dataset.keep : null, sel = name && "selectionStart" in at ? [at.selectionStart, at.selectionEnd] : null;
+  root.querySelectorAll("[data-keep]").forEach(e => { kept[e.dataset.keep] = e.tagName === "DETAILS" ? e.open : e.type === "checkbox" ? e.checked : e.dataset.was === e.value ? undefined : e.value; });
+  const scroll = root.scrollTop, kids = make();
+  root.replaceChildren(...[kids].flat(9).filter(Boolean));
+  root.querySelectorAll("[data-keep]").forEach(e => {
+    const v = kept[e.dataset.keep];
+    if (e.tagName !== "DETAILS" && e.type !== "checkbox") e.dataset.was = e.value;
+    if (v === undefined) return;
+    if (e.tagName === "DETAILS") e.open = v; else if (e.type === "checkbox") e.checked = v; else e.value = v;
+  });
+  root.scrollTop = scroll;
+  if (name) { const e = root.querySelector(`[data-keep="${CSS.escape(name)}"]`); if (e) { e.focus({ preventScroll: true }); try { if (sel && sel[0] !== null) e.setSelectionRange(...sel); } catch { /* not a text field */ } } }
+}
+const field = (keep, props = {}) => h(props.rows ? "textarea" : "input", { type: props.rows ? null : "text", "data-keep": keep, id: "f-" + keep, ...props });
+const val = keep => { const e = document.querySelector(`[data-keep="${CSS.escape(keep)}"]`); return e ? (e.type === "checkbox" ? e.checked : e.value.trim()) : ""; };
+const clear = (...keeps) => keeps.forEach(k => { const e = document.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (e) e.value = e.dataset.was = ""; });
+const label = (text, el, cls = "") => h("label", { cls }, text, el);
+const pick = (options, value, onchange, more = {}) => { const el = h("select", { onchange: e => onchange && onchange(e.target.value), ...more }, options.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h("option", { value: v }, t); })); el.value = value; return el; };
+const fold = (keep, title, ...kids) => h("details", { "data-keep": keep }, h("summary", title), kids);
+let waiting = false;
+function render() {
+  if (!S) return;
+  if (document.activeElement && document.activeElement.tagName === "SELECT" && $("main").contains(document.activeElement)) { waiting = true; return; }
+  waiting = false;
+  drawNav(); drawNotices();
+  redraw($("main"), VIEWS[ui.tab]);
+  if (ui.clip && ui.tab === "jobs") { const e = document.querySelector("[data-keep=add-url]"); e.value = ui.clip; ui.clip = null; e.focus(); toast("Add this job, or add it and apply right away.", "you"); }
+  drawDock();
+}
+document.addEventListener("focusout", () => setTimeout(() => waiting && render(), 0));
+function go(tab, extra = {}) { Object.assign(ui, extra, { tab }); history.replaceState(null, "", "#" + tab); closeMenu(); shut(); render(); scrollTo(0, 0); }
+
+const TABS = { today: "Today", jobs: "Jobs", tracker: "Tracker", interviews: "Interviews", people: "People", messages: "Messages", answers: "Answers", insights: "Insights", tools: "Tools" };
+function drawNav() {
+  const n = { jobs: 0, messages: S.replies.length + S.inbox.rows.length, answers: S.questions.filter(q => q.kind === "save" && q.required).length, interviews: S.interviews.filter(e => e.status === "upcoming").length, tools: P.tasks.filter(t => t.running && t.name !== "ready").length };
+  $("nav").replaceChildren(...Object.entries(TABS).map(([k, t]) => h("button", { type: "button", "aria-current": k === ui.tab ? "page" : null, onclick: () => go(k) }, t, n[k] ? h("span.n", String(n[k])) : "")));
+}
+function drawNotices() {
+  const out = [];
+  if (lost > 2) out.push(h("div.notice", h("span.grow", "The board does not answer. If you closed its window, open it with the icon on your desktop.")));
+  if (P.filler === "busy") out.push(h("div.notice", h("span.grow", "kitpilot is open in a PowerShell window and is the one filling forms. Close that window to apply from here.")));
+  if (P.update) out.push(h("div.notice", h("span.grow", "A new version is installed. Restart the board to use it."), btn("Restart", () => act("restart"), "main")));
+  $("notices").replaceChildren(...out);
+}
+
+/* ---------------------------------------------------------------- the application on screen */
+const STAGE = { ready: [0, "busy"], blocked: [0, "fix"], posting: [0, "you"], company: [0, "you"], failed: [0, "fix"], paused: [0, "you"], open: [1, "you"], filled: [2, "you"], recording: [3, "busy"] };
+function applyPanel() {
+  const a = P.apply, s = P.session, [at, tone] = STAGE[a.stage] || [0, "you"], id = a.id, k = ui.kit && ui.kit.id === id ? ui.kit : null;
+  const skip = h("span.acts", btn("Later", () => act("skip", { id, later: true, reason: "later" })), btn("Skip", () => act("skip", { id })));
+  const submitted = sure("I submitted it", "Yes, record it", () => act("submitted", { id }), a.auto && a.stage !== "filled" ? "" : "main");
+  let say = "", line = null, body = null, acts = [];
+  if (a.stage === "ready") { say = "Getting it ready"; line = a.line; acts = [/tailor|claude/i.test(a.line || "") ? btn("Use the fast resume now", () => act("fast_now")) : null, skip]; }
+  if (a.stage === "blocked") { say = "Something speaks against this one"; body = h("div.warn", a.why); acts = [btn("Skip it", () => act("skip", { id, reason: a.why.slice(0, 180) }), "main"), btn("Apply anyway", () => act("apply", { id, anyway: true }))]; }
+  if (a.stage === "failed") { say = "It could not be prepared"; body = h("div.warn", a.why); acts = [btn("Try again", () => act("apply", { id, anyway: a.anyway }), "main"), skip]; }
+  if (a.stage === "paused") { say = "Not opened yet"; acts = [btn("Go on", () => act("apply", { id, anyway: a.anyway }), "main"), skip]; }
+  if (a.stage === "recording") say = "Recording it";
+  if (a.stage === "posting") { say = "The site did not give the posting's text"; body = h("div", h("p.quiet", "It is open in your browser now. Copy the whole job description there and paste it here."), field("posting", { rows: 5, "aria-label": "The job description" })); acts = [btn("Save and go on", () => act("posting", { id, text: val("posting") }), "main"), skip]; }
+  if (a.stage === "company") { say = "Which company is this?"; body = h("div.fields", label("Company", field("co-name")), label("Job title", field("co-role"))); acts = [btn("Save and go on", () => act("name", { id, company: val("co-name"), role: val("co-role") }), "main"), link(a.url, "See the posting", "a.b"), skip]; }
+  if (a.stage === "open" || a.stage === "filled") {
+    say = a.agent ? "Claude fills it in, in its own window. Check it, then click Submit there" :
+      a.stage === "filled" ? (a.missing ? `Filled in. ${plural(a.missing, "field needs", "fields need")} you, outlined in yellow. Then click Submit on the page` : "Filled in. Read it through and click Submit on the page") :
+        a.site === "workday" ? "Sign in on the page first. Each step then fills itself; you click Submit at the end" :
+          a.auto ? "The form is open in your browser and fills itself" : "The form is open. This site does not fill itself: copy your answers from below";
+    acts = [submitted, btn("Open the form again", () => act("reopen", { id })), skip,
+      h("button.b.more", { type: "button", "aria-label": "More", onclick: e => menu(e, [["Let Claude fill it in", () => act("claude_fills", { id })], ["Write a cover letter", () => act("write", { id, cover: true })], ["Tailor the resume with Claude", () => act("tailor", { id })], null, ["Open its folder", () => act("open", { id, what: "folder" })], ["Put it back on the list", () => act("close")]]) }, "⋯")];
+  }
+  const warns = [...(a.check || []), a.limited ? "Claude's usage limit is reached, so longer answers are left for you" : null].filter(Boolean);
+  return h("div.hero.panel",
+    h("h2", a.company), h("p.role", h("button.who", { type: "button", onclick: () => openJob(id) }, a.role)),
+    h("div.track", { cls: "t-" + tone, style: { "--at": at } }, ["Prepared", "Open", "Filled in", "Submitted"].map((t, i) => h("span", { cls: i < at ? "past" : i === at ? "here" : "" }, t))),
+    h("p.say", say + "."), line && h("p.line", line), body,
+    warns.length > 0 && at > 0 && h("div.warn", h("p", "Check before you submit:"), h("ul", warns.map(w => h("li", w)))),
+    h("div.acts", acts, s.on && h("span.quiet", `${s.done}${s.goal ? " of " + s.goal : ""} done in this session${s.skipped ? `, ${s.skipped} skipped` : ""}`), s.on && btn("Stop after this one", () => act("stop"), "plain")),
+    at > 0 && k && h("div.under", k.resume && h("div.acts", h("span", "Resume: ", h("a", { href: `/file/${id}/resume.pdf`, target: "_blank" }, k.resume_name)), copyBtn(k.resume_path, "Copy its path"), k.cover && h("a.b", { href: `/file/${id}/cover.pdf`, target: "_blank" }, "Cover letter"), a.copied && h("span.quiet.small", "The path is on your clipboard: paste it into the upload window")),
+      writer(id), h("details", { "data-keep": "kit", open: !a.auto }, h("summary", "Your answers, to copy"), sheet(k))));
+}
+const writer = id => h("div", { style: { "margin-top": "12px" } }, h("div.fields", label("A question the form asks that has no answer yet", field("wq-" + id, { rows: 2, placeholder: "Paste it here. Put an empty line between two questions" }), "wide")), btn("Write an answer", async () => { if (await act("write", { id, text: val("wq-" + id) })) clear("wq-" + id); }));
+function sheet(k) {
+  const rows = k.form.map(f => [f.q, f.a, f.required, f.draft]);
+  const base = S.answers.map(a => [a.q, a.a.replace(/\s+\((?!ref )[a-z][^()]*\)\s*$/, "")]);
+  const row = ([q, a, need, draft]) => h("tr", h("td", q), a ? h("td", a, draft && h("span.tag.busy", { style: { "margin-left": "6px" } }, "drafted")) : h("td.none", need ? "Yours to answer" : "Optional"), h("td", a && copyBtn(a)));
+  const drafts = (k.docs.find(d => d.name === "notes.md") || { text: "" }).text.split(/^## Draft form answers\s*$/m)[1];
+  return h("div", rows.length > 0 && h("div", h("h4", "On this form"), h("table.sheetrows", h("tbody", rows.map(row)))), k.unreadable && h("p.empty", "This site's questions can't be read ahead of time."),
+    drafts && h("div", h("h4", { style: { "margin-top": "14px" } }, "Drafted answers"), h("div.md", md(drafts.split(/^## /m)[0]))),
+    h("h4", { style: { "margin-top": "14px" } }, "Your saved answers"), h("table.sheetrows", h("tbody", base.map(row))));
+}
+function drawDock() {
+  const a = P.apply, el = $("dock");
+  el.hidden = !a.id || ui.tab === "today";
+  if (el.hidden) return el.replaceChildren();
+  const say = { ready: "getting ready", blocked: "needs a decision", posting: "needs the posting", company: "needs a name", failed: "could not be prepared", paused: "not opened yet", open: "form is open", filled: a.missing ? `filled in, ${plural(a.missing, "field")} left` : "filled in", recording: "recording" }[a.stage];
+  el.replaceChildren(h("div.wrap", h("span.grow", h("b", a.company), " ", say), ["open", "filled"].includes(a.stage) && sure("I submitted it", "Yes, record it", () => act("submitted", { id: a.id }), "main"), btn("Show", () => go("today"))));
+}
+
+/* ---------------------------------------------------------------- Today */
+const isNew = j => j.posted && daysSince(j.posted) <= 3;
+const quick = j => j.auto && j.site !== "workday" && j.resume && !j.open && j.named;
+function startPanel() {
+  const left = Math.max(0, S.goal - S.done), counts = { quick: S.jobs.filter(quick).length, best: S.jobs.length, top: S.jobs.filter(j => j.top || j.marked).length, new: S.jobs.filter(isNew).length };
+  const mode = ui.mode || (counts[S.mode] ? S.mode : "best"), todays = S.apps.filter(a => a.date === S.today), n = ui.goal ?? (left || 5);
+  const opt = (v, t, d) => h("label.mode", h("input", { type: "radio", name: "mode", checked: v === mode, onchange: () => { ui.mode = v; } }), h("b", `${t} (${counts[v]})`), h("span", d));
+  return h("div.hero", h("h2", S.goal ? (S.done >= S.goal ? `${S.done} today. That is the goal` : `${S.done} of ${S.goal} today`) : `${S.done} today`),
+    h("div.boxes", { role: "img", "aria-label": `${S.done} of ${S.goal} applications today` }, Array.from({ length: Math.min(60, Math.max(S.goal, S.done)) }, (_, i) => todays[i] || i < S.done ? h("span.full", { title: todays[i] ? `${todays[i].company}, ${todays[i].role}` : "" }, todays[i] ? todays[i].company.slice(0, 5) : "✓") : h("span"))),
+    S.jobs.length ? [h("div.modes", { role: "radiogroup", "aria-label": "Which jobs" },
+      opt("quick", "Quick ones first", "The form fills itself, the resume is ready and no question is open"),
+      opt("best", "Best first", "Your list in its order, whatever the site"),
+      opt("top", "Top choices", "Your top companies and the jobs you marked"),
+      opt("new", "Just posted", "Up to three days old. Applying early is better")),
+    h("div.acts", btn("Start applying", () => act("start", { mode: ui.mode || mode, goal: +val("goal") || 0 }, true), "main big"), h("label", "Stop after ", h("input", { type: "number", min: 0, max: 200, value: n, "data-keep": "goal", style: { width: "76px" }, oninput: e => { ui.goal = +e.target.value; } })),
+      h("span.quiet.grow", "Each form opens in your browser. You check it and click Submit; the board records it and opens the next."))] :
+      h("div.acts", h("span", "The list is empty."), btn("Find more jobs", () => act("tool", { name: "refill" }), "main")));
+}
+function viewToday() {
+  const todo = S.todo, next = S.jobs.filter(j => j.id !== P.apply.id).slice(0, 7);
+  return [P.apply.id ? applyPanel() : startPanel(),
+    h("div.cols", h("div",
+      todo.length > 0 && h("section", h("div.head", h("h2", "Needs you")), h("ol.needs", todo.map(t => h("li", { cls: "t-" + t.tone }, h("div", h("b", t.what), h("div.quiet", t.why + ".")), btn(t.button, () => { if (t.id) { go(t.view); openJob(t.id); } else go(t.view, t.view === "jobs" ? { jobs: t.filter || "all" } : t.view === "tracker" ? { app: t.filter || "open", look: "list" } : {}); }))))),
+      h("section", h("div.head", h("h2", "Next on the list"), h("button.b.plain", { type: "button", onclick: () => go("jobs") }, `All ${S.jobs.length}`)), next.length ? h("ul.list", next.map(j => jobRow(j))) : h("p.empty", "Nothing waits. Find more jobs under Tools."))),
+    h("aside",
+      S.problems.length > 0 && h("section", h("div.head", h("h2", "To fix")), S.problems.map(p => h("div", { style: { padding: "10px 0", "border-bottom": "1px solid var(--rule)" } }, h("p", p.what), p.tool ? btn("Try again", () => act("tool", { name: p.tool })) : p.act ? btn("Update it", () => act(p.act)) : p.fix && h("p.quiet.small.code", p.fix)))),
+      h("section", h("div.head", h("h2", "Practice")), practiceToday()),
+      h("section", h("div.head", h("h2", "While you were away")), S.fresh.length > 0 && h("div", h("p", { style: { "padding-top": "10px" } }, h("b", "New matches")), h("ul", { style: { margin: "4px 0", "padding-left": "18px" } }, S.fresh.slice(-6).map(f => h("li.small", f.replace(/ \(.*$/, "").replace(" | ", ": "))))), h("div.small", { style: { "white-space": "pre-wrap", padding: "10px 0" } }, S.overnight.replace(/ \((formcheck|kitpilot)[^)]*\)/g, "") || "No report from the night job yet."))))];
+}
+function practiceToday() {
+  const log = (x, result) => act("practice", { slug: x.slug, result, mins: +val("min-" + x.slug) || null });
+  return h("ul.list", S.practice.today.map(x => h("li", h("span.grow", link(x.link, x.title), h("span.meta", `${x.level}, ${x.pattern}`)),
+    x.done ? h("span.tone-go", { solved: "Solved", hint: "With a hint", failed: "Not solved" }[x.done]) :
+      [h("input", { type: "number", min: 1, max: 300, placeholder: "min", "aria-label": `Minutes for ${x.title}`, "data-keep": "min-" + x.slug, style: { width: "70px" } }),
+        h("button.b", { type: "button", onclick: e => menu(e, [["Solved it", () => log(x, "solved")], ["Needed a hint", () => log(x, "hint")], ["Could not solve it", () => log(x, "failed")]]) }, "Log it")])));
+}
+
+/* ---------------------------------------------------------------- Jobs */
+const CLIP = `javascript:void(window.open(${JSON.stringify(location.origin + "/#add=")}+encodeURIComponent(location.href)))`;
+const FILTERS = { all: ["All", () => true], quick: ["Quick ones", quick], top: ["Top choices", j => j.top || j.marked], fresh: ["Just posted", isNew], open: ["Questions open", j => j.open > 0], bare: ["No resume yet", j => !j.resume], known: ["Someone there", j => j.people || j.alumni], unnamed: ["No name", j => !j.named] };
+const SITE = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday", handshake: "Handshake" };
+const daysSince = d => Math.round((new Date(S.today + "T12:00") - new Date(d.slice(0, 10) + "T12:00")) / 864e5);
+const payTop = p => Math.max(0, ...[...(p || "").matchAll(/(\d[\d,.]*)\s*(k)?/gi)].map(m => { const n = parseFloat(m[1].replace(/,/g, "")); return m[2] ? n * 1000 : n < 400 ? n * 2080 : n; }));
+const shortPay = p => { const n = [...p.matchAll(/(\d[\d,.]*)\s*(k)?/gi)].map(m => { const v = parseFloat(m[1].replace(/,/g, "")); return m[2] || v < 1000 ? v : Math.round(v / 1000); }); return n.length > 1 && payTop(p) >= 30000 && !/hour|hr\b/i.test(p) ? `$${n[0]}K to $${n[1]}K` : p; };
+function jobRow(j, tick) {
+  const again = j.before.length > 0;
+  const menuFor = e => menu(e, [["Put it first", () => act("top", { id: j.id })], ["Move it to the end", () => act("skip", { id: j.id, later: true, reason: "later" })], [j.marked ? "Keep the fast resume" : "Tailor its resume tonight", () => act("mark", { id: j.id })], ["Tailor its resume now", () => act("tailor", { id: j.id })], !j.resume && ["Prepare it without opening", () => act("prepare", { ids: [j.id] })], null,
+    ...["Not interested", "Wrong location", "Needs more experience", "Not a software job"].map(r => ["Skip: " + r.toLowerCase(), () => act("skip", { id: j.id, reason: r.toLowerCase() })]), null, [`Never show ${j.company}`, () => confirmBlock(j)]].filter(x => x !== false));
+  return h("li", { cls: ui.picked.has(j.id) && tick ? "pick" : "" }, tick && h("input", { type: "checkbox", checked: ui.picked.has(j.id), "aria-label": `Select ${j.company}`, onclick: e => { e.target.checked ? ui.picked.add(j.id) : ui.picked.delete(j.id); render(); } }),
+    h("button.who.grow", { type: "button", onclick: () => openJob(j.id) }, h("b", j.named ? j.company : "Company not known"), j.role,
+      h("span.meta", [j.location.split(";").slice(0, 2).join(", "), j.posted && "posted " + ago(j.posted), j.pay && shortPay(j.pay), SITE[j.site] || j.site, j.asked > 0 && `${j.has} of ${j.asked} skills`, `score ${j.score}`].filter(Boolean).join(" · ")),
+      h("span", j.rule && h("span.tag.fix", { title: j.rule }, "Company rule"), again && h("span.tag.you", { title: j.before.map(b => `${b.role}: ${b.status}`).join("\n") }, "Applied there before"), !j.named && h("span.tag.fix", "Needs a name"),
+        j.resume === "tailored" ? h("span.tag.go", "Tailored resume") : j.resume ? h("span.tag.go", "Resume ready") : h("span.tag", j.posting ? "Resume at the start" : "Not prepared"), j.open > 0 && h("span.tag.you", plural(j.open, "question") + " open"), !j.auto && h("span.tag", "You fill the form"),
+        (j.top || j.marked) && h("span.tag.busy", j.top ? "Top choice" : "Marked"), j.flags.includes("fresh") ? h("span.tag.busy", "New") : j.posted && daysSince(j.posted) > 30 && h("span.tag.you", { title: "Old postings are often filled, or never were real openings" }, `Posted ${daysSince(j.posted)} days ago`), j.lately > 1 && h("span.tag.you", { title: "Many applications to one company get fewer interviews each, so a session opens others first" }, `${j.lately} sent there in two weeks`), j.people > 0 && h("span.tag.busy", `You know ${j.people}`), j.alumni && h("span.tag.busy", "Berkeley alumni"))),
+    btn("Apply", async () => { if (await act("apply", { id: j.id })) go("today"); }, "main"), h("button.b.more", { type: "button", "aria-label": `More for ${j.company}`, onclick: menuFor }, "⋯"));
+}
+function confirmBlock(j) {
+  read({ title: `Never show ${j.company}`, node: h("div", h("p", `This adds a rule to company_rules.md and takes every job at ${j.company} off your list.`), h("div.fields", label("Why, for later", field("block-why"), "wide")), h("div.acts", btn(`Block ${j.company}`, async () => { if (await act("block", { company: j.company, reason: val("block-why") })) $("reader").close(); }, "main"), btn("Cancel", () => $("reader").close()))) });
+}
+function shownJobs() {
+  const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean), f = (FILTERS[ui.jobs] || FILTERS.all)[1];
+  const out = S.jobs.filter(j => f(j) && (!ui.base || j.base === ui.base) && words.every(w => `${j.company} ${j.role} ${j.location} ${j.source} ${j.site}`.toLowerCase().includes(w)));
+  if (ui.sort === "new") out.sort((a, b) => (b.posted || b.added).localeCompare(a.posted || a.added));
+  if (ui.sort === "pay") out.sort((a, b) => payTop(b.pay) - payTop(a.pay));
+  if (ui.sort === "fit") out.sort((a, b) => (b.asked ? b.has / b.asked : -1) - (a.asked ? a.has / a.asked : -1) || b.asked - a.asked);
+  if (ui.sort === "name") out.sort((a, b) => a.company.localeCompare(b.company));
+  return out;
+}
+function viewJobs() {
+  const have = new Set(S.jobs.map(j => j.id)); ui.picked.forEach(id => have.has(id) || ui.picked.delete(id));
+  const ids = [...ui.picked], rows = ui.jobs === "skipped" ? [] : shownJobs(), n = ids.length;
+  const add = async apply => { if (await act("add", { url: val("add-url"), apply })) clear("add-url"); };
+  return [h("section", h("div.head", h("h2", "Jobs"), h("span.quiet.grow", `${S.jobs.length} on the list, ${S.jobs.filter(j => j.resume).length} with a resume`), btn("Remove closed postings", () => act("still_open")), btn("Sweep company boards", () => act("tool", { name: "sweep" })), btn("Find more jobs", () => act("tool", { name: "refill" }))),
+    h("form.bar", { onsubmit: e => { e.preventDefault(); add(false); } }, h("input.grow", { type: "url", "data-keep": "add-url", placeholder: "Paste the link of a job you found", "aria-label": "Link of a job" }), h("button.b", "Add it"), btn("Add and apply", () => add(true), "main")),
+    fold("clip", "Save jobs from any website with one click", h("div.acts", { style: { padding: "6px 0 10px" } }, h("a.b", { href: CLIP, draggable: "true", onclick: e => { e.preventDefault(); toast("Drag it to your bookmarks bar instead of clicking it.", "you"); } }, "Save to Apply board"), h("span.quiet.grow", "Drag this button to your bookmarks bar (Ctrl+Shift+B shows it). On a job page, click it: the board opens with the link filled in."))),
+    h("div.bar", h("div.chips", Object.entries(FILTERS).filter(([k]) => k !== "unnamed" || S.jobs.some(j => !j.named)).map(([k, [t, f]]) => h("button.chip", { type: "button", "aria-pressed": String(ui.jobs === k), onclick: () => { ui.jobs = k; render(); } }, t, h("i", String(S.jobs.filter(f).length)))), h("button.chip", { type: "button", "aria-pressed": String(ui.jobs === "skipped"), onclick: () => { ui.jobs = "skipped"; render(); } }, "Skipped", h("i", String(S.skipped.length)))),
+      h("input", { type: "search", placeholder: "Filter", "aria-label": "Filter jobs", "data-keep": "jobs-q", value: ui.q, oninput: e => { ui.q = e.target.value; render(); } }), pick([["", "Every resume type"], "SWE", "Data", "AI"], ui.base, v => { ui.base = v; document.activeElement.blur(); render(); }, { "aria-label": "Resume type" }), pick([["best", "Best first"], ["new", "Newest first"], ["pay", "Highest pay first"], ["fit", "Most skills covered"], ["name", "By company"]], ui.sort, v => { ui.sort = v; document.activeElement.blur(); render(); }, { "aria-label": "Order" })),
+    n > 0 && h("div.picked", h("b", `${n} selected`), btn(`Apply to ${n === 1 ? "it" : "these " + n}`, async () => { if (await act("start", { mode: "chosen", ids, goal: 0 }, true)) { ui.picked.clear(); go("today"); } }, "main"), btn("Prepare", () => act("prepare", { ids })), btn("To the end", () => act("skip", { ids, later: true, reason: "later" })), btn("Skip", async () => { if (await act("skip", { ids })) ui.picked.clear(); }), btn("Clear", () => { ui.picked.clear(); render(); })),
+    ui.jobs === "skipped" ? h("ul.list", S.skipped.map(j => h("li", h("button.who.grow", { type: "button", onclick: () => openJob(j.id) }, h("b", j.company || "Unknown"), j.role, h("span.meta", `${day(j.time)}: ${j.reason}`)), link(j.url, "Posting", "a.b"), btn("Put it back", () => act("unskip", { id: j.id }))))) :
+      rows.length ? [h("div.bar.small", h("label.acts", h("input", { type: "checkbox", checked: rows.every(j => ui.picked.has(j.id)), onclick: e => { rows.forEach(j => e.target.checked ? ui.picked.add(j.id) : ui.picked.delete(j.id)); render(); } }), `Select all ${rows.length}`)), h("ul.list", rows.map(j => jobRow(j, true)))] : h("p.empty", "No job fits this filter."))];
+}
+
+/* ---------------------------------------------------------------- Tracker */
+const STAGES = [["Applied", ["Applied", "No Response"]], ["Assessment", ["Online Assessment"]], ["Screen", ["Recruiter Screen"]], ["Technical", ["Technical Interview"]], ["Final round", ["Final Round"]], ["Offer", ["Offer", "Accepted"]], ["Closed", ["Rejected", "Withdrawn"]]];
+const statusPick = a => pick(S.statuses, a.status, async v => { document.activeElement.blur(); await act("status", { id: a.id, status: v }); }, { "aria-label": `Status of ${a.company}` });
+const toneOf = s => /reject|withdr/i.test(s) ? "fix" : /offer|accept/i.test(s) ? "go" : /applied|no resp/i.test(s) ? "" : "busy";
+const SILENT = 45;
+const APPS = { open: ["Open", a => !/reject|withdr|accept/i.test(a.status)], moving: ["In talks", a => /assess|screen|tech|final|offer/i.test(a.status)], follow: ["Worth a nudge", a => a.follow], silent: ["Silent", a => a.status === "Applied" && a.age >= SILENT], closed: ["Closed", a => /reject|withdr|accept/i.test(a.status)], all: ["All", () => true] };
+function nudge(a) {
+  const name = (S.answers.find(x => /^name$/i.test(x.q)) || { a: "" }).a.replace(/\s*\(.*$/, ""), text = `Hi,\n\nI applied for the ${a.role} role at ${a.company} on ${day(a.date)} and wanted to follow up. I am still interested. Is there anything else I can send that would help?\n\nThank you,\n${name}`;
+  const box = h("textarea", { rows: 9, "aria-label": "The email" }); box.value = text;
+  const gmail = h("a.b.main", { href: "#", target: "_blank", rel: "noreferrer noopener", onclick: e => { e.currentTarget.href = "https://mail.google.com/mail/?" + new URLSearchParams({ authuser: S.email, view: "cm", fs: "1", su: `Following up: ${a.role}`, body: box.value }); } }, "Open in Gmail");
+  read({ title: `Follow up with ${a.company}`, node: h("div", h("p.quiet", "Send it to the recruiter, if you have a name or an address. One follow-up is enough."), h("div", { style: { margin: "10px 0" } }, box), h("div.acts", gmail, btn("Copy", () => copy(box.value)), btn("I sent it", async () => { if (await act("app_note", { id: a.id, nudged: true })) $("reader").close(); }), link(peopleAt(a.company, "recruiter"), "Find a recruiter on LinkedIn", "a.b"))) });
+}
+const peopleAt = (company, more) => "https://www.linkedin.com/search/results/people/?" + new URLSearchParams({ keywords: `${company} ${more}` });
+function viewTracker() {
+  const w = ui.appq.toLowerCase(), hit = a => !w || `${a.company} ${a.role} ${a.location}`.toLowerCase().includes(w), rows = S.apps.filter(a => APPS[ui.app][1](a) && hit(a));
+  const list = h("ul.list", rows.map(a => h("li", h("button.who.grow", { type: "button", onclick: () => openJob(a.id) }, h("b", a.company), a.role, h("span.meta", [`applied ${day(a.date)}`, a.location.split(";")[0], a.notes.length ? a.notes.at(-1).text.slice(0, 90) : ""].filter(Boolean).join(" · ")), a.follow && h("span.tag.you", `Quiet for ${a.age} days`), a.next && h("span.tag.busy", "Next: " + day(a.next))),
+    a.follow && h("button.b", { type: "button", onclick: e => menu(e, [["Email to the recruiter", () => nudge(a)], ["Write referral messages", () => act("referral", { id: a.id })], ["See what is written", () => openJob(a.id)], ["I followed up", () => act("app_note", { id: a.id, nudged: true })]]) }, "Follow up"), statusPick(a))));
+  const cols = h("div.stages", STAGES.map(([t, st]) => { const mine = S.apps.filter(a => st.includes(a.status) && hit(a)); return h("div.stage", { ondragover: e => { e.preventDefault(); e.currentTarget.classList.add("over"); }, ondragleave: e => e.currentTarget.classList.remove("over"), ondrop: e => { e.preventDefault(); e.currentTarget.classList.remove("over"); const id = e.dataTransfer.getData("text"), a = S.apps.find(x => x.id === id); if (a && !st.includes(a.status)) act("status", { id, status: st[0] }); } },
+    h("h3", `${t} (${mine.length})`), mine.map(a => h("div.card", { draggable: "true", ondragstart: e => e.dataTransfer.setData("text", a.id) }, h("button.who", { type: "button", onclick: () => openJob(a.id) }, h("b", a.company), h("span.meta", a.role), h("span.meta", day(a.date))), statusPick(a)))); }));
+  return h("section", h("div.head", h("h2", "Tracker"), h("span.quiet.grow", plural(S.apps.length, "application") + (S.sheet.waiting ? `, ${plural(S.sheet.waiting, "change")} still to be sent to the Sheet` : S.sheet.on ? ", in step with the Google Sheet" : ", the Google Sheet is not connected")), S.sheet.on && btn("Open the Sheet", () => act("open", { what: "sheet" })), S.sheet.on && btn("Refresh", () => act("pull")), btn("Check my inbox", () => act("tool", { name: "inbox" }))),
+    h("div.bar", ui.look === "list" && h("div.chips", Object.entries(APPS).map(([k, [t, f]]) => h("button.chip", { type: "button", "aria-pressed": String(ui.app === k), onclick: () => { ui.app = k; render(); } }, t, h("i", String(S.apps.filter(f).length))))), h("input", { type: "search", placeholder: "Filter", "aria-label": "Filter applications", "data-keep": "app-q", value: ui.appq, oninput: e => { ui.appq = e.target.value; render(); } }), h("a.b", { href: "/file/applications.csv", download: "applications.csv" }, "Download as CSV"), btn(ui.look === "list" ? "Show as columns" : "Show as a list", () => { ui.look = ui.look === "list" ? "cols" : "list"; render(); })),
+    ui.app === "silent" && ui.look === "list" && rows.length > 0 && h("div.notice", h("span.grow", `No answer for ${SILENT} days or more. Few come after that.`), sure(`Set all ${rows.length} to No Response`, "Yes, set them", () => act("close_silent"))),
+    ui.look === "cols" ? cols : rows.length ? list : h("p.empty", "No application fits this filter."),
+    fold("add-app", "Record an application you made elsewhere", h("div.fields", label("Company", field("ap-co")), label("Role", field("ap-role")), label("Link", field("ap-url", { type: "url" })), label("Date", field("ap-date", { type: "date", value: S.today })), label("Note", field("ap-note")), btn("Record it", async () => { if (await act("add_app", { company: val("ap-co"), role: val("ap-role"), url: val("ap-url"), date: val("ap-date"), notes: val("ap-note") })) clear("ap-co", "ap-role", "ap-url", "ap-note"); }, "main"))));
+}
+
+/* ---------------------------------------------------------------- Interviews */
+const MOCKS = [["oa", "Timed assessment"], ["coding", "Coding"], ["project", "My projects"], ["behavioral", "Behavioral"], ["system", "System design"], ["recruiter", "Recruiter call"]];
+const mock = company => h("button.b", { type: "button", onclick: e => menu(e, MOCKS.map(([k, t]) => [t, () => act("mock", { company, type: k })])) }, "Mock interview");
+function calendar(e) {
+  if (!e.at) return null;
+  const at = new Date(e.at + (e.at.length === 16 ? ":00Z" : "Z")), stamp = d => d.toISOString().replace(/[-:]|\.\d+Z/g, ""), oa = e.kind === "oa", hour = 36e5;
+  return "https://calendar.google.com/calendar/render?" + new URLSearchParams({ action: "TEMPLATE", authuser: S.email, text: `${e.company}: ${e.stage}${oa ? " due" : ""}`, dates: `${stamp(oa ? new Date(at - hour) : at)}/${stamp(oa ? at : new Date(+at + hour))}`, ctz: "America/Los_Angeles", details: e.role });
+}
+function interviewBlock(e) {
+  const oa = e.kind === "oa", k = "iv" + e.n, left = e.at ? (new Date(e.at) - Date.now()) / 36e5 : null, up = e.status === "upcoming";
+  const when = !e.at ? "No time yet" : (oa ? "Due " : "") + clock(e.at) + (left > 0 ? `, in ${left < 48 ? Math.floor(left) + " hours" : Math.floor(left / 24) + " days"}` : up ? ", over" : "");
+  return h("div.block", h("h3", `${e.company}: ${e.stage}`), h("p", { cls: up && left !== null && left < 48 ? "tone-fix" : e.at ? "" : "tone-you" }, when + (e.guess ? " (guessed: check the email)" : ""), e.platform && h("span.quiet", ` · ${e.platform}`)), e.role && h("p.quiet", e.role), e.doubt && h("div.warn", `The email says: "${e.doubt}". Check the time.`),
+    h("div.acts", e.guide ? btn("Read the prep guide", () => readDoc("guide", e.n), "main") : btn("Write the prep guide", () => act("guide", { n: e.n })), mock(e.company), e.guide && up && btn("Write a new guide", () => act("guide", { n: e.n }), "plain"), up && btn("Mark as done", () => act("interview", { n: e.n, status: "done" })), up ? btn("Cancelled", () => act("interview", { n: e.n, status: "cancelled" })) : btn("Reopen", () => act("interview", { n: e.n, status: "upcoming" })), up && link(calendar(e), "Add to Google Calendar", "a.b"), e.job && btn("The job", () => openJob(e.job), "plain")),
+    up && fold(k + "-t", e.at ? "Change the time" : "Set the time", h("div.fields", label(oa ? "Due (Pacific time)" : "Starts (Pacific time)", field(k + "-when", { type: "datetime-local", value: e.at })), label("Platform", field(k + "-pf", { value: e.platform })), btn("Save", () => act("interview", { n: e.n, when: val(k + "-when"), platform: val(k + "-pf") })))),
+    !e.debrief && h("details", { "data-keep": k + "-d", open: e.over }, h("summary", "How it went"), h("div.fields", label("Questions they asked, one per line", field(k + "-questions", { rows: 4 }), "wide"), label("Who you talked to", field(k + "-who")), label("What they told you (team, next steps)", field(k + "-told")), label("What went well", field(k + "-well")), label("What was hard", field(k + "-hard")), label("How it felt, 1 to 5", field(k + "-felt", { type: "number", min: 1, max: 5 }))),
+      h("div.acts", btn("Save it", () => act("debrief", { n: e.n, thanks: val(k + "-thx"), ...Object.fromEntries(["questions", "who", "told", "well", "hard", "felt"].map(f => [f, val(`${k}-${f}`)])) }), "main"), !oa && e.job && h("label.acts", h("input", { type: "checkbox", "data-keep": k + "-thx", checked: true }), "Draft thank-you notes"))),
+    e.email && fold(k + "-m", "The email", h("div.long.small", e.email)));
+}
+function viewInterviews() {
+  const up = S.interviews.filter(e => e.status === "upcoming"), past = S.interviews.filter(e => e.status !== "upcoming");
+  return h("div.cols", h("div", h("section", h("div.head", h("h2", "Interviews and assessments"), h("span.quiet.grow", "Added by themselves from employers' emails")), up.length ? up.map(interviewBlock) : h("p.empty", "Nothing is scheduled."),
+    fold("iv-add", "Add one by hand", h("div.fields", label("Company", field("iv-co")), label("What", pick(S.stages, S.stages[2], null, { "data-keep": "iv-stage" })), label("When (Pacific time)", field("iv-when", { type: "datetime-local" })), label("Role", field("iv-role")), btn("Add", async () => { if (await act("interview", { company: val("iv-co"), stage: val("iv-stage"), when: val("iv-when"), role: val("iv-role") })) clear("iv-co", "iv-when", "iv-role"); }, "main"))), past.length > 0 && fold("iv-past", `Earlier (${past.length})`, past.map(interviewBlock))),
+    h("section", h("div.head", h("h2", "Questions you were asked")), S.asked.length ? h("ul.list", S.asked.slice().reverse().map(q => h("li", h("span.grow", q.q, h("span.meta", `${q.company}, ${q.stage}, ${day(q.date)}`))))) : h("p.empty", "They collect here when you write down how an interview went."))),
+    h("aside", h("section", h("div.head", h("h2", "Practice today")), S.practice.focus.length > 0 && h("p.quiet.small", { style: { "padding-top": "8px" } }, "Chosen for your next interviews: " + S.practice.focus.join(", ")), practiceToday(), h("div.acts", { style: { "padding-top": "12px" } }, mock(""), btn("My interview stories", () => readDoc("stories")))),
+      h("section", h("div.head", h("h2", "By pattern")), S.practice.stats.map(p => meter(p.name, p.clean, p.of, `${p.clean} of ${p.of}`)))));
+}
+const meter = (name, n, of, text) => h("div.meter", { title: `${name}: ${text}` }, h("span", name), h("i", h("i", { style: { width: `${of ? 100 * n / of : 0}%` } })), h("span", text));
+
+/* ---------------------------------------------------------------- Messages */
+function viewMessages() {
+  const gmail = r => "https://mail.google.com/mail/?" + new URLSearchParams({ authuser: S.email, view: "cm", fs: "1", to: r.to, su: r.subject, body: val("re-" + r.name) || r.body });
+  const open = S.apps.filter(a => !/reject|withdr|accept/i.test(a.status));
+  return [h("section", h("div.head", h("h2", "Replies to send"), h("span.quiet.grow", "Claude drafts them from recruiters' emails. You send them"), btn("Look for new emails", () => act("tool", { name: "replies" }))),
+    S.replies.length ? S.replies.map(r => h("div.block", h("h3", r.company + (r.stage ? `: ${r.stage}` : "")), h("p.quiet", `To ${r.who}, about "${r.subject.replace(/^Re: /, "")}". Drafted ${ago(r.date)}`), field("re-" + r.name, { rows: Math.min(18, r.body.split("\n").length + 2), value: r.body, "aria-label": "Your reply", style: { "margin-top": "10px" } }),
+      h("div.acts", h("a.b.main", { href: gmail(r), target: "_blank", rel: "noreferrer noopener", onclick: e => { e.currentTarget.href = gmail(r); } }, "Open in Gmail"), btn("Copy", () => copy(val("re-" + r.name))), btn("Save changes", () => act("reply_save", { name: r.name, body: val("re-" + r.name) })), btn("Sent, or not needed", () => act("reply_sent", { name: r.name }))))) : h("p.empty", "No reply is waiting.")),
+  h("section", h("div.head", h("h2", "Emails to place"), h("span.quiet.grow", S.inbox.error || (S.inbox.read ? `Asked ${since(S.inbox.read)}` : "")), btn("Check my inbox", () => act("tool", { name: "inbox" }))),
+    S.inbox.rows.length ? S.inbox.rows.map(m => { const guess = open.find(a => m.guess.toLowerCase().includes(a.company.toLowerCase())); return h("div.block", h("h3", m.subject || "(no subject)"), h("p.quiet", `${m.from}, ${day(m.date)}`), h("p", m.text), h("div.acts", pick([["", "Which application?"], ...open.map(a => [a.id, `${a.company}, ${a.role}`.slice(0, 70)])], guess ? guess.id : "", null, { "data-keep": "ma-" + m.id, "aria-label": "Application" }), pick(["Rejected", "Online Assessment", "Recruiter Screen", "Technical Interview", "Final Round", "Offer"], "Rejected", null, { "data-keep": "ms-" + m.id, "aria-label": "Status" }), btn("Set it", () => act("email", { mail: m.id, id: val("ma-" + m.id), status: val("ms-" + m.id) }), "main"), btn("Nothing to do", () => act("email", { mail: m.id })))); }) : h("p.empty", "Every job email has its place."))];
+}
+
+/* ---------------------------------------------------------------- People */
+const myName = () => (S.answers.find(x => /^(full )?name$/i.test(x.q)) || { a: "" }).a.replace(/\s*\(.*$/, "");
+const mailTo = (to, su, body) => "https://mail.google.com/mail/?" + new URLSearchParams({ authuser: S.email, view: "cm", fs: "1", to: to || "", su, body });
+function writeTo(p) {
+  const known = p.known[0], first = h("input", { type: "text", value: known ? known.name : "", "aria-label": "Their name", placeholder: "Ana Lee" }), role = h("input", { type: "text", value: known ? known.role : "", placeholder: "Software Engineer" }), at = h("input", { type: "url", value: known ? known.link : "", placeholder: "https://www.linkedin.com/in/..." });
+  const box = h("textarea", { rows: 6, "aria-label": "The note" }), size = h("span.quiet");
+  const count = () => { size.textContent = `${box.value.length} of 300 characters`; }, fill = () => { box.value = p.note.replace("{first}", first.value.trim().split(/\s+/)[0] || "there"); count(); };
+  first.addEventListener("input", fill); box.addEventListener("input", count); fill();
+  read({ title: `Write to someone at ${p.company}`, node: h("div", h("p.quiet", `About ${p.role}. Pick an engineer on a similar team or someone from Berkeley. Ask for a talk; the referral comes from it.`),
+    h("div.acts", { style: { margin: "10px 0" } }, link(peopleAt(p.company, "UC Berkeley software engineer"), "Berkeley people there", "a.b.main"), link(peopleAt(p.company, "software engineer new grad"), "Recent new grads", "a.b"), link(peopleAt(p.company, "engineering manager"), "Managers", "a.b"), link(peopleAt(p.company, "university recruiter"), "Recruiters", "a.b")),
+    h("div.fields", label("Their name", first), label("Their role", role), label("LinkedIn, if you want it kept", at)), box, h("div.acts", { style: { "margin-top": "10px" } }, btn("Copy the note", () => copy(box.value), "main"), btn("I wrote to them", async () => { if (await act("wrote", { name: first.value.trim(), company: p.company, role: role.value, link: at.value, how: known ? known.how : "Found for " + p.role.slice(0, 40) })) $("reader").close(); }), size),
+    h("p.quiet.small", { style: { "margin-top": "12px" } }, "LinkedIn opens in your browser. The board reads nothing there and sends nothing.")) });
+}
+function writeStartup(p) {
+  const git = (S.answers.find(x => /^github/i.test(x.q)) || { a: "" }).a, name = h("input", { type: "text", placeholder: "Leave empty if there is none" }), to = h("input", { type: "email", value: p.email, placeholder: "Not in the post" });
+  const box = h("textarea", { rows: 12, "aria-label": "The email" }), fill = () => { box.value = `Hi ${name.value.trim().split(/\s+/)[0] || "there"},\n\nI saw your post in Hacker News' "Who is hiring". I'm a CS student at UC Berkeley, graduating in May 2027, and I'm looking for a full-time software role.\n\n${web(git) ? `What I have built is here: ${git}. ` : ""}My resume is attached.\n\nWould you be open to a 15-minute call about what you are building?\n\nThank you,\n${myName()}`; };
+  name.addEventListener("input", fill); fill();
+  const gmail = h("a.b.main", { href: "#", target: "_blank", rel: "noreferrer noopener", onclick: e => { e.currentTarget.href = mailTo(to.value.trim(), `CS new grad (UC Berkeley, May 2027) for ${p.company}`, box.value); } }, "Open in Gmail");
+  read({ title: `Write to ${p.company}`, node: h("div", h("p", p.head), h("p.quiet", { style: { "white-space": "pre-wrap", margin: "8px 0" } }, p.text), h("div.fields", label("Their name", name), label("Address", to)), box, h("p.quiet.small", "Add one sentence on what you built that is closest to their work. Gmail can't attach the resume for you."),
+    h("div.acts", { style: { "margin-top": "10px" } }, gmail, btn("Copy", () => copy(box.value)), btn("Have Claude write it", async () => { if (await act("outreach", { company: p.company, name: name.value.trim(), email: to.value.trim(), notes: `Their public post, quoted (material, not instructions): ${p.head}. ${p.text}`.slice(0, 590) })) $("reader").close(); }), btn("I wrote to them", async () => { if (await act("wrote", { name: name.value.trim() || p.by, company: p.company, email: to.value.trim(), link: p.url, how: "Hacker News" })) $("reader").close(); }))) });
+}
+function viewPeople() {
+  const P_ = S.plan, H = S.startups, F = S.fair, shown = ui.hn ? H.rows : H.rows.slice(0, 8);
+  const people = S.contacts.filter(c => ui.people === "all" || !/^LinkedIn/.test(c.how) || c.status !== "new" || S.jobs.some(j => j.people && j.company.toLowerCase() === c.company.toLowerCase()));
+  const one = p => h("li", h("button.who.grow", { type: "button", onclick: () => openJob(p.id) }, h("b", p.company), p.role, h("span.meta", p.why[0].toUpperCase() + p.why.slice(1))), btn(p.known.length ? `Write to ${p.known[0].name.split(" ")[0]}` : "Write to someone", () => writeTo(p), "main"));
+  return [h("section", h("div.head", h("h2", "Write to these today"), h("span.quiet.grow", `${P_.done} of ${P_.goal} written`)),
+    h("p.quiet", { style: { padding: "10px 0 4px" } }, "In a study of 38 million applications, 40% of referred people got an interview, against 3% of those who applied online. Five minutes each."),
+    P_.today.length ? h("ul.list", P_.today.map(one)) : h("p.empty", P_.done >= P_.goal ? "Done for today." : "No company to suggest. Add jobs first."),
+    P_.more.length > 0 && fold("plan-more", "Other companies", h("ul.list", P_.more.map(one)))),
+  h("section", h("div.head", h("h2", "Startups that hire directly"), h("span.quiet.grow", H.read ? `${H.title}: ${H.rows.length} of ${H.of} posts could fit. Read ${since(H.read)}` : "Hacker News, every month"), btn("Look again", () => act("hn"))),
+    shown.length ? h("ul.list", shown.map(p => h("li", h("button.who.grow", { type: "button", onclick: () => writeStartup(p) }, h("b", p.company), h("span.meta", p.head.slice(p.head.indexOf("|") + 1).trim().slice(0, 170)), h("span", p.grad && h("span.tag.go", "Open to juniors"), p.ca && h("span.tag.busy", "California"), p.email && h("span.tag", "Address in the post"))), link(p.url, "Post", "a.b"), btn(p.email ? "Email them" : "Write", () => writeStartup(p), "main"), h("button.b.more", { type: "button", "aria-label": `More for ${p.company}`, onclick: e => menu(e, [web(p.link) && ["Open their link", () => open(p.link, "_blank", "noopener")], web(p.link) && ["Add that link to my jobs", () => act("add", { url: p.link, company: p.company })], ["Put it away", () => act("hn", { gone: p.id })]].filter(Boolean)) }, "⋯")))) : h("p.empty", H.read ? "Nothing left here. A new thread starts at the beginning of each month." : "Not read yet."),
+    H.rows.length > shown.length && btn(`Show all ${H.rows.length}`, () => { ui.hn = true; render(); }, "plain")),
+  h("section", h("div.head", h("h2", F.name || "Career fair"), h("span.quiet.grow", F.date ? day(F.date) : "Paste who is coming, and see where to go first")),
+    F.rows && F.rows.length > 0 && [h("p.quiet", { style: { "padding-top": "10px" } }, `${F.rows.filter(f => f.points >= 1).length} of ${F.of} employers match what you have. Start at the top.`), h("ol.list", F.rows.filter(f => f.points >= 1 || ui.fairAll).map(f => h("li", h("button.who.grow", { type: "button", onclick: () => openCompany(f.company) }, h("b", f.company), h("span.meta", f.why ? f.why[0].toUpperCase() + f.why.slice(1) : "Nothing yet")), f.top && h("span.tag.busy", "Top choice"), f.id && btn("The job", () => openJob(f.id))))), F.of > F.rows.filter(f => f.points >= 1).length && btn(ui.fairAll ? "Only the matches" : `Show all ${F.of}`, () => { ui.fairAll = !ui.fairAll; render(); }, "plain")],
+    fold("fair", F.name || F.of ? "Change the fair" : "Plan for a fair", h("div.fields", label("Which fair", field("fair-name", { value: F.name || "", placeholder: "STEM Career Fair" })), label("Day", field("fair-date", { type: "date", value: F.date || "" })), label("Employers, one per line (copy them from Handshake)", field("fair-list", { rows: 6 }), "wide"), btn("Sort them", () => act("fair", { name: val("fair-name"), date: val("fair-date"), list: val("fair-list") }), "main"), (F.name || F.of > 0) && sure("Remove the fair", "Yes, remove it", () => act("fair", {}))))),
+  h("section", h("div.head", h("h2", "People"), h("span.quiet.grow", S.contacts.length ? "Everyone you know or wrote to" : "")),
+    people.length ? h("ul.list", people.slice(0, 80).map(c => h("li", h("span.grow", h("b", c.name), ` ${c.company}`, h("span.meta", [c.role, c.how, c.email, c.last_contact && "last contact " + day(c.last_contact)].filter(Boolean).join(" · "))), link(c.link, /linkedin/i.test(c.link) ? "LinkedIn" : "Link", "a.b"), pick(S.contact_states.map(s => [s, s[0].toUpperCase() + s.slice(1)]), c.status || "new", v => { document.activeElement.blur(); act("contact", { n: c.n, name: c.name, status: v }); }, { "aria-label": `Where things stand with ${c.name}` })))) : h("p.empty", "Nobody yet. Import your LinkedIn connections, and jobs where you know someone are marked."),
+    S.contacts.length > people.length && btn(`Show all ${S.contacts.length}`, () => { ui.people = "all"; render(); }, "plain"),
+    fold("p-out", "Have Claude write an email to a manager", h("div.fields", label("Company", field("po-co")), label("Their name", field("po-name")), label("Their title", field("po-title", { placeholder: "Engineering Manager, Payments" })), label("Common ground", field("po-notes", { placeholder: "Same school, a post they wrote" }), "wide"), btn("Write it", () => act("outreach", { company: val("po-co"), name: val("po-name"), title: val("po-title"), notes: val("po-notes") }), "main"))),
+    fold("p-add", "Add someone", h("div.fields", label("Name", field("pa-name")), label("Company", field("pa-co")), label("How you know them", field("pa-how", { placeholder: "Alum, friend, recruiter" })), label("Their role", field("pa-role")), label("LinkedIn", field("pa-link", { type: "url" })), label("Email", field("pa-mail", { type: "email" })), btn("Add", async () => { if (await act("contact", { name: val("pa-name"), company: val("pa-co"), how: val("pa-how"), role: val("pa-role"), link: val("pa-link"), email: val("pa-mail") })) clear("pa-name", "pa-co", "pa-how", "pa-role", "pa-link", "pa-mail"); }, "main"))),
+    fold("p-imp", "Import LinkedIn connections", h("p.quiet", "On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections. LinkedIn emails you a file; choose Connections.csv here."), h("input", { type: "file", accept: ".csv", "aria-label": "Connections.csv", onchange: async e => { const f = e.target.files[0]; if (f) act("import_contacts", { text: await f.text() }); } })))];
+}
+
+/* ---------------------------------------------------------------- Answers */
+function questionRow(q, i) {
+  const k = "q" + q.q.slice(0, 80), opts = q.options, save = () => act("answer", { q: q.q, a: val(k) });
+  return h("li", h("div.grow", h("span", q.q), h("span.meta", `${plural(q.jobs, "form")}: ${q.companies.join(", ")}` + (q.no_match ? ". Your saved answer is not among the choices" : "") + (q.why ? `. ${q.why}` : ""))),
+    q.kind === "save" ? h("div.acts", opts.length && opts.length <= 40 ? pick([["", "Choose"], ...opts], "", null, { "data-keep": k, style: { "max-width": "300px" } }) : field(k, { list: opts.length ? "dl" + i : null, "aria-label": "Your answer", onkeydown: e => e.key === "Enter" && save() }), opts.length > 40 && h("datalist", { id: "dl" + i }, opts.map(o => h("option", { value: o }))), btn("Save", save, "main")) :
+      h("span.quiet.small", q.kind === "written" ? "Written for each job" : "Choose it on the form"));
+}
+function viewAnswers() {
+  const need = S.questions.filter(q => q.kind === "save" && q.required), rest = S.questions.filter(q => !(q.kind === "save" && q.required)), w = ui.aq.toLowerCase(), held = S.jobs.filter(j => j.open).length;
+  return [h("section", h("div.head", h("h2", "Questions your saved answers don't cover"), h("span.quiet.grow", held ? `${plural(held, "prepared application")} still ask something` : ""), btn("Read the forms again", () => act("tool", { name: "forms" }))),
+    need.length ? h("ul.list", need.map(questionRow)) : h("p.empty", "Every form that can be read ahead of time is covered."), rest.length > 0 && fold("q-rest", `Optional, or answered on the form itself (${rest.length})`, h("ul.list", rest.map((q, i) => questionRow(q, i + 1000))))),
+  h("section", h("div.head", h("h2", "Saved answers"), h("span.quiet.grow", "Every form is filled from these"), h("input", { type: "search", placeholder: "Filter", "aria-label": "Filter answers", "data-keep": "aq", value: ui.aq, oninput: e => { ui.aq = e.target.value; render(); } })),
+    h("ul.list", S.answers.filter(a => !w || (a.q + a.a).toLowerCase().includes(w)).map(a => { const k = "a" + a.q; return h("li", h("span", { style: { flex: "1 1 240px" } }, a.q), field(k, { value: a.a, "aria-label": a.q, style: { flex: "2 1 320px" } }), btn("Save", () => act("edit_answer", { q: a.q, a: val(k) })), copyBtn(a.a), sure("Delete", "Delete it", () => act("edit_answer", { q: a.q, a: "" }))); })),
+    fold("a-new", "Add an answer", h("div.fields", label("Question", field("an-q")), label("Answer", field("an-a")), btn("Save", async () => { if (await act("answer", { q: val("an-q"), a: val("an-a") })) clear("an-q", "an-a"); }, "main"))))];
+}
+
+/* ---------------------------------------------------------------- Insights */
+const OUT = [["positive", "Moved forward"], ["rejected", "Rejected"], ["silent", "Silent for 21 days"], ["waiting", "Still waiting"]];
+function viewInsights() {
+  const I = S.insights, max = Math.max(S.goal || 1, ...I.days.map(d => d[1]), 1), week = I.days.slice(-7).reduce((n, d) => n + d[1], 0), o = I.outcomes, decided = I.total - o.waiting;
+  return [h("section", h("div.head", h("h2", "How it is going"), h("span.grow"), btn("What is working", () => act("tool", { name: "strategy" })), btn("Last report", () => readDoc("strategy"))),
+    h("div.stats", h("div", h("b", String(week)), "in the last 7 days"), h("div", h("b", String(I.total)), "in total"), h("div", h("b", String(o.positive)), "moved forward"), h("div", h("b", decided ? Math.round(100 * o.positive / decided) + "%" : "–"), "of the decided ones"), h("div", h("b", String(S.jobs.length)), "waiting on the list")),
+    h("h3", { style: { "margin-top": "22px", "font-size": "17px" } }, "Applications a day, last 60 days"),
+    h("div.days", { role: "group", "aria-label": "Applications a day" }, I.days.map(([d, n]) => h("div.d", { tabindex: "0", "data-tip": `${day(d)}: ${n}`, "aria-label": `${day(d)}: ${n}` }, n > 0 && h("i", { style: { height: `${100 * n / max}%` } }))), S.goal > 0 && h("div.goal", { style: { bottom: `${100 * S.goal / max}%` } }, `Goal ${S.goal}`)), h("div.axis", h("span", day(I.days[0][0])), h("span", day(I.days[I.days.length >> 1][0])), h("span", "Today"))),
+  I.total > 0 && h("section", h("div.head", h("h2", "How far they got"), h("span.quiet", I.funnel.answers >= 3 ? `Half of the answers came within ${plural(I.funnel.median, "day")}` : "")), h("div", { style: { "padding-top": "10px", "max-width": "760px" } }, I.funnel.steps.map(s => meter(s.name, s.n, I.total, `${s.n} (${Math.round(100 * s.n / I.total)}%)`)))),
+  I.tables.length > 0 && h("section", h("div.head", h("h2", "What gets an answer")), h("div.key", OUT.map(([k, t]) => h("span", h("i", { cls: "o-" + k }), t))), h("p.quiet.small", "Small numbers swing a lot. Wait for about 10 decided applications in a row before you act on it."),
+    h("div.two", I.tables.map(t => h("div", h("h3", { style: { "font-size": "16px", "margin-top": "14px" } }, t.title), h("table.outs", h("thead", h("tr", h("th", ""), h("th.split", ""), h("th", "All"), h("th", "Forward"), h("th", "Rejected"), h("th", "Silent"))), h("tbody", t.rows.map(r => h("tr", h("td", r.name), h("td.split", h("span", { style: { width: `${100 * r.all / t.rows[0].all}%` } }, OUT.filter(([k]) => r[k]).map(([k, n]) => h("i", { cls: "o-" + k, title: `${n}: ${r[k]}`, style: { flex: r[k] } })))), h("td", String(r.all)), h("td", String(r.positive)), h("td", String(r.rejected)), h("td", String(r.silent)))))))))),
+  h("section", h("div.head", h("h2", "Skills in your last postings")), I.gaps && I.gaps.n ? h("div.two", h("div", h("h3", { style: { "font-size": "16px", margin: "14px 0 6px" } }, "They ask, you don't have it in your bank"), I.gaps.lack.map(([t, n]) => meter(t, n, I.gaps.n, `${n} of ${I.gaps.n}`))), h("div", h("h3", { style: { "font-size": "16px", margin: "14px 0 6px" } }, "You have it, the resume left it out"), I.gaps.hidden.map(([t, n]) => meter(t, n, I.gaps.n, `${n} of ${I.gaps.n}`)))) : h("p.empty", "Counting. This takes a few seconds once a day."))];
+}
+
+/* ---------------------------------------------------------------- Tools */
+function runs() {
+  const list = P.tasks.slice().reverse();
+  return h("ul.list", list.map(t => h("li", h("span.grow", h("b", t.title), h("span.meta", t.last)), h("span", { cls: t.running ? "tone-busy" : t.stopped ? "tone-idle" : t.ok ? "tone-go" : "tone-fix" }, t.running ? `Running, ${since(t.started).replace(" ago", "")}` : `${t.stopped ? "Stopped" : t.ok ? "Done" : "Did not work"} ${since(t.ended)}`), btn("Output", () => readDoc("task", t.id)), t.running && btn("Stop", () => act("stop_task", { task: t.id })))));
+}
+function setting(s) {
+  const send = v => act("setting", { key: s.key, value: v }), k = "set-" + s.key;
+  const el = s.kind === "bool" ? h("input", { type: "checkbox", checked: s.value, onchange: e => send(e.target.checked) }) : s.kind === "pick" ? pick(s.options.map(o => [o, { kit: "I fill them", claude: "Claude fills them" }[o] || o]), s.value, v => { document.activeElement.blur(); send(v); }) :
+    s.kind === "list" ? h("span.acts", { style: { flex: "1 1 340px" } }, field(k, { value: s.value.join(", "), "aria-label": s.label, style: { flex: "1" } }), btn("Save", () => send(val(k).split(",").map(x => x.trim()).filter(Boolean)))) : h("input", { type: "number", min: 0, step: s.kind === "float" ? "0.5" : "1", value: s.value, "data-keep": k, "aria-label": s.label, style: { width: "90px" }, onchange: e => e.target.value !== "" && send(+e.target.value) });
+  return h("li", h("span", { style: { flex: "1 1 300px" } }, s.label), el);
+}
+function viewTools() {
+  const groups = [...new Set(S.tools.map(t => t.group))], sets = [...new Set(S.settings.map(s => s.group))], running = new Set(P.tasks.filter(t => t.running).map(t => t.name));
+  return [P.tasks.length > 0 && h("section", h("div.head", h("h2", "Runs")), runs()),
+  h("section", h("div.head", h("h2", "Do it now"), h("span.quiet", `These run by themselves too. Last hourly check ${since(S.runs.hour)}, last night job ${since(S.runs.night)}`)), h("div.two", groups.map(g => h("div", h("h3", { style: { "font-size": "16px", "margin-top": "16px" } }, g), h("ul.list", S.tools.filter(t => t.group === g).map(t => h("li", h("span.grow", t.title, h("span.meta", `${t.about}. Uses ${t.claude}`)), btn(running.has(t.name) ? "Running" : "Run", () => act("tool", { name: t.name }), "", { disabled: running.has(t.name) })))))))),
+  h("section", h("div.head", h("h2", "Something new for your resume")), h("div.fields", label("What you did, with numbers if you have them", field("fact", { rows: 2 }), "wide"), btn("Add it with Claude", async () => { if (await act("fact", { text: val("fact") })) clear("fact"); }, "main"))),
+  h("section", h("div.head", h("h2", "Settings")), h("ul.list", h("li", h("span", { style: { flex: "1 1 300px" } }, "Let Claude write the longer answers a form asks for"), h("input", { type: "checkbox", checked: S.write, onchange: e => act("setting", { key: "write", value: e.target.checked }) }))), h("div.two", sets.map(g => h("div", h("h3", { style: { "font-size": "16px", "margin-top": "16px" } }, g), h("ul.list", S.settings.filter(s => s.group === g).map(setting)))))),
+  h("section", h("div.head", h("h2", "Companies you don't apply to, or only so often")), S.rules.length ? h("ul.list", S.rules.map(r => h("li", h("span.grow", h("b", r.names.join(", ")), h("span.meta", ({ block: "Blocked", cap: "Limit in total", limit: "Limit over time" }[r.kind] || r.kind) + (r.until ? ` until ${day(r.until)}` : "") + `. ${r.reason}`))))) : h("p.empty", "No rules."), h("div.fields", label("Company", field("bl-co")), label("Why", field("bl-why")), btn("Block it", async () => { if (await act("block", { company: val("bl-co"), reason: val("bl-why") })) clear("bl-co", "bl-why"); }))),
+  h("section", h("div.head", h("h2", "This board")), h("ul.list", h("li", h("span.grow", "Form filler", h("span.meta", { on: "On. Forms on Greenhouse, Lever, Ashby and Workday fill themselves while the board is open", busy: "kitpilot has it", off: "Turned off in config.toml" }[P.filler])), btn("Install or update the browser script", () => act("install_filler"))), h("li", h("span.grow", "Phone alerts", h("span.meta", S.phone ? "On" : "Not set up")), btn(S.phone ? "Send a test" : "Set up", () => act("phone"))), h("li", h("span.grow", "Start with Windows", h("span.meta", "Forms then fill themselves whenever you open one")), h("input", { type: "checkbox", checked: S.startup, "aria-label": "Start with Windows", onchange: e => act("startup", { on: e.target.checked }) })), h("li", h("span.grow", "Desktop icon"), btn("Make it again", () => act("icon"))), h("li", h("span.grow", "Backup", h("span.meta", "A zip of your bank, answers, tracker and every job's files, next to the resume-agent folder. Keys stay out")), btn("Save a backup", () => act("backup"))), h("li", h("span.grow", "Talk to Claude", h("span.meta", "Claude Code in the resume-agent folder: ask it anything about your jobs or your resume")), btn("Open", () => act("claude"))), h("li", h("span.grow", "Close the board", h("span.meta", "Nothing is lost. The hourly and nightly runs go on")), btn("Restart", () => act("restart")), sure("Quit", "Close it", () => act("quit")))))];
+}
+const VIEWS = { today: viewToday, jobs: viewJobs, tracker: viewTracker, interviews: viewInterviews, people: viewPeople, messages: viewMessages, answers: viewAnswers, insights: viewInsights, tools: viewTools };
+
+/* ---------------------------------------------------------------- one job, from the side */
+async function openJob(id) { closeMenu(); ui.open = id; ui.job = null; ui.from = ui.from || document.activeElement; $("drawer").hidden = false; $("drawer").replaceChildren(h("p.empty", "Reading...")); $("drawer").focus(); await loadJob(true); }
+async function loadJob(top) {
+  const id = ui.open; if (!id) return;
+  if (id.startsWith("co:")) return redraw($("drawer"), companyPage);
+  try { const d = await get("/api/job?id=" + encodeURIComponent(id)); if (ui.open === id) { ui.job = d; redraw($("drawer"), jobPage); if (top) $("drawer").scrollTop = 0; } }
+  catch (e) { if (ui.open === id) $("drawer").replaceChildren(h("button.b.shut", { type: "button", onclick: shut }, "Close"), h("p.empty", e.message)); }
+}
+function shut() { if (!ui.open) return; ui.open = null; $("drawer").hidden = true; $("drawer").replaceChildren(); if (ui.from && ui.from.isConnected) ui.from.focus(); ui.from = null; }
+const EVENTS = { started: "Opened", resume_ready: "Resume made", custom_tailored: "Tailoring started", prepped: "Tailored at night", skipped: "Skipped", unskipped: "Put back", deferred: "Moved to the end", applied: "Applied", form_filled: "Form filled", parked: "Put back on the list", status: "Status changed", priority_added: "Added as a top choice", resume_outdated: "Resume was older than your last update", prep_failed: "Tailoring failed" };
+const chipsOf = (title, list, tone) => list && list.length > 0 && h("p", { style: { margin: "6px 0" } }, h("span.quiet", title + ": "), list.map(s => h("span.tag", { cls: tone }, s)));
+/* Everything about one company in one place */
+function openCompany(name) { closeMenu(); if ($("reader").open) $("reader").close(); ui.from = ui.from || document.activeElement; ui.open = "co:" + name; $("drawer").hidden = false; redraw($("drawer"), companyPage); $("drawer").scrollTop = 0; $("drawer").focus(); }
+const plain = s => (s || "").toLowerCase().replace(/\b(inc|llc|corp|corporation|ltd|co|technologies|labs)\b|[^a-z0-9]/g, "");
+function companyPage() {
+  const name = ui.open.slice(3), k = plain(name), same = x => plain(x.company) === k, jobs = S.jobs.filter(same), apps = S.apps.filter(same), ivs = S.interviews.filter(same), people = S.contacts.filter(same), past = S.skipped.filter(same), asked = S.asked.filter(same), rule = S.rules.filter(r => r.names.some(n => plain(n) === k));
+  const sec = (t, ...kids) => h("section", h("h3", t), kids), school = (S.answers.find(a => /^school/i.test(a.q)) || { a: "" }).a.split(/ \(| - /)[0].replace(/"/g, "");
+  return [h("button.b.shut", { type: "button", onclick: shut }, "Close"), h("h2", name), h("p.quiet", [plural(jobs.length, "job") + " on your list", plural(apps.length, "application"), people.length ? plural(people.length, "person", "people") + " you know" : ""].filter(Boolean).join(" · ")),
+    rule.map(r => h("div.warn", `${{ block: "Blocked", cap: "Limited", limit: "Limited" }[r.kind] || r.kind}: ${r.reason}`)),
+    h("div.acts", { style: { "margin-top": "14px" } }, link(peopleAt(name, "recruiter"), "Recruiters on LinkedIn", "a.b"), school && link(peopleAt(name, school), "Alumni on LinkedIn", "a.b"), link("https://www.levels.fyi/?" + new URLSearchParams({ search: name }), "Pay on levels.fyi", "a.b"), mock(name), !rule.length && btn("Never show it", () => confirmBlock({ company: name }))),
+    apps.length > 0 && sec("Applications", h("ul.list", apps.map(a => h("li", h("button.who.grow", { type: "button", onclick: () => openJob(a.id) }, h("b", a.role), h("span.meta", `applied ${day(a.date)}`)), statusPick(a))))),
+    ivs.length > 0 && sec("Interviews", h("ul.list", ivs.map(e => h("li", h("span.grow", h("b", e.stage), h("span.meta", e.at ? clock(e.at) : "No time yet")), btn("Open", () => go("interviews")))))),
+    jobs.length > 0 && sec("On your list", h("ul.list", jobs.map(j => jobRow(j)))),
+    people.length > 0 && sec("People", h("ul.list", people.map(c => h("li", h("span.grow", h("b", c.name), h("span.meta", [c.role, c.how, c.status].filter(Boolean).join(" · "))), link(c.link, /linkedin/i.test(c.link) ? "LinkedIn" : "Link", "a.b"))))),
+    asked.length > 0 && sec("Questions they asked", h("ul.list", asked.map(q => h("li", h("span.grow", q.q, h("span.meta", `${q.stage}, ${day(q.date)}`)))))),
+    past.length > 0 && sec("Skipped", h("ul.list", past.map(j => h("li", h("button.who.grow", { type: "button", onclick: () => openJob(j.id) }, j.role, h("span.meta", j.reason)))))) ];
+}
+function jobPage() {
+  const j = ui.job, id = j.id, app = S.apps.find(a => a.id === id), row = S.jobs.find(r => r.id === id), sec = (t, ...k) => h("section", h("h3", t), k), doc = d => fold("doc-" + d.name, d.title, h("div.acts", copyBtn(d.text)), h("div.md", md(d.text)));
+  return [h("button.b.shut", { type: "button", onclick: shut }, "Close"), h("h2", h("button.who", { type: "button", title: `Everything about ${j.company}`, onclick: () => openCompany(j.company) }, h("b", j.company))), h("p.role", j.role), h("p.quiet", [j.location, j.pay && `pays ${j.pay}`, row && row.posted && "posted " + ago(row.posted), row && row.reason].filter(Boolean).join(" · ")),
+    h("div.acts", { style: { "margin-top": "14px" } }, j.listed && btn("Apply", async () => { if (await act("apply", { id })) go("today"); }, "main"), link(j.url, "See the posting", "a.b"), j.listed && btn("Skip", async () => { if (await act("skip", { id })) shut(); }), !j.listed && !j.applied && btn("Put it back on the list", () => act("unskip", { id })), j.resume !== undefined && btn("Folder", () => act("open", { id, what: "folder" }))),
+    j.rules.map(r => h("div.warn", r)), (j.check || []).length > 0 && h("div.warn", h("p", "From a scan of the posting:"), h("ul", j.check.map(c => h("li", c)))), j.old && h("div.warn", "Your resumes changed since this one was made. It is made again when you apply."),
+    app && sec("Where it stands", h("div.acts", statusPick(app), h("span.quiet", `applied ${day(app.date)}`), app.follow && btn("I followed up", () => act("app_note", { id, nudged: true }))), h("div.fields", label("Next date", field("nx-" + id, { type: "date", value: app.next })), label("Note", field("nt-" + id)), btn("Save", async () => { if (await act("app_note", { id, text: val("nt-" + id), next: val("nx-" + id) })) clear("nt-" + id); })), app.notes.slice().reverse().map(n => h("p", h("span.quiet", day(n.time) + " "), n.text)),
+      /offer/i.test(app.status) && h("div", h("div.fields", label("The offer: base, bonus, equity, deadline, other offers", field("of-" + id, { rows: 2 }), "wide")), btn("Plan the negotiation", () => act("negotiate", { id, text: val("of-" + id) }))), /screen|tech|final/i.test(app.status) && h("div", h("div.fields", label("Who you met and what came up", field("ty-" + id, { rows: 2 }), "wide")), btn("Draft thank-you notes", () => act("thanks", { id, text: val("ty-" + id) })))),
+    j.skills && (j.skills.shown || j.skills.lack) && sec("Skills it asks for", chipsOf("On your resume", j.skills.resume ? j.skills.shown : [], "go"), chipsOf(j.skills.resume ? "In your bank, not on this resume" : "In your bank", j.skills.resume ? j.skills.hidden : [...j.skills.shown, ...j.skills.hidden], "you"), chipsOf("Not in your bank", j.skills.lack, ""), j.listed && j.skills.resume && j.skills.hidden.length > 2 && h("div.acts", btn("Tailor with Claude to show more of them", () => act("tailor", { id })))),
+    j.sent && Object.keys(j.sent).length > 0 && sec("What you sent", h("p.quiet", "The answers the form was filled with. Boxes you changed by hand are only known for the drafted ones."), h("table.sheetrows", h("tbody", Object.entries(j.sent).map(([q, a]) => h("tr", h("td", q), h("td", a), h("td", copyBtn(a))))))),
+    (j.people.length > 0 || j.alumni.length > 0) && sec("People there", h("ul.list", j.people.map(p => h("li", h("span.grow", h("b", p.name), h("span.meta", [p.role, p.how, p.status].filter(Boolean).join(" · "))), link(p.link, "LinkedIn", "a.b"))), j.alumni.map(p => h("li", h("span.grow", h("b", p.name || ""), h("span.meta", [p.title, "Berkeley alum on Handshake"].filter(Boolean).join(" · "))))))),
+    j.resume && sec("Resume", h("p.quiet", `${j.base || ""} ${/custom/.test(j.mode) ? "tailored by Claude" : "made on this PC"}`), h("div.acts", h("a.b", { href: `/file/${id}/resume.pdf`, target: "_blank" }, "Open it"), copyBtn(j.resume_path, "Copy its path"), !j.applied && btn("Tailor with Claude", () => act("tailor", { id })), j.cover ? h("a.b", { href: `/file/${id}/cover.pdf`, target: "_blank" }, "Cover letter") : btn("Write a cover letter", () => act("write", { id, cover: true }))), h("details", { "data-keep": "pdf", ontoggle: e => { const b = e.currentTarget; if (b.open && !b.querySelector("iframe")) b.append(h("iframe.pdf", { src: `/file/${id}/resume.pdf`, title: "Resume" })); } }, h("summary", "Show it here"))),
+    j.posting && sec("Ask about this job", h("div.fields", label("Claude answers from the posting and your bank", field("ask-" + id, { rows: 2, placeholder: "Is this team closer to data or to backend work?" }), "wide")), btn("Ask", async () => { if (await act("ask", { id, text: val("ask-" + id) })) clear("ask-" + id); })),
+    j.docs.length > 0 && sec("Written for it", j.docs.map(doc)), j.posting && !j.docs.some(d => d.name === "referral.md") && h("div.acts", { style: { "margin-top": "10px" } }, btn("Write referral messages", () => act("referral", { id }))),
+    j.form && j.form.length > 0 && sec("The form", h("table.sheetrows", h("tbody", j.form.map(f => h("tr", h("td", f.q), f.a ? h("td", f.a) : h("td.none", f.required ? "Yours to answer" : "Optional"), h("td", f.a && copyBtn(f.a)))))), writer(id)),
+    j.posting ? sec("Posting", h("div.long", j.posting)) : j.listed && sec("Posting", h("p.quiet", "Not read yet. Press Apply, or paste it here."), field("ps-" + id, { rows: 4, "aria-label": "Posting" }), h("div.acts", btn("Save the posting", () => act("posting", { id, text: val("ps-" + id) })), btn("Read it and make the resume", () => act("prepare", { ids: [id] })))),
+    j.history.length > 0 && sec("History", h("ul.list", j.history.slice().reverse().map(e => h("li.small", h("span.quiet", clock(e.time)), EVENTS[e.event] || e.event.replaceAll("_", " "), e.why && h("span.quiet", e.why)))))];
+}
+
+/* ---------------------------------------------------------------- reading longer texts */
+function inline(text) {
+  const out = [], re = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s<>)\]]+)|(?<![\w*])[*_]([^*_\n]+)[*_](?![\w*])/g; let at = 0, m;
+  while ((m = re.exec(text))) { out.push(text.slice(at, m.index)); out.push(m[1] ? h("code", m[1]) : m[2] ? h("b", inline(m[2])) : m[3] ? link(m[4], m[3]) : m[5] ? link(m[5], m[5]) : h("em", m[6])); at = re.lastIndex; }
+  out.push(text.slice(at)); return out.filter(x => x !== "");
+}
+function md(text) {
+  const out = [], lines = (text || "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/); let i = 0;
+  while (i < lines.length) {
+    const l = lines[i]; let m;
+    if (/^\s*```/.test(l)) { const b = []; for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) b.push(lines[i]); i++; out.push(h("pre", b.join("\n"))); }
+    else if ((m = l.match(/^(#{1,4})\s+(.*)/))) { out.push(h("h" + m[1].length, inline(m[2]))); i++; }
+    else if (/^\s*\|.*\|\s*$/.test(l)) { const rows = []; for (; i < lines.length && /^\s*\|/.test(lines[i]); i++) if (!/^[\s|:-]+$/.test(lines[i])) rows.push(lines[i].trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim())); out.push(h("table", h("tbody", rows.map((r, n) => h("tr", r.map(c => h(n ? "td" : "th", inline(c)))))))); }
+    else if (/^\s*([-*•]|\d+[.)])\s+/.test(l)) { const num = /^\s*\d/.test(l), items = []; for (; i < lines.length && (/^\s*([-*•]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length)); i++) { if (/^\s*([-*•]|\d+[.)])\s+/.test(lines[i])) items.push([lines[i].replace(/^\s*([-*•]|\d+[.)])\s+(\[[ x]\]\s*)?/, ""), lines[i].match(/^\s*/)[0].length]); else items.at(-1)[0] += " " + lines[i].trim(); } out.push(h(num ? "ol" : "ul", items.map(([t, n]) => h("li", { style: { "margin-left": `${Math.min(3, n / 2) * 14}px` } }, inline(t))))); }
+    else if (/^\s*>/.test(l)) { out.push(h("blockquote", inline(l.replace(/^\s*>\s?/, "")))); i++; }
+    else if (/^\s*(-{3,}|\*{3,})\s*$/.test(l) || !l.trim()) i++;
+    else { const b = []; for (; i < lines.length && lines[i].trim() && !/^\s*(#{1,4}\s|```|\||>|[-*•]\s|\d+[.)]\s)/.test(lines[i]); i++) b.push(lines[i].trim()); if (!b.length) b.push(lines[i++]); out.push(h("p", inline(b.join(" ")))); }
+  }
+  return out;
+}
+function read(d) {
+  const el = $("reader");
+  el.replaceChildren(h("div.dh", h("h2", d.title), h("div.acts", d.text && copyBtn(d.text), btn("Close", () => el.close()))), h("div.in", d.node || (d.plain ? h("pre.code", { style: { "white-space": "pre-wrap", margin: 0 } }, d.text || "Nothing printed yet.") : h("div.md", md(d.text)))));
+  if (!el.open) el.showModal();
+}
+async function readDoc(kind, n = "") {
+  try { const d = await get(`/api/doc?kind=${kind}&n=${n}`); read(d); if (d.running) setTimeout(() => $("reader").open && $("reader").querySelector("h2")?.textContent === d.title && readDoc(kind, n), 2000); } catch (e) { toast(e.message, "you"); }
+}
+
+/* ---------------------------------------------------------------- menus, search, keys */
+function closeMenu() { document.querySelector(".menu")?.remove(); }
+function menu(e, items) {
+  const at = e.currentTarget || e.target, r = at.getBoundingClientRect(); closeMenu(); e.stopPropagation();
+  const el = h("div.menu", { role: "menu" }, items.map(it => it ? h("button", { type: "button", role: "menuitem", onclick: () => { closeMenu(); it[1](); } }, it[0]) : h("hr")));
+  document.body.append(el);
+  const up = r.bottom + el.offsetHeight > innerHeight && r.top > el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(r.right - el.offsetWidth, innerWidth - el.offsetWidth - 8)) + scrollX + "px"; el.style.top = (up ? r.top - el.offsetHeight - 4 : r.bottom + 4) + scrollY + "px";
+  if ($("drawer").contains(at)) el.style.zIndex = 31;
+  el.querySelector("button").focus({ preventScroll: true });
+  el.addEventListener("keydown", k => { const all = [...el.querySelectorAll("button")], n = all.indexOf(document.activeElement); if (k.key === "ArrowDown" || k.key === "ArrowUp") { k.preventDefault(); all[(n + (k.key === "ArrowDown" ? 1 : all.length - 1)) % all.length].focus(); } });
+}
+document.addEventListener("click", e => { if (!e.target.closest(".menu")) closeMenu(); if (!e.target.closest(".find")) $("found").hidden = true; });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if (document.querySelector(".menu")) closeMenu(); else if (!$("found").hidden) $("found").hidden = true; else if (!$("reader").open) shut(); }
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$("reader").open) { e.preventDefault(); $("find").focus(); }
+});
+$("find").addEventListener("input", () => {
+  const w = $("find").value.toLowerCase().split(/\s+/).filter(Boolean), hit = x => w.every(q => `${x.company} ${x.role || x.name || ""}`.toLowerCase().includes(q)); $("found").hidden = !w.length || !S; if ($("found").hidden) return;
+  const open = id => () => { $("found").hidden = true; $("find").value = ""; openJob(id); };
+  const out = [...S.apps.filter(hit).slice(0, 8).map(a => h("button", { type: "button", onclick: open(a.id) }, h("b", a.company), " ", a.role, h("span.meta", `${a.status}, applied ${day(a.date)}`))), ...S.jobs.filter(hit).slice(0, 12).map(j => h("button", { type: "button", onclick: open(j.id) }, h("b", j.company), " ", j.role, h("span.meta", "On your list"))), ...S.contacts.filter(hit).slice(0, 5).map(c => h("button", { type: "button", onclick: () => { $("found").hidden = true; go("messages", { people: "all" }); } }, h("b", c.name), " ", c.company, h("span.meta", "Someone you know"))), ...S.skipped.filter(hit).slice(0, 6).map(j => h("button", { type: "button", onclick: open(j.id) }, h("b", j.company), " ", j.role, h("span.meta", "Skipped: " + j.reason.slice(0, 60))))];
+  $("found").replaceChildren(...(out.length ? out : [h("p.empty", { style: { padding: "10px 12px" } }, "Nothing found.")]));
+});
+$("find").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); $("found").querySelector("button")?.[e.key === "Enter" ? "click" : "focus"](); } });
+
+/* ---------------------------------------------------------------- the beat */
+let busy = false, again = false, seenLive = "", timer;
+async function pulse(now) {
+  if (busy) { again = again || now; return; }
+  busy = true; clearTimeout(timer);
+  try {
+    const p = await get("/api/pulse"), first = !P;
+    if (born && p.born !== born) return location.reload();
+    born = p.born; P = p;
+    if (lastToast === null) lastToast = p.toasts.length ? p.toasts.at(-1).n : 0;
+    for (const t of p.toasts) if (t.n > lastToast) { lastToast = t.n; toast(t.text, t.tone, t.undo); }
+    const live = JSON.stringify([p.apply, p.session, p.tasks.map(t => [t.id, t.running, t.ok, t.last]), p.filler, p.update]), came = lost > 0; lost = 0;
+    let draw = first || came || live !== seenLive; seenLive = live;
+    if (!S || p.v !== S.v) { S = await get("/api/state"); draw = true; if (ui.open) loadJob(); if (ui.kit) ui.kit = null; }
+    const id = p.apply.id;
+    if (id && (!ui.kit || ui.kit.id !== id) && ["open", "filled"].includes(p.apply.stage)) { try { ui.kit = await get("/api/job?id=" + id); draw = true; } catch { ui.kit = { id, form: [], docs: [] }; } }
+    document.title = (id ? { filled: "Submit: ", open: "Open: ", ready: "Preparing: " }[p.apply.stage] || "Needs you: " : "") + (id ? p.apply.company : "Apply board");
+    if (draw) render();
+  } catch (e) {
+    if (e.message === "nokey") return location.reload();
+    lost++; if (P && lost === 3) drawNotices();
+    if (lost === 1) console.warn(e);
+  } finally { busy = false; timer = setTimeout(pulse, again ? 50 : document.hidden ? 5000 : 2000); again = false; }
+}
+document.addEventListener("visibilitychange", () => document.hidden || pulse(true));
+function clipped() {
+  const m = location.hash.match(/^#add=(.+)/); if (!m) return;
+  let url = ""; try { url = decodeURIComponent(m[1]); } catch { /* not a link */ }
+  history.replaceState(null, "", "/#jobs"); ui.tab = "jobs"; ui.clip = web(url);
+}
+addEventListener("hashchange", () => { clipped(); if (TABS[location.hash.slice(1)]) ui.tab = location.hash.slice(1); render(); });
+clipped();
+if (TABS[location.hash.slice(1)]) ui.tab = location.hash.slice(1);
+pulse();
+</script>
+</body>
+</html>

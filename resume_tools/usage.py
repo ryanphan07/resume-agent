@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 KINDS = [("answers + cover letters", r"WRITE-TASK"), ("custom tailoring (calls)", r"TAILOR-TASK|FIX-TASK"),
-         ("recruiter review (call)", r"REVIEW-TASK"), ("referral / interview / strategy", r"REFERRAL-TASK|INTERVIEW-TASK|STRATEGY-TASK|THANKYOU-TASK|NEGOTIATE-TASK|LINKEDIN-TASK|STORIES-TASK"),
+         ("recruiter review (call)", r"REVIEW-TASK"), ("referral / interview / strategy", r"REFERRAL-TASK|INTERVIEW-TASK|STRATEGY-TASK|THANKYOU-TASK|NEGOTIATE-TASK|LINKEDIN-TASK|STORIES-TASK|ASK-TASK"),
          ("outreach / style / github", r"OUTREACH-TASK|STYLE-TASK|GITHUB-TASK"), ("tailoring", r"/prepjob"), ("form filling", r"/nextjob|/apply"), ("findjobs", r"/findjobs"),
          ("recruiter replies (call)", r"REPLY-TASK"), ("checkinbox", r"/checkinbox"), ("track", r"/track"), ("updateresume", r"/update-resume")]
 
