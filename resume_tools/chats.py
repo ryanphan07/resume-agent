@@ -104,7 +104,8 @@ def about_search(s: dict) -> list[str]:
     out += ["", "## What the board says needs him now", *(todo or ["- nothing"])]
     out += ["", "## Applications (newest first)"]
     out += [f"- {a['date']} {a['company']}: {a['role']} | {a['status']}" + (f" | next: {a['next']}" if a["next"] else "") for a in s["apps"][:80]] or ["- none"]
-    talks = [f"- {e.get('company', '')}: {e.get('stage', '')} {e.get('when', '') or e.get('date', '')}".rstrip() for e in s.get("interviews", []) if e.get("status") == "upcoming"]
+    talks = [f"- {e.get('company', '')}: {e.get('stage', '')} {e.get('at', '').replace('T', ' ')}".rstrip() + (" (a guessed deadline)" if e.get("guess") else "")
+             for e in s.get("interviews", []) if e.get("status") == "upcoming"]
     out += ["", "## Coming up", *(talks or ["- no interview has a date"])]
     top = [f"- {r['company']}: {r['role']}" + (" (top choice)" if r.get("top") else "") for r in s["jobs"][:25]]
     out += ["", "## The front of his list", *(top or ["- empty"])]

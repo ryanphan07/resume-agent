@@ -753,6 +753,17 @@ def test_the_other_chats_open_and_an_unknown_one_does_not(b):
     assert b.windows == [["chat", "consult"], ["chat", "board"]] and "Zeta" in (b.cfg.jobs_dir / "chats" / "consult.md").read_text(encoding="utf-8")
     with pytest.raises(Refuse):
         b.act_chat({"kind": "shell"})
+    # an interview with a time reaches the career chat with it, and a guessed deadline says so
+    applied(b.cfg)
+    b.act_status({"id": "a1", "status": "Technical Interview"})
+    at = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%dT10:30")
+    b.act_interview({"n": I.load(b.cfg)[0]["n"], "when": at})
+    b.act_chat({"kind": "consult"})
+    line = f"- Acme: Technical Interview {at.replace('T', ' ')}"
+    assert line in (b.cfg.jobs_dir / "chats" / "consult.md").read_text(encoding="utf-8").splitlines()
+    state = b.state()
+    state["interviews"][0]["guess"] = True
+    assert f"{line} (a guessed deadline)" in chats.about_search(state)
 
 
 def test_gemini_opens_with_the_account_from_the_settings(web):
