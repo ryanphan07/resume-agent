@@ -516,6 +516,36 @@ def test_a_step_that_arrives_while_filling_is_still_filled(open_form, monkeypatc
     form.page.wait_for_function("window.state.gender === 'Female'", timeout=TIMEOUT)
 
 
+BARE_BOX = '<input type="checkbox" id="{0}" name="{0}" required>'
+BARE_BOXES = {  # a lone "Acknowledge" box as each site puts it under its question
+    "greenhouse": '<fieldset><legend>{1}*</legend><div>' + BARE_BOX +
+                  '<label for="{0}">Acknowledge</label></div></fieldset>',
+    "ashby": '<fieldset class="_fieldEntry_a1 ashby-application-form-input-checkbox-group">'
+             '<label class="ashby-application-form-question-title">{1}</label><div>' + BARE_BOX +
+             '<label for="{0}">Acknowledge</label></div></fieldset>',
+    "lever": '<li class="application-question"><div class="application-label">{1}</div><div class="application-field">'
+             '<label>' + BARE_BOX + '<span>Acknowledge</span></label></div></li>',
+}
+
+
+@pytest.mark.parametrize("site", BARE_BOXES)
+def test_a_bare_acknowledge_box_is_ticked_by_what_its_question_asks(open_form, site):
+    html = "".join(BARE_BOXES[site].format(*box) for box in
+                   (("bare_arbitration", "Mutual Arbitration Agreement"), ("bare_privacy", "Privacy Notice")))
+
+    def add(form):
+        form.page.evaluate("""html => {
+            document.querySelector('form button[type="submit"]').insertAdjacentHTML('beforebegin', html);
+            wire(document.querySelector('form'));
+        }""", html)
+
+    form = open_form(site, before=add)
+    form.filled()
+    assert form.page.is_checked("#bare_privacy") and not form.page.is_checked("#bare_arbitration")
+    outlined = """id => !!document.getElementById(id).closest('[style*="outline"]')"""
+    assert form.page.evaluate(outlined, "bare_arbitration") and not form.page.evaluate(outlined, "bare_privacy")
+
+
 # ------------------------------------------------------------------------------------------------ the pages themselves
 def test_the_dropdowns_open_only_the_way_the_real_ones_do(open_form):
     """Without this, a script that opens them with a mousedown would pass every test above, as it did before."""

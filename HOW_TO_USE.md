@@ -112,7 +112,8 @@ then `replies --done <n>`. Nothing is ever sent for you.
 (beta: sign in or create the account yourself, then each step fills as it appears; you click Save and Continue), only
 while kitpilot runs, talking only to this PC (127.0.0.1, with a secret token). It never clicks Submit, never signs
 in or creates accounts, and never touches a CAPTCHA. It checks "I acknowledge the privacy policy" boxes and tells
-you it did; anything it isn't sure of is left for you, outlined in yellow. "Fill again" leaves what
+you it did; a box that only says "Acknowledge" or "I agree" is checked only when the question around it is about
+privacy or terms, or when there is no question around it (v9.74); anything it isn't sure of is left for you, outlined in yellow. "Fill again" leaves what
 is already chosen or typed as it is. Dropdowns it couldn't match, odd
 custom questions, and GPA when optional are left blank. Postings that ask for answers without AI get no written
 answers from Claude. A drafted answer or cover letter that fails the fact checks (a number or tool you don't have,
@@ -725,6 +726,16 @@ Playwright these tests are skipped. CI runs them in their own job.
 - Your files: new in `jobs\` are `board.json`, `board_key.txt`, `board_facts.json` and `whoishiring.json`; an application's folder gets
   `sent_answers.json`. The chats' background files are in `jobs\chats\`; `resume_before_chat.tex` in an application's folder is
   its resume from before the last chat. Saving a setting in the board changes that one line in `config.toml`.
+
+**v9.74: a box that only says "Acknowledge" is ticked by what its question asks**
+- The form filler now reads the question around a single checkbox. Under arbitration, a background check, a move, a
+  non-compete and the like, no box is ticked. A box that only says "Acknowledge", "I agree" and so on is ticked only
+  under a question about privacy, data processing or transfer, or terms of service or use. Other questions leave it
+  for you, outlined when required. With no question around it, it is ticked as before.
+- No harmful real case was found: the bare "Acknowledge" boxes in 94 real Greenhouse forms were all about privacy or
+  data transfer. This closes a gap.
+- Your files: nothing in `data\` or `jobs\` changes. The userscript becomes 2.8: run
+  `python -m resume_tools autofill install` once and click Update.
 
 **v9.73: jobs asking for years "ideally in X" are skipped, and a BSc counts as a bachelor's**
 - "5+ years of experience, ideally building production systems" is now a required 5+ years: "ideally" there describes

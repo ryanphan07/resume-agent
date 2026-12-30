@@ -203,6 +203,10 @@ def lever_fields(page: str) -> list[dict]:
             if kind == "checkbox" and len(group) <= 1:
                 raw = raw_label(el)
                 _add(out, raw, "checkbox", required(el, raw))
+                card = el.find_parent(class_="application-question")
+                asked = card.select_one(".application-label") if card else None
+                if asked and not any(asked is x.select_one(".application-label") or asked is x for x in labels_of(el)):
+                    out[-1]["q"] = _clean(_text(asked))
                 continue
             if name in seen:
                 continue
