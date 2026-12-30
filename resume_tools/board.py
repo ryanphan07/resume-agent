@@ -142,6 +142,7 @@ class Task:
         self.started, self.ended, self.code, self.result = time.time(), 0.0, None, {}
         self.lines: deque[str] = deque(maxlen=600)
         self.stopped, self.proc = False, None
+        self.taken = False  # stopped so this job could be got ready on screen, not because Ryan stopped it
 
     def start(self) -> "Task":
         env = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
@@ -1179,14 +1180,32 @@ class Board:
         if not self.start_filler():
             raise Refuse("kitpilot is open in a PowerShell window and is filling forms. Close that window, then try again.")
         with self.turn:
-            busy = next((t for t in self.tasks if t.running and t.name == "ready" and t.id == self.apply.get("task")), None)
-            if busy and busy.jid != jid:
+            waiting = self.apply.get("task")
+            same = next((t for t in self.tasks if t.running and t.name == "ready" and t.jid == jid), None)
+            if same and same.id == waiting:
+                return  # this screen is already getting it ready
+            busy = next((t for t in self.tasks if t.running and t.name == "ready" and t.id == waiting), None)
+            if busy:
                 busy.stop()
+            if same:  # started for later, or by "Prepare": one job is never prepared twice at once
+                same.taken = True
+                if not self._stop(same):
+                    raise Refuse("This job is still being prepared in the background. Try again in a few seconds.")
             job = self.make_current(jid)
             title = f"Get {job.company} ready"
             self.apply = {"id": jid, "company": job.company, "role": job.role, "stage": "ready", "url": job.url, "anyway": anyway}
             task = self.step("ready", title, jid, {"anyway": anyway, "fast": fast, "write": self.notes()["write"]}, self._is_ready)
             self.apply["task"] = task.id
+
+    @staticmethod
+    def _stop(task: Task) -> bool:
+        """Stop a task and wait for it to end. False when it has not ended after 5 seconds."""
+        task.stop()
+        for _ in range(50):
+            if not task.running:
+                break
+            time.sleep(0.1)
+        return not task.running
 
     def _is_ready(self, task: Task) -> None:
         """Second half: open the form, or say what is in the way."""
@@ -1437,11 +1456,9 @@ class Board:
             raise Refuse("Nothing is being prepared.")
         with self.turn:
             self.apply["task"] = ""  # its end is not the answer any more
-        task.stop()
-        for _ in range(50):
-            if not task.running:
-                break
-            time.sleep(0.1)
+        if not self._stop(task):
+            self.apply["task"] = task.id
+            raise Refuse("It has not stopped yet. Try again in a few seconds.")
         self.get_ready(jid, True, True)
         return "Using the fast resume."
 
@@ -1606,16 +1623,21 @@ class Board:
         if not ids:
             raise Refuse("Tick a job first.")
 
-        def one(rest: list[str], done_n: int):
+        def one(rest: list[str], done_n: int, total: int):
             def after(task: Task) -> None:
                 n = done_n + (task.result.get("state") == "ok")
-                if rest and not task.stopped:
-                    self.step("ready", f"Prepare ({len(ids) - len(rest) + 1} of {len(ids)})", rest[0], {"write": False}, one(rest[1:], n))
-                else:
-                    why = "" if n == len(ids) else f" {task.result.get('why', '')[:160]}"
-                    self.toast(f"{n} of {len(ids)} prepared.{why}", "go" if n == len(ids) else "you")
+                with self.turn:
+                    # A job he opened meanwhile is got ready there; the others are still prepared here.
+                    busy = {t.jid for t in self.tasks if t.running and t.name == "ready"}
+                    left = [j for j in rest if j not in busy]
+                    of = total - (len(rest) - len(left)) - task.taken
+                    if left and (task.taken or not task.stopped):
+                        self.step("ready", f"Prepare ({len(ids) - len(left) + 1} of {len(ids)})", left[0], {"write": False}, one(left[1:], n, of))
+                    elif of:
+                        why = "" if n == of else f" {task.result.get('why', '')[:160]}"
+                        self.toast(f"{n} of {of} prepared.{why}", "go" if n == of else "you")
             return after
-        self.step("ready", f"Prepare (1 of {len(ids)})", ids[0], {"write": False}, one(ids[1:], 0))
+        self.step("ready", f"Prepare (1 of {len(ids)})", ids[0], {"write": False}, one(ids[1:], 0, len(ids)))
         return "Preparing."
 
     def act_tailor(self, d: dict) -> str:

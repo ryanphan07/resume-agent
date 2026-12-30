@@ -421,8 +421,11 @@ def cmd_flow(a, cfg):
         kw = json.loads(_keywords_file(job).read_text(encoding="utf-8")) if _keywords_file(job).exists() else []
         rep = run_check(cfg, job.tex, kw)
         if not rep.ok and not a.force:
-            if getattr(a, "job", None) and keep_if_bad is not None:
-                job.pdf.write_bytes(keep_if_bad)  # the check compiled over it
+            if getattr(a, "job", None):  # the check compiled over it
+                if keep_if_bad is None:
+                    job.pdf.unlink(missing_ok=True)
+                else:
+                    job.pdf.write_bytes(keep_if_bad)
             out(rep.render() + "\n\nNOT PUBLISHED: fix the errors first.")
             sys.exit(1)
         if not (job.folder / "notes.md").exists():

@@ -27,6 +27,7 @@ class FakeTask:
     def __init__(self, name, title, argv, data, jid, done):
         self.id, self.name, self.title, self.argv, self.data, self.jid, self._done = f"t{id(self)}", name, title, argv, data, jid, done
         self.running, self.stopped, self.result, self.last, self.lines, self.started, self.ended = True, False, {}, "", [], 0, 0
+        self.taken = False
 
     def end(self, last="", **result):
         self.running, self.result, self.last = False, result, last
@@ -54,6 +55,8 @@ def b(cfg, monkeypatch):
     bd.record = lambda jid, how: bd.write_down(jid, how)
 
     def run(name, title, argv, data=None, jid="", opens=False, done=None):
+        if any(t.running and t.name == name and t.jid == jid for t in bd.tasks):
+            raise Refuse(f"{title} is already running.")  # as Board.run does
         t = FakeTask(name, title, argv, data, jid, done)
         bd.tasks.append(t)
         return t
@@ -743,6 +746,46 @@ def test_the_model_table_follows_the_settings(b):
     assert "Claude Opus" in [m["who"] for m in b.state()["models"] if m["work"].startswith("Changing one")]
 
 
+# ---------------------------------------------------------------- one job is never prepared twice at once
+def running(b):
+    return [(t.jid, t.data["fast"] if "fast" in t.data else None) for t in b.tasks if t.running and t.name == "ready"]
+
+
+def test_apply_takes_over_a_job_that_is_being_prepared_for_later(b):
+    first, second = listed(b.cfg, "Zeta", "Yotta", resume=False)
+    b.step("ready", "Get Yotta ready for later", second, {"fast": True, "write": False}, done=lambda t: None)
+    later = b.tasks[-1]
+    b.get_ready(second)
+    assert later.stopped and later.taken and running(b) == [(second, False)]
+    assert b.apply["stage"] == "ready" and b.apply["task"] == b.tasks[-1].id
+    b.get_ready(second)  # pressed twice: the one running is left alone
+    assert len(b.tasks) == 2 and b.tasks[-1].running
+
+
+def test_a_job_that_will_not_stop_changes_nothing_on_screen(b, monkeypatch):
+    first, second = listed(b.cfg, "Zeta", "Yotta", resume=False)
+    b.step("ready", "Get Yotta ready for later", second, {"fast": True, "write": False})
+    monkeypatch.setattr(b, "_stop", lambda task: False)
+    with pytest.raises(Refuse, match="still being prepared"):
+        b.get_ready(second)
+    assert b.apply == {} and Store(b.cfg).current() is None
+
+
+def test_opening_a_job_does_not_end_the_preparing_of_the_others(b):
+    ids = listed(b.cfg, "Zeta", "Yotta", "Xenon", resume=False)
+    b.act_prepare({"ids": ids})
+    batch = b.tasks[-1]
+    b.get_ready(ids[0])
+    mine = b.tasks[-1]
+    batch.end()  # as the stopped process ends
+    nxt = b.tasks[-1]
+    assert (nxt.jid, nxt.running) == (ids[1], True) and mine.running
+    b.get_ready(ids[2])  # one the batch has not reached yet
+    nxt.end(state="ok")
+    assert [t.jid for t in b.tasks if t.running] == [ids[2]]
+    assert b.toasts[-1]["text"] == "1 of 1 prepared."
+
+
 # ---------------------------------------------------------------- the changed resume, and the clone the board is changed in
 def test_publishing_one_job_keeps_the_good_pdf_when_the_new_one_fails(b, monkeypatch, capsys):
     from types import SimpleNamespace
@@ -760,6 +803,10 @@ def test_publishing_one_job_keeps_the_good_pdf_when_the_new_one_fails(b, monkeyp
     with pytest.raises(SystemExit):
         cli.main(["flow", "publish", "--job", jid])
     assert job.pdf.read_bytes() == b"%PDF-1.4 test"
+    job.pdf.unlink()  # no good PDF yet: the failing one is not left in its place
+    with pytest.raises(SystemExit):
+        cli.main(["flow", "publish", "--job", jid])
+    assert not job.pdf.exists()
     monkeypatch.setattr(cli, "run_check", check(True))
     cli.main(["flow", "publish", "--job", jid])
     assert job.pdf.read_bytes() == b"new pdf" and Store(b.cfg).current() is None
