@@ -283,6 +283,20 @@ def test_a_written_question_drafted_or_drafted_at_night_is_not_open(known):
     assert res["open"] == [] and res["drafted"] == 1 and res["answered"] == 1
 
 
+def test_a_bare_box_is_judged_by_its_question_in_the_form_check(cfg):
+    asked = ("Privacy Notice", "Mutual Arbitration Agreement")
+    d = greenhouse(questions=[_q(a, "multi_value_multi_select", values=["Acknowledge"]) for a in asked],
+                   location_questions=[], demographic_questions=None, compliance=[], education=None)
+    lever = "<form id='application-form'><ul>" + "".join(
+        f'<li class="application-question"><div class="application-label">{a}<span>✱</span></div><div class='
+        f'"application-field"><label><input type="checkbox" name="c{i}" required><span>Acknowledge</span></label>'
+        "</div></li>" for i, a in enumerate(asked)) + "</ul></form>"
+    for fields in (formcheck.greenhouse_fields(d), formcheck.lever_fields(lever)):
+        assert [f["q"] for f in fields] == list(asked)
+        res = formcheck.compare(cfg, None, fields)
+        assert res["answered"] == 1 and questions(res["open"]) == ["Mutual Arbitration Agreement"]
+
+
 def test_signature_and_future_contact_boxes_are_left_to_ryan(known):
     job = prepare(known, "j1", LEVER_URL, "Samplesoft")
     fields = [{"id": "sig", "label": "Name", "type": "text", "required": True, "name": "eeo[disabilitySignature]"},

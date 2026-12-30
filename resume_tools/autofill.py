@@ -280,6 +280,9 @@ LEGAL = re.compile(r"arbitrat|non-?compete|non-?solicit|background (check|invest
                    r"marketing|future (\w+ )?(opportunit|role|opening|position)|talent (community|pool|network)|waiv|relocat|"
                    r"(additional|further) (\d+|one|two|three|five) (more )?(year|month)|sponsor|\bvisa\b|clearance|citizen", re.I)
 CONSENT = re.compile(r"privacy|consent|acknowledg|data (processing|protection)|i (have read|understand|agree)|terms", re.I)
+# A box that says only this agrees to whatever its question asks.
+BARE_CONSENT = re.compile(r"(acknowledged?|acknowledge ?/ ?confirm|i (acknowledge|agree|consent|understand( and agree)?))[ *✱.]*", re.I)
+PRIVACY_OR_TERMS = re.compile(r"privacy|notice at collection|data (processing|protection|transfer)|terms of (service|use)", re.I)
 ESSAY = re.compile(r"why|describe|tell us|explain|what (interests|excites|draws|motivates|makes)|share|walk us|example|"
                    r"how would you|how have you|a time|project|challenge|proud|interest|anything else|additional information|"
                    r"cover letter|summary|about yourself", re.I)
@@ -510,6 +513,15 @@ def for_job(prof: dict, job) -> dict:
     return {**prof, "job_in_us": job_in_us(job.location), "job_company": job.company} if job else prof
 
 
+def _may_tick(label: str, around: list[str]) -> bool:
+    """A consent box, by its own words and by what the page asks around it."""
+    said = lambda t: " ".join(t.replace("*", "").replace("✱", "").split()).lower()
+    around = [t for t in around if t and said(t) != said(label)]  # the label again says nothing more
+    if not CONSENT.search(label) or any(LEGAL.search(t) for t in [label, *around]):
+        return False
+    return not (BARE_CONSENT.fullmatch(label) and around) or any(PRIVACY_OR_TERMS.search(t) for t in around)
+
+
 def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: dict | None, log=print) -> dict:
     """fields: [{id, label, type, options, required, sections}] -> {fills: [{id, value}], missing: [ids], notes: [...]}."""
     from .cli import saved_answers, write_for_job
@@ -558,7 +570,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
                 missing.append(fid)
             continue
         if typ == "checkbox":
-            if CONSENT.search(lab) and not LEGAL.search(lab):
+            if _may_tick(lab, [f.get("q") or "", *(f.get("sections") or [])]):
                 fills.append({"id": fid, "check": True})
                 notes.append(f"Checked: {lab[:70]}")
             elif req:

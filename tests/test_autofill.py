@@ -280,6 +280,42 @@ def test_checkbox(answers_cfg, label, ticked):
     assert fill(answers_cfg, label, "checkbox") == (True if ticked else LEFT)
 
 
+BARE = ["Acknowledge", "Acknowledge/Confirm", "I agree", "I understand and agree"]
+HARMFUL = ["Mutual Arbitration Agreement", "I agree to a background check and drug test",
+           "Are you willing to relocate?", "Non-compete"]
+
+
+def box(cfg, label: str, required: bool = True, **around) -> str:
+    """"ticked", "missing" (outlined for Ryan) or "left"."""
+    field = {"id": "f", "label": label, "type": "checkbox", "required": required, **around}
+    plan = autofill.build_plan(cfg, None, [field], None, None)
+    return "ticked" if plan["fills"] else "missing" if plan["missing"] else "left"
+
+
+@pytest.mark.parametrize("question", HARMFUL)
+@pytest.mark.parametrize("label", BARE)
+def test_a_bare_box_under_a_harmful_question_is_left(answers_cfg, label, question):
+    for around in ({"sections": [question]}, {"q": question}):
+        assert box(answers_cfg, label, **around) == "missing"
+        assert box(answers_cfg, label, required=False, **around) == "left"
+
+
+@pytest.mark.parametrize("label", BARE + ["Acknowledged*", "I acknowledge.", "I consent", "I understand"])
+def test_a_bare_box_needs_a_privacy_or_terms_question(answers_cfg, label):
+    for question in ("Privacy Notice", "Review our Notice at Collection", "Point of Data Transfer", "Terms of Use"):
+        assert box(answers_cfg, label, q=question) == "ticked"
+        assert box(answers_cfg, label, sections=[question]) == "ticked"
+    assert box(answers_cfg, label, q="Weekend shifts are part of this job") == "missing"
+    assert box(answers_cfg, label, sections=["Weekend shifts are part of this job"]) == "missing"
+    assert box(answers_cfg, label, q=label, sections=[]) == "ticked"  # nothing else is said
+
+
+def test_a_full_consent_label_needs_no_privacy_question(answers_cfg):
+    label = "I acknowledge that I have read the privacy policy"
+    assert box(answers_cfg, label, sections=["Weekend shifts are part of this job"]) == "ticked"
+    assert box(answers_cfg, label, sections=["Mutual Arbitration Agreement"]) == "missing"
+
+
 @pytest.mark.parametrize("label,expected", [
     ("GPA", "3.42"), ("Undergraduate GPA", "3.42"), ("Cumulative GPA", "3.42"), ("College GPA", "3.42"),
     ("What was your GPA at graduation?", "3.42"), ("High school GPA", LEFT), ("Major GPA", LEFT),

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.7
+// @version      2.8
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -184,7 +184,10 @@
         const group = set ? set.querySelectorAll('input[type="checkbox"]')
           : el.name ? document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`) : [el];
         if (type === 'checkbox' && group.length <= 1) {
-          add(el, { id: tag(el), label: labelOf(el), type: 'checkbox',
+          // The question around a lone box: a box that only says "Acknowledge" is ticked by what that asks.
+          const asked = title || el.closest('.application-question')?.querySelector('.application-label');
+          const q = asked && !labelNodes(el).includes(asked) ? clean(asked.innerText) : '';
+          add(el, { id: tag(el), label: labelOf(el), type: 'checkbox', q,
             required: requiredOf(el, rawLabelOf(el)) || !!title && requiredOf(el, title.innerText, [title]) });
           continue;
         }
