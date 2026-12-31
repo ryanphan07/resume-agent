@@ -84,6 +84,7 @@ class Config:
     autofill: bool = True          # kitpilot fills Greenhouse / Lever / Ashby forms in your browser (userscript)
     autofill_port: int = 8765
     unsupported_forms: str = "kit"  # sites autofill can't fill (Workday...): "kit" = you fill, "claude" = Claude fills
+    show_resume: bool = True        # the Apply board opens the resume PDF with each form, to check before Submit
     auto_referral: bool = True     # night job drafts referral messages for big-tech jobs it custom-tailors
     daily_goal: int = 15           # kitpilot shows today's count against this (0 = off)
     reuse_custom: bool = True      # reuse a custom resume made for a near-identical posting (no Claude)

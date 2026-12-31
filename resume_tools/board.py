@@ -244,6 +244,7 @@ TOOLS = {
 SETTINGS = {
     "daily_goal": ("Applications a day", "int", "Applying"),
     "unsupported_forms": ("Forms the filler can't fill", ["kit", "claude"], "Applying"),
+    "show_resume": ("Open the resume PDF with each form", "bool", "Applying"),
     "check_open": ("Skip postings that have closed", "bool", "Applying"),
     "auto_skip_dealbreakers": ("Skip jobs with a deal-breaker (2+ years, MS/PhD, clearance)", "bool", "Applying"),
     "skip_while_interviewing": ("No second application while interviewing at a company", "bool", "Applying"),
@@ -362,6 +363,8 @@ class Board:
         self._records: queue.Queue = queue.Queue()
         self._sending = threading.Lock()
         self.quit = threading.Event()
+        self.behind = 0  # commits on GitHub that this copy does not have yet
+        self.updater = None  # the window that is installing them
 
     # ---------------- files of its own
     def _key(self) -> str:
@@ -880,7 +883,7 @@ class Board:
                 view.update(line=task.last[:200], since=task.started)
             return {"v": self.version(), "born": self.born, "apply": view, "session": {k: v for k, v in self.session.items() if k not in ("ids", "passed")},
                     "tasks": [t.brief() for t in self.tasks[-25:]], "toasts": list(self.toasts), "filler": self.filler,
-                    "update": code_time() > self.code_time}
+                    "update": code_time() > self.code_time, "newer": self.behind > 0, "updating": self.updater is not None}
 
     def job_view(self, jid: str) -> dict:
         """One job in full: posting, checks, answers for its form, everything written for it."""
@@ -1268,6 +1271,8 @@ class Board:
         auto = self.filler == "on" and fills_itself(job.url)
         self.apply = {"id": jid, "company": job.company, "role": job.role, "url": job.url, "stage": "open", "auto": auto, "copied": copied,
                       "site": site(job.url), "check": (res or {}).get("check") or [], "limited": bool((res or {}).get("limited")), "opened": time.time()}
+        if self.cfg.show_resume and job.pdf.exists():
+            self.open(job.pdf)  # before the form, so the form ends up in front
         if not auto and self.cfg.unsupported_forms == "claude" and shutil.which("claude"):
             self.window(f"Claude fills in {job.company}", ["fill", jid])
             self.apply["agent"] = True
@@ -2272,6 +2277,43 @@ class Board:
         self.quit.set()
         return "Starting again..."
 
+    def look_for_update(self) -> None:
+        behind = commits_behind()
+        if behind != self.behind:
+            self.behind = behind
+            self.bump()
+
+    def watch_updates(self) -> None:
+        """Beside the server: asks GitHub every ten minutes whether there is a newer version."""
+        self.look_for_update()
+        while not self.quit.wait(600):
+            self.look_for_update()
+
+    def act_update(self, d: dict) -> str:
+        if self.updater is not None:
+            raise Refuse("The update is already being installed. Look for its window.")
+        if any(t.running for t in self.tasks):
+            raise Refuse("Something is still running. Wait for it, or stop it under Tools.")
+        self.updater = update_window()
+        self.bump()
+        return "A new window installs it. The board then comes back by itself."
+
+    def finish_update(self) -> None:
+        """Called every second: once the update window is done, a board with the new code takes over."""
+        if self.updater is None or self.updater.poll() is None:
+            return
+        if code_time() <= self.code_time:  # the board's own files did not change, or nothing was installed
+            if self.updater.poll() == 0:
+                self.toast("The update is installed. The board does not need a restart.")
+            else:
+                self.toast("Nothing was installed. The update window says why; agentupdate in PowerShell shows it again.", "fix")
+            self.updater = None
+            self.look_for_update()
+        elif not any(t.running for t in self.tasks):  # else try again next second
+            self.updater = None
+            start_again()
+            self.quit.set()
+
     def act_quit(self, d: dict) -> str:
         if any(t.running for t in self.tasks):
             raise Refuse("Something is still running. Wait for it, or stop it under Tools.")
@@ -2435,6 +2477,40 @@ def code_time() -> float:
     return max(_mtime(p) for p in [*here.glob("*.py"), PAGE])
 
 
+def commits_behind(root: Path = ROOT) -> int:
+    """How many commits GitHub's main has that this copy lacks. 0 on another branch, without git, or offline."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60, check=True,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+    try:
+        if git("branch", "--show-current") != "main":
+            return 0
+        git("fetch", "--quiet", "origin", "main")
+        return int(git("rev-list", "--count", "HEAD..FETCH_HEAD"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+# agentupdate, as he would type it: it waits for runs that are going, and stays open if it did not work.
+UPDATE = """
+while (@(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'py*' -and $_.CommandLine -like '*resume_tools*' }).Count) {
+  Write-Host 'Waiting for the resume-agent run that is going to finish...'; Start-Sleep 5 }
+if (-not (Get-Command agentupdate -ErrorAction SilentlyContinue)) { Read-Host 'agentupdate is not set up. Run setup.ps1 once. Press Enter to close'; exit 1 }
+agentupdate
+if ($LASTEXITCODE) { Read-Host 'The update did not finish. Press Enter to close'; exit 1 }
+"""
+
+
+def update_window() -> subprocess.Popen:
+    """A window of its own, because setup may ask him something."""
+    if os.name != "nt":
+        raise Refuse("The board updates itself on Windows only. Run git pull.")
+    packed = base64.b64encode(UPDATE.encode("utf-16-le")).decode()
+    return subprocess.Popen(["powershell", "-ExecutionPolicy", "Bypass", "-EncodedCommand", packed], cwd=ROOT,
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
+
+
 def desktop_link() -> Path:
     return _shell_folder("Desktop") / "Apply board.lnk"
 
@@ -2555,13 +2631,14 @@ def cmd_board(a, cfg: Config) -> None:
         print("Open this folder in Claude Code once (run `claude` here and accept the trust prompt), or Claude can't fill forms.")
     migrate(cfg, quiet=True)
     board.begin()
+    threading.Thread(target=board.watch_updates, daemon=True).start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"The Apply board is open at http://127.0.0.1:{cfg.board_port}. Keep this window open; close it to stop the board.")
     if not a.no_open:
         _open(address(cfg))
     try:
         while not board.quit.wait(1):
-            pass
+            board.finish_update()
         time.sleep(0.6)  # the last answer goes out
     except KeyboardInterrupt:
         pass

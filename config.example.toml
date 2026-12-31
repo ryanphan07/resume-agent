@@ -63,6 +63,8 @@ gemini_account = ""
 # Sites autofill can't fill (Workday and other account portals): "kit" = you fill them, "claude" = Claude fills them
 # in the browser (much more usage).
 unsupported_forms = "kit"
+# The Apply board opens the job's resume PDF with each form, so you can read it before you click Submit.
+show_resume = true
 # Reuse a custom resume made for a near-identical posting when it passes every check (no Claude).
 reuse_custom = true
 reuse_min_overlap = 0.8

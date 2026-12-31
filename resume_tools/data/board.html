@@ -297,7 +297,9 @@ function drawNotices() {
   const out = [];
   if (lost > 2) out.push(h("div.notice", h("span.grow", "The board does not answer. If you closed its window, open it with the icon on your desktop.")));
   if (P.filler === "busy") out.push(h("div.notice", h("span.grow", "kitpilot is open in a PowerShell window and is the one filling forms. Close that window to apply from here.")));
-  if (P.update) out.push(h("div.notice", h("span.grow", "A new version is installed. Restart the board to use it."), btn("Restart", () => act("restart"), "main")));
+  if (P.updating) out.push(h("div.notice", h("span.grow", "Installing the new version in its own window. The board comes back by itself.")));
+  else if (P.newer) out.push(h("div.notice", h("span.grow", "A newer version of the board is ready."), btn("Install the update", () => act("update"), "main")));
+  if (P.update && !P.updating) out.push(h("div.notice", h("span.grow", "A new version is installed. Restart the board to use it."), btn("Restart", () => act("restart"), "main")));
   $("notices").replaceChildren(...out);
 }
 
@@ -743,7 +745,7 @@ async function pulse(now) {
     born = p.born; P = p;
     if (lastToast === null) lastToast = p.toasts.length ? p.toasts.at(-1).n : 0;
     for (const t of p.toasts) if (t.n > lastToast) { lastToast = t.n; toast(t.text, t.tone, t.undo); }
-    const live = JSON.stringify([p.apply, p.session, p.tasks.map(t => [t.id, t.running, t.ok, t.last]), p.filler, p.update]), came = lost > 0; lost = 0;
+    const live = JSON.stringify([p.apply, p.session, p.tasks.map(t => [t.id, t.running, t.ok, t.last]), p.filler, p.update, p.newer, p.updating]), came = lost > 0; lost = 0;
     let draw = first || came || live !== seenLive; seenLive = live;
     if (!S || p.v !== S.v) { S = await get("/api/state"); draw = true; if (ui.open) loadJob(); if (ui.kit) ui.kit = null; }
     const id = p.apply.id;

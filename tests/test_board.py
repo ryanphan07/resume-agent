@@ -4,6 +4,7 @@ opened form to a recorded application. No browser, no Claude; steps that would s
 import json
 import re
 import shutil
+import subprocess
 import threading
 import time
 import tomllib
@@ -175,7 +176,7 @@ def test_from_start_to_recorded_to_the_next_form(b):
     b.act_start({"mode": "best", "goal": 5})
     assert b.apply["stage"] == "ready" and Store(b.cfg).current().id == first
     b.tasks[-1].end(state="ok", check=["asks for a portfolio"])
-    assert b.apply["stage"] == "open" and b.opened == [ASHBY.format("acme", 1)] and b.apply["check"] == ["asks for a portfolio"]
+    assert b.apply["stage"] == "open" and b.opened[-1] == ASHBY.format("acme", 1) and b.apply["check"] == ["asks for a portfolio"]
     b.heard({"type": "filled", "url": ASHBY.format("acme", 1) + "/application", "missing": 2})
     assert (b.apply["stage"], b.apply["missing"]) == ("filled", 2)
     autofill.STATE.given[first] = {"Why us?": "Because."}
@@ -969,3 +970,60 @@ def test_dropdown_and_typed_questions_are_never_one_group(b, monkeypatch):
     monkeypatch.setattr(formcheck, "grouped", lambda results: [item("Will you require sponsorship?", ["Yes", "No"]),
                                                               item("Do you need sponsorship for a visa?", [])])
     assert [q["alike"] for q in b.questions()] == ["Do you need sponsorship?", "Do you need sponsorship? (typed)"]
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_the_resume_opens_with_the_form_so_it_can_be_read_before_submit(b, show):
+    jid, = listed(b.cfg, "Acme")
+    b.make_current(jid)
+    job = Store(b.cfg).current()
+    job.pdf.parent.mkdir(parents=True, exist_ok=True)
+    job.pdf.write_bytes(b"%PDF-1.4")
+    b.cfg.show_resume = show
+    b.opened.clear()
+    b.open_form(jid)
+    assert b.opened == ([str(job.pdf), job.url] if show else [job.url])
+
+
+def test_a_newer_version_on_github_is_noticed(tmp_path):
+    def git(at, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=at, check=True, capture_output=True)
+    origin, mine = tmp_path / "origin", tmp_path / "mine"
+    origin.mkdir()
+    git(origin, "init", "-b", "main")
+    git(origin, "commit", "--allow-empty", "-m", "one")
+    git(tmp_path, "clone", str(origin), str(mine))
+    assert board.commits_behind(mine) == 0
+    git(origin, "commit", "--allow-empty", "-m", "two")
+    assert board.commits_behind(mine) == 1
+    git(mine, "switch", "-c", "other")
+    assert board.commits_behind(mine) == 0
+
+
+class Window:
+    done = None
+
+    def poll(self):
+        return self.done
+
+
+@pytest.mark.parametrize("code, changed, said", [(0, True, None), (1, False, "Nothing was installed"),
+                                                 (0, False, "does not need a restart")])
+def test_the_board_restarts_once_the_update_is_installed(b, monkeypatch, code, changed, said):
+    window, started = Window(), []
+    monkeypatch.setattr(board, "update_window", lambda: window)
+    monkeypatch.setattr(board, "start_again", lambda: started.append(True))
+    monkeypatch.setattr(board, "commits_behind", lambda: 1 if code else 0)
+    b.behind = 1
+    b.act_update({})
+    with pytest.raises(board.Refuse):
+        b.act_update({})
+    b.finish_update()
+    assert b.pulse()["updating"] and not started
+    window.done = code
+    monkeypatch.setattr(board, "code_time", lambda: b.code_time + (1 if changed else 0))
+    b.finish_update()
+    assert started == ([True] if changed else []) and b.quit.is_set() == changed
+    if said:
+        assert said in b.pulse()["toasts"][-1]["text"] and not b.pulse()["updating"]
+        assert b.pulse()["newer"] == bool(code)  # still offered only when it was not installed
