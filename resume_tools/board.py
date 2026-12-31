@@ -620,19 +620,25 @@ class Board:
     def questions(self) -> list[dict]:
         """Open form questions over all prepared jobs, the most asked first (formcheck.grouped)."""
         from . import formcheck
-        results, names = [], []
+        from .autofill import job_in_us
+        results, names, in_us = [], [], []
         for job in self.prepared():
             form = self._forms.get(job.id, (None, {}))[1]
             if form.get("read"):
                 results.append({"company": job.company, "role": job.role, "result": form})
                 names.append(job.company)
+                in_us.append(job_in_us(job.location))
         out = []
         for g in formcheck.grouped(results):
-            asked = [names[i] for i, r in enumerate(results)
-                     if any(x["q"] == g["q"] for x in r["result"]["open"] + r["result"]["optional"])]
-            out.append({"q": g["q"], "type": g["type"], "options": [o for o in g["options"] if o][:60], "kind": g["kind"],
+            who = [i for i, r in enumerate(results)
+                   if any(x["q"] == g["q"] for x in r["result"]["open"] + r["result"]["optional"])]
+            asked, options = [names[i] for i in who], [o for o in g["options"] if o][:60]
+            alike = formcheck.alike(g["q"], tuple(asked), all(in_us[i] for i in who)) if g["kind"] == "save" else ""
+            if alike and not options:
+                alike += " (typed)"  # a choice from a dropdown is never written into a text box
+            out.append({"q": g["q"], "type": g["type"], "options": options, "kind": g["kind"],
                         "required": g["required"], "jobs": g["jobs"], "his": g["his"], "no_match": g["no_match"],
-                        "why": g.get("why", ""), "alike": formcheck.alike(g["q"]) if g["kind"] == "save" else "", "companies": list(dict.fromkeys(asked))[:6]})
+                        "why": g.get("why", ""), "alike": alike, "companies": list(dict.fromkeys(asked))[:6]})
         return out
 
     def skipped(self, jobs_listed: set[str]) -> list[dict]:

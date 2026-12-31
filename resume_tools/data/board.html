@@ -582,7 +582,7 @@ function questionRow(q, i) {
 }
 /* The same question from several companies, answered once */
 function alikeRow(name, qs) {
-  const k = "g" + name, all = [...new Set(qs.flatMap(q => q.options))], many = o => qs.filter(q => !q.options.length || q.options.includes(o)).length, opts = all.map(o => [o, many(o)]).sort((a, b) => b[1] - a[1]).slice(0, 40);
+  const k = "g" + name, all = [...new Set(qs.flatMap(q => q.options))], many = o => qs.filter(q => q.options.includes(o)).length, opts = all.map(o => [o, many(o)]).sort((a, b) => b[1] - a[1]).slice(0, 40);
   return h("li", h("div.grow", h("b", name), h("span.meta", `${plural(qs.length, "question")}: ${[...new Set(qs.flatMap(q => q.companies))].slice(0, 8).join(", ")}`), h("details", { "data-keep": k + "-d" }, h("summary", "Read them"), h("ul", qs.map(q => h("li", q.q))))),
     h("div.acts", opts.length ? pick([["", "Choose"], ...opts.map(([o, n]) => [o, `${o} (fits ${n})`])], "", null, { "data-keep": k, "aria-label": name, style: { "max-width": "300px" } }) : field(k, { "aria-label": name }), btn("Save for all that fit", () => act("answer_alike", { group: name, a: val(k) }), "main")));
 }

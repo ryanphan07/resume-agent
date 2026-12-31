@@ -717,7 +717,9 @@ Playwright these tests are skipped. CI runs them in their own job.
 - Interview guides and interview stories still get the whole bank.
 - The night job and the hourly check keep Claude's cache for 5 minutes, which is cheaper to write than an hour.
 - **Answers > Asked by several companies**: one answer for all questions that ask the same thing. "Read them" shows each one.
-  It is saved only where the form offers that answer. Arbitration agreements and start dates are never in a group.
+  It is saved only where the form offers that answer. Dropdown questions and typed questions are separate groups.
+  Arbitration agreements, start dates, on-site work and relocation are never in a group, and neither is a question that
+  can be read another way ("without sponsorship", another country): answer those one by one.
 - **Tools > Something new for your resume > Add it as I wrote it**: the fact goes into the bank without Claude.
 - **Tracker** also shows what is written in the Sheet's Notes, Next Step and Referral columns, so you don't need to open the
   Sheet. Keep it connected: its script checks your job emails every hour, also when the PC is off, and it is the copy

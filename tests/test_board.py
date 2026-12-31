@@ -921,13 +921,13 @@ def test_the_workshop_is_a_clean_clone_with_a_no_reply_address(tmp_path):
 
 def test_one_answer_for_a_group_is_saved_only_where_the_form_offers_it(b, monkeypatch):
     ask = lambda q, options: {"q": q, "type": "combobox", "options": options, "kind": "save", "alike": "Did you work here before?"}
-    monkeypatch.setattr(b, "questions", lambda: [ask("Have you previously been employed at Affirm?", ["Yes", "No"]),
-                                                 ask("Are you a former CoreWeave employee?", ["No", "Yes"]),
+    monkeypatch.setattr(b, "questions", lambda: [ask("Have you previously been employed at Initech?", ["Yes", "No"]),
+                                                 ask("Are you a former Globex employee?", ["No", "Yes"]),
                                                  ask("Example Corp employment history", ["Never", "Intern"])])
     said = b.act_answer_alike({"group": "Did you work here before?", "a": "No"})
     text = (b.cfg.data_dir / "application_answers.md").read_text(encoding="utf-8")
     assert "2 questions" in said and "1 word" in said
-    assert "Affirm" in text and "CoreWeave" in text and "Example Corp" not in text
+    assert "Initech" in text and "Globex" in text and "Example Corp" not in text
     with pytest.raises(Refuse):
         b.act_answer_alike({"group": "Did you work here before?", "a": "Maybe"})
 
@@ -957,3 +957,15 @@ def test_what_is_written_in_the_sheet_shows_on_the_board(b, monkeypatch):
     assert a["next"] == "2027-01-05"
     b.act_app_note({"id": "a1", "next": ""})
     assert b.applications()[0]["next"] == "", "a date he cleared here stays cleared"
+
+
+def test_dropdown_and_typed_questions_are_never_one_group(b, monkeypatch):
+    from resume_tools import formcheck
+    item = lambda q, options: {"q": q, "type": "combobox" if options else "text", "options": options, "kind": "save",
+                               "required": True, "jobs": 1, "his": False, "no_match": False}
+    job = type("J", (), {"id": "x", "company": "Initech", "role": "SWE", "location": "Oakland, CA"})()
+    monkeypatch.setattr(b, "prepared", lambda: [job])
+    monkeypatch.setattr(b, "_forms", {"x": (0, {"read": True, "open": [], "optional": []})})
+    monkeypatch.setattr(formcheck, "grouped", lambda results: [item("Will you require sponsorship?", ["Yes", "No"]),
+                                                              item("Do you need sponsorship for a visa?", [])])
+    assert [q["alike"] for q in b.questions()] == ["Do you need sponsorship?", "Do you need sponsorship? (typed)"]

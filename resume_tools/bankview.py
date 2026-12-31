@@ -41,9 +41,11 @@ def _parts(block: str) -> list[str]:
 
 def split(text: str) -> tuple[str, list[tuple[str, str, str]]]:
     """(the part every call gets, [(entry, label, one fact or story)] of what was left out)."""
-    keep, rest = [], []
+    keep, rest, dropped = [], [], False
     for block in _blocks(text):
-        if DROP.match(block):
+        if block.startswith("## "):  # its ### subsections go with it
+            dropped = bool(DROP.match(block))
+        if dropped:
             continue
         parts, title = _parts(block), block.split("\n", 1)[0].strip("# ").split(" | ")[0]
         if OFF_RESUMES.search(block):  # never on a resume: its rule stays, its facts are for forms he fills himself
@@ -109,10 +111,13 @@ def system_text(cfg: Config) -> str:
     core, _ = split((cfg.data_dir / "experience_bank.md").read_text(encoding="utf-8"))
     return "\n\n".join([
         "You do one task at a time for Ryan Phan's job applications. The first word of the task names it. Follow only the rules "
-        "of that task below. In them, EXPERIENCE BANK means the bank at the end and the part of it that the task quotes.",
+        "of that task below. In them, EXPERIENCE BANK means the bank at the end and the part of it that the task quotes. "
+        "Ryan's writing style, when it is given, also holds for every task that writes words he sends (WRITE-TASK, emails, "
+        "messages), but not for resumes.",
         "=== RULES FOR TAILOR-TASK, FIX-TASK AND REVIEW-TASK ===\n" + tailor.RULES + "\n" + tailor.playbook(),
         "=== RULES FOR WRITE-TASK ===\n" + writer.RULES,
-        "=== RULES FOR EVERY OTHER TASK ===\n" + coach.RULES + style.block(cfg),
+        "=== RULES FOR EVERY OTHER TASK ===\n" + coach.RULES,
+        *([style.block(cfg).strip()] if style.block(cfg) else []),
         "=== EXPERIENCE BANK (the only source of facts) ===\n" + core])
 
 

@@ -89,16 +89,58 @@ def test_a_fact_goes_under_its_entry_in_his_words():
 
 
 def test_questions_that_ask_the_same_thing_are_one_group():
-    same = ["Have you previously been employed at Affirm for any length of time?", "Are you a former CoreWeave employee?",
-            "Are you currently a Twitch employee?", "Are you a current employee with Amazon or any Amazon subsidiary?"]
-    assert {formcheck.alike(q) for q in same} == {"Did you work here before?"}
-    for alone in ("Are you available to start immediately (within 1-2 weeks of job offer)?",
-                  "Do you have, or expect to complete before your start date, a bachelor's degree?",
-                  "Are you currently authorized to work for all employers in this country?"):
-        assert formcheck.alike(alone) != "Did you work here before?" and "start" not in formcheck.alike(alone).lower()
-    assert formcheck.alike("Have you ever worked with Kafka?") == ""
-    assert formcheck.alike("Please review and acknowledge the Candidate Arbitration Agreement") == ""
-    assert formcheck.alike("Are you subject to a non-competition agreement?") == "Are you bound by a non-compete?"
+    groups = {
+        "Did you work here before?": ["Have you previously been employed at Initech for any length of time?",
+                                      "Are you a former Globex employee?", "Are you currently a Hooli employee?",
+                                      "Are you a current employee with Umbrella or any Umbrella subsidiary?"],
+        "Do you need sponsorship?": ["Will you now or in the future require sponsorship for employment visa status?",
+                                     "Do you require visa sponsorship to work in the United States?"],
+        "May you work in the US?": ["Are you legally authorized to work in the United States?",
+                                    "Are you eligible to work in the U.S.? *"],
+        "Are you 18 or older?": ["Are you at least 18 years of age?", "Are you 18 years or older?"],
+        "Are you bound by a non-compete?": ["Are you subject to a non-competition agreement?"],
+    }
+    for name, asked in groups.items():
+        for q in asked:
+            assert formcheck.alike(q, job_us=True) == name, q
+
+
+def test_a_question_that_may_mean_something_else_stays_on_its_own():
+    for q in ("Are you authorized to work without sponsorship?", "Are you legally authorized to work in Canada?",
+              "Are you eligible to work in the UK?", "Are you authorized to work in the European Union?",
+              "Do you require work authorization?", "Please describe your immigration status",
+              "Are you under 18?", "Do you have 18 months of experience?", "Question 18",
+              "Are you currently employed?", "Have you ever been employed by a government agency?",
+              "Do you have relatives who are current employees?", "May we verify your employment history?",
+              "Are you free of any non-compete?", "If yes, explain your non-compete",
+              "Can you work on site in Austin 5 days a week?", "Would you relocate to New York?",
+              "Do you need relocation assistance?", "Have you ever worked with Kafka?",
+              "Are you available to start immediately (within 1-2 weeks of job offer)?",
+              "Do you have, or expect to complete before your start date, a bachelor's degree?",
+              "Do you need a disability accommodation?", "Do you currently reside in Canada?",
+              "Please review and acknowledge the Candidate Arbitration Agreement"):
+        assert formcheck.alike(q) == "", q
+
+
+def test_work_permission_without_a_country_follows_where_the_job_is():
+    q = "Will you require sponsorship from Initech?"
+    assert formcheck.alike(q, ("Initech",), job_us=True) == "Do you need sponsorship?"
+    assert formcheck.alike(q, ("Initech",), job_us=False) == ""
+
+
+def test_the_writing_style_reaches_written_answers(cfg):
+    (cfg.data_dir / "experience_bank.md").write_text(BANK, encoding="utf-8")
+    (cfg.data_dir / "writing_style.md").write_text("Short sentences.", encoding="utf-8")
+    text = bankview.system_text(cfg)
+    assert "also holds for every task that writes words he sends (WRITE-TASK" in text
+    assert text.index("=== RULES FOR EVERY OTHER TASK") < text.index("=== RYAN'S WRITING STYLE") < text.index("Short sentences.")
+
+
+def test_subsections_of_a_left_out_section_are_left_out():
+    core, rest = bankview.split(BANK + "\n### Self-identification\n- Hidden line.\n\n## Resume Agent config\n### Keys\n- Also hidden.\n"
+                                "\n## Awards\n- Shown line.\n")
+    assert "Hidden line" not in core and "Also hidden" not in core and "Shown line" in core
+    assert not any("idden" in fact for _, _, fact in rest)
 
 
 def test_night_calls_ask_for_the_short_cache():
