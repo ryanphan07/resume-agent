@@ -13,7 +13,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-
 import pytest
 
 from resume_tools import autofill, board, chats, cli, prepare, similar, story
