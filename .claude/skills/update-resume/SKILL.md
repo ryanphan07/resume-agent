@@ -7,6 +7,11 @@ allowed-tools: Bash(python -m resume_tools *) Bash(py -m resume_tools *) PowerSh
 
 Ryan's update: $ARGUMENTS
 
+**Reading costs the most here.** The bank is about 100,000 tokens, so never read it whole. Run
+`python -m resume_tools bank --outline` once: it lists every heading with its line numbers. Then read only the lines of the
+entries that change (`offset` and `limit`), and Grep for a word when you need one fact. Read each `.tex` file once. Don't
+render or open a PDF or a picture unless a check fails.
+
 **If he gave new or corrected facts:**
 1. Edit `data/experience_bank.md`: put each fact in the right section (Facts / Metrics, Tools, a new bullet
    variant, or remove a TODO / Do-not-claim line it resolves). Keep his wording; don't embellish. Ask if anything

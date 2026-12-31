@@ -244,8 +244,8 @@ SETTINGS = {
     "gap_model": ("Model for resumes that miss skills", ["opus", "sonnet"], "Resumes"),
     "night_custom": ("Tailored resumes a night", "int", "Resumes"),
     "chat_model": ("Chat about one application", ["sonnet", "opus"], "AI models"),
-    "consult_model": ("Career advice chat", ["opus", "sonnet"], "AI models"),
-    "board_model": ("Chat that changes this board", ["opus", "sonnet"], "AI models"),
+    "consult_model": ("Career advice chat", ["sonnet", "opus"], "AI models"),
+    "board_model": ("Chat that changes this board", ["sonnet", "opus"], "AI models"),
     "fact_model": ("Adding a fact to your bank", ["sonnet", "opus"], "AI models"),
     "gemini_account": ("Google account for Gemini (the school one has Neon)", "text", "AI models"),
     "night_ahead": ("Claude works for this many jobs at the front (0 = all)", "int", "Resumes"),
@@ -269,7 +269,7 @@ MODELS = [
     ("Finding, scoring and sorting jobs, most resumes, all checks, filling forms", "Scripts on this PC", "Free and instant. No AI is needed for it"),
     ("Reading job emails, checking postings for deal-breakers", "The model on this PC", "Free and private, so it can run every hour. It uses no plan"),
     ("Written answers, cover letters, referral and recruiter messages", "Claude Sonnet", "One short call each. Good writing at half the price of Opus"),
-    ("Tailoring for your top choices", "Claude {custom_model}", "Few and important, so the stronger model plans the edits and Sonnet reviews them"),
+    ("Tailoring for your top choices", "Claude {custom_model}", "Few and important, so the stronger model plans the edits and Sonnet reviews them. A call gets the part of your bank that fits the job"),
     ("Tailoring when a resume misses skills", "Claude {gap_model}", "Many of these, so the cheaper one"),
     ("Changing one application with you", "Claude {chat_model}", "It can edit the files. Small edits, checked by script"),
     ("Talking over an application or your search for a long time", "Gemini, school account, Neon", "Uses none of your Claude plan. Google does not train on chats of a school account"),
@@ -621,7 +621,7 @@ class Board:
                      if any(x["q"] == g["q"] for x in r["result"]["open"] + r["result"]["optional"])]
             out.append({"q": g["q"], "type": g["type"], "options": [o for o in g["options"] if o][:60], "kind": g["kind"],
                         "required": g["required"], "jobs": g["jobs"], "his": g["his"], "no_match": g["no_match"],
-                        "why": g.get("why", ""), "companies": list(dict.fromkeys(asked))[:6]})
+                        "why": g.get("why", ""), "alike": formcheck.alike(g["q"]) if g["kind"] == "save" else "", "companies": list(dict.fromkeys(asked))[:6]})
         return out
 
     def skipped(self, jobs_listed: set[str]) -> list[dict]:
@@ -830,7 +830,7 @@ class Board:
         s = {"v": v, "today": date.today().isoformat(), "goal": cfg.daily_goal, "done": today_count(store), "jobs": rows,
              "skipped": self.skipped({r["id"] for r in rows}), "apps": self.applications(), "interviews": self.interviews(),
              "replies": self.reply_drafts(), "inbox": {k: self.inbox[k] for k in ("rows", "read", "error", "busy")},
-             "contacts": C.load(cfg), "contact_states": C.STATUSES, "answers": [{"q": q, "a": a} for q, a in saved_answers(cfg)],
+             "contacts": C.load(cfg), "contact_states": C.STATUSES, "answers": [{"q": q, "a": a} for q, a in saved_answers(cfg)], "places": self.places(),
              "questions": self.questions(), "practice": self.practice(), "insights": self.insights(), "statuses": STATUSES,
              "stages": ["Online Assessment", "Recruiter Screen", "Technical Interview", "Final Round"],
              "asked": [{"company": c, "stage": st, "date": d, "q": q} for c, st, d, q in I.question_log(cfg)][-200:],
@@ -2093,6 +2093,40 @@ class Board:
         save_answer(self.cfg, key, value)
         self.bump()
         return "Saved for every later form."
+
+    def act_answer_alike(self, d: dict) -> str:
+        """One reply to a group of questions that ask the same thing. Each is saved by itself, and only where the form offers it."""
+        from . import formcheck
+        group, value = _line(d, "group", 200, "the group"), _line(d, "a", 2000, "the answer")
+        mine = [g for g in self.questions() if g["alike"] == group]
+        if not mine:
+            raise Refuse("Those questions are answered already. Reload the page.")
+        fit = [g for g in mine if formcheck.pick(g, value)]
+        if not fit:
+            raise Refuse("None of these forms offers that answer.")
+        for g in fit:
+            self.act_answer({"q": g["q"], "a": value})
+        left = len(mine) - len(fit)
+        return f"Saved for {len(fit)} questions." + (f" {left} word their choices differently: choose again for the rest." if left else "")
+
+    def places(self) -> list[str]:
+        """The entries of the bank a fact can go under."""
+        from .bankview import places
+        return places(_read(self.cfg.data_dir / "experience_bank.md", 10**7))
+
+    def act_add_fact(self, d: dict) -> str:
+        """A fact in his own words goes into the bank as it is. No AI: the resumes change the next time they are updated."""
+        from .bankview import add_fact
+        text, place = _line(d, "text", 2000, "what you did"), _line(d, "place", 300, "where it belongs")
+        p = self.cfg.data_dir / "experience_bank.md"
+        with Store(self.cfg).locked():
+            try:
+                new = add_fact(p.read_text(encoding="utf-8"), place, text, date.today().isoformat())
+            except (OSError, ValueError):
+                raise Refuse("That entry is not in your bank any more. Reload the page.") from None
+            write_atomic(p, new)
+        self.bump()
+        return "It is in your bank. New answers and tailored resumes can use it now. Your base resumes stay as they are."
 
     def act_edit_answer(self, d: dict) -> str:
         """Change or delete one saved line, in its place."""

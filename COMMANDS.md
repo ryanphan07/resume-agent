@@ -136,7 +136,7 @@ Withdrawn, No Response.
 | `python -m resume_tools fast` | Rebuilds the current job's fast resume | none |
 | `python -m resume_tools screen [Company]` | Shows the deal-breaker scan for a job | none |
 | `python -m resume_tools check <file.tex>` | Runs every resume check on a .tex file | none |
-| `python -m resume_tools bank` | The trimmed bank view Claude reads | none |
+| `python -m resume_tools bank` | The trimmed bank view Claude reads. `--outline`: its headings with line numbers | none |
 
 ## Less common
 
@@ -183,7 +183,7 @@ Withdrawn, No Response.
 | `auto_referral` | true | night job drafts referral messages for big-tech jobs it custom-tailors |
 | `reuse_custom`, `reuse_min_overlap` | true, 0.8 | reuse a custom resume for a near-identical posting (no Claude) |
 | `board_port` | 8767 | the Apply board's address on this PC |
-| `chat_model`, `consult_model`, `board_model` | sonnet, opus, opus | the model of the board's chats: about one application, the whole search, the board's own code |
+| `chat_model`, `consult_model`, `board_model` | sonnet, sonnet, sonnet | the model of the board's chats: about one application, the whole search, the board's own code |
 | `fact_model` | sonnet | the model that adds one new fact to the bank from the board |
 | `gemini_account` | empty | the Google account the board opens Gemini with (a school account has Neon) |
 | `daily_goal` | 15 | kitpilot shows today's applications against this (0 = off) |

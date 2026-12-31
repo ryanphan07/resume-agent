@@ -521,7 +521,7 @@ def test_what_the_filler_puts_in_a_form_is_kept():
 
 @pytest.mark.parametrize("argv,name,first,model", [
     (["chat", "job", "ab12"], "ab12.md", "job", "sonnet"), (["chat", "wish", "ab12"], "ab12.md", "wish", "sonnet"),
-    (["chat", "consult"], "consult.md", "consult", "opus"), (["chat", "board"], "board.md", "board", "opus"),
+    (["chat", "consult"], "consult.md", "consult", "sonnet"), (["chat", "board"], "board.md", "board", "sonnet"),
     (["update-resume", "built a thing"], "", "", "sonnet")])
 def test_a_claude_window_gets_no_extra_rights(argv, name, first, model, cfg, tmp_path, monkeypatch):
     """A model, the background file and a first line, nothing else: the project's own settings decide what Claude may do."""
@@ -917,3 +917,26 @@ def test_the_workshop_is_a_clean_clone_with_a_no_reply_address(tmp_path):
     (tmp_path / "live2-workshop" / "mine.txt").write_text("x", encoding="utf-8")
     with pytest.raises(RuntimeError, match="not a clone"):
         chats.workshop(live, tmp_path / "live2-workshop")
+
+
+def test_one_answer_for_a_group_is_saved_only_where_the_form_offers_it(b, monkeypatch):
+    ask = lambda q, options: {"q": q, "type": "combobox", "options": options, "kind": "save", "alike": "Did you work here before?"}
+    monkeypatch.setattr(b, "questions", lambda: [ask("Have you previously been employed at Affirm?", ["Yes", "No"]),
+                                                 ask("Are you a former CoreWeave employee?", ["No", "Yes"]),
+                                                 ask("Example Corp employment history", ["Never", "Intern"])])
+    said = b.act_answer_alike({"group": "Did you work here before?", "a": "No"})
+    text = (b.cfg.data_dir / "application_answers.md").read_text(encoding="utf-8")
+    assert "2 questions" in said and "1 word" in said
+    assert "Affirm" in text and "CoreWeave" in text and "Example Corp" not in text
+    with pytest.raises(Refuse):
+        b.act_answer_alike({"group": "Did you work here before?", "a": "Maybe"})
+
+
+def test_a_fact_is_added_without_claude(b):
+    p = b.cfg.data_dir / "experience_bank.md"
+    p.write_text("### Portal | Intern\n**Facts / Metrics**\n- One.\n", encoding="utf-8")
+    assert b.places() == ["Portal | Intern"]
+    b.act_add_fact({"place": "Portal | Intern", "text": "Two."})
+    assert "- One.\n- Two. (Ryan, " in p.read_text(encoding="utf-8") and not b.windows
+    with pytest.raises(Refuse):
+        b.act_add_fact({"place": "Gone", "text": "Three."})

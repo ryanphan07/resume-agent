@@ -708,6 +708,20 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
+**v9.77: writing calls cost less than half, and similar form questions are answered once**
+
+- Every Claude call that writes for you (answers, letters, tailoring, reviews, messages) now shares one instruction file.
+  It holds the core of your bank: every "Do not claim", every approved bullet, tools and short entries. The other facts of
+  the long project entries are picked by a script and sent only when they fit the job. Measured on the same four kinds of
+  calls: $1.07 before, $0.44 after, at API prices. The checks on your PC still read the whole bank.
+- Interview guides and interview stories still get the whole bank.
+- The night job and the hourly check keep Claude's cache for 5 minutes, which is cheaper to write than an hour.
+- **Answers > Asked by several companies**: one answer for all questions that ask the same thing. "Read them" shows each one.
+  It is saved only where the form offers that answer. Arbitration agreements and start dates are never in a group.
+- **Tools > Something new for your resume > Add it as I wrote it**: the fact goes into the bank without Claude.
+- **Career chat** and **Board chat** start with Sonnet. Settings > AI models still offers Opus.
+- `python -m resume_tools bank --outline` lists the bank's headings with line numbers. `updateresume` reads only those parts.
+
 **v9.76: Lever's university dropdown is filled or flagged instead of skipped**
 - "What university did you attend?" on Lever forms was left blank with no outline and no line in the panel. The form
   filler now picks your saved school in it, only when the list has that exact name (punctuation aside). Otherwise the

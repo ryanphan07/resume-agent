@@ -504,6 +504,33 @@ def report(results: list[dict], how_to: bool = True) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ answering
+# The same thing asked by different companies in their own words. One reply can answer all of a group, each saved under its
+# own question and only where the form offers that reply. Agreements to sign (arbitration) are never in a group, and neither
+# are start dates: "Yes" to "do you have a degree by your start date?" must not also promise to start at once.
+ALIKE = [(name, re.compile(pattern, re.I)) for name, pattern in [
+    ("Did you work here before?", r"(previously|ever|former|current(ly)?)\b.{0,30}\b(employee|employed|worked (at|for|here))|employment history"),
+    ("Did you apply here before?", r"\b(previously|ever) applied"),
+    ("Are you bound by a non-compete?", r"non-?compet"),
+    ("Do you need sponsorship?", r"sponsorship|immigration"),
+    ("May you work in the US?", r"(authori[sz]ed|eligible|legal(ly)? (right|able)).{0,40}\bwork"),
+    ("Can you work on site?", r"on-?site|in-?office|hybrid|days (a|per) week|\bdays from\b|commut|work (in|from) (the|our|one)"),
+    ("Would you relocate?", r"relocat"),
+    ("Are you 18 or older?", r"\b18\b"),
+    ("Do you have a disability?", r"disabilit"),
+    ("Are you a veteran?", r"veteran|armed forces"),
+    ("What is your gender?", r"\bgender\b"),
+    ("What is your race or ethnicity?", r"\brac(e|ial)\b|ethnic"),
+    ("Test scores and degrees you may not have", r"^(sat|act|gre) score|^gpa \((graduate|doctorate)\)"),
+    ("Where do you live?", r"state of residence|province do you|currently reside")]]
+
+
+def alike(question: str) -> str:
+    """The group of questions this one belongs to, or ''."""
+    if re.search(r"arbitration|agreement\b(?!.*non-?compet)", question, re.I) and not re.search(r"non-?compet", question, re.I):
+        return ""
+    return next((name for name, pattern in ALIKE if pattern.search(question)), "")
+
+
 def pick(item: dict, reply: str) -> str:
     """What to save for this typed reply (a choice may be given by its number), or "" when the form would not take
     it as read back from application_answers.md."""
