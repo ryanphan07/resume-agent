@@ -59,6 +59,15 @@ CROWD, CROWD_DAYS = 2, 14  # after this many applications to one company in so m
 SILENT_AFTER = 45  # days: an application nobody answered by then is as good as closed
 
 
+def sheet_only(row: dict, mine: list[dict]) -> str:
+    """What he or the inbox check wrote in the Sheet's own columns, without the lines the board sent there itself."""
+    ours = {n["text"].strip() for n in mine}
+    lines = [x.strip() for x in str(row.get("notes") or "").splitlines()]
+    kept = [x for x in lines if x and not any(o and x.endswith(o) for o in ours)]
+    more = [f"{name}: {row[key]}" for key, name in (("step", "Next step"), ("contact", "Contact")) if row.get(key)]
+    return "\n".join(kept + more)
+
+
 class Refuse(Exception):
     """Why something was not done, in words for the page."""
 
@@ -553,6 +562,7 @@ class Board:
 
     def applications(self) -> list[dict]:
         kept, jobs, out = self.notes()["apps"], self.jobs(), []
+        sheet = _json(self.cfg.jobs_dir / "sheet_notes.json", {})
         for r in Store(self.cfg).applied():
             mine, status = kept.get(r["id"], {}), (r.get("status") or "Applied").strip() or "Applied"
             age, nudged = _days(r.get("date_applied", "")), _days(mine.get("nudged", ""))
@@ -562,8 +572,9 @@ class Board:
             out.append({"id": r["id"], "company": r.get("company", ""), "role": r.get("role", ""), "status": status,
                         "date": (r.get("date_applied") or "")[:10], "age": age, "location": r.get("location", ""),
                         "url": r.get("url", ""), "base": r.get("base", ""), "source": r.get("source", ""),
-                        "mode": r.get("mode", ""), "follow": quiet, "next": mine.get("next", ""),
-                        "notes": mine.get("notes") or [], "folder": bool(job)})
+                        "mode": r.get("mode", ""), "follow": quiet, "next": mine["next"] if "next" in mine else sheet.get(r["id"], {}).get("day", "")[:10],
+                        "notes": mine.get("notes") or [], "sheet": sheet_only(sheet.get(r["id"], {}), mine.get("notes") or []),
+                        "folder": bool(job)})
         out.sort(key=lambda a: a["date"], reverse=True)
         return out
 

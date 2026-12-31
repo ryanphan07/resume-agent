@@ -150,6 +150,9 @@ def sync_sheet(store: Store, quiet: bool = False) -> str:
     return err
 
 
+SHEET_NOTES = {"notes": "Notes", "step": "Next Step", "day": "Next Step Date", "contact": "Referral / Contact"}
+
+
 def pull_sheet(store: Store) -> int:
     """Bring rows Ryan added or edited in the sheet into jobs/applied.csv (for duplicate checks)."""
     sh = Sheet(store)
@@ -161,9 +164,12 @@ def pull_sheet(store: Store) -> int:
         return 0
     with store.locked():
         local = {r["id"]: r for r in store.applied()}
-        added = 0
+        added, written = 0, {}
         for r in rows:
             jid = str(r.get("Job ID") or job_id(company=r.get("Company", ""), role=r.get("Role", "")))
+            said = {k: str(r.get(col) or "").strip() for k, col in SHEET_NOTES.items()}
+            if any(said.values()):
+                written[jid] = said
             if jid in local:
                 local[jid]["status"] = r.get("Status", local[jid].get("status", ""))
                 continue
@@ -173,6 +179,7 @@ def pull_sheet(store: Store) -> int:
                           "source": "added in Google Sheet", "status": r.get("Status", "")}
             added += 1
         store.replace_applied(list(local.values()))
+        write_atomic(store.dir / "sheet_notes.json", json.dumps(written, indent=1, ensure_ascii=False))  # the board shows them
     return added
 
 

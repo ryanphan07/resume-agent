@@ -719,6 +719,9 @@ Playwright these tests are skipped. CI runs them in their own job.
 - **Answers > Asked by several companies**: one answer for all questions that ask the same thing. "Read them" shows each one.
   It is saved only where the form offers that answer. Arbitration agreements and start dates are never in a group.
 - **Tools > Something new for your resume > Add it as I wrote it**: the fact goes into the bank without Claude.
+- **Tracker** also shows what is written in the Sheet's Notes, Next Step and Referral columns, so you don't need to open the
+  Sheet. Keep it connected: its script checks your job emails every hour, also when the PC is off, and it is the copy
+  that outlives this PC.
 - **Career chat** and **Board chat** start with Sonnet. Settings > AI models still offers Opus.
 - `python -m resume_tools bank --outline` lists the bank's headings with line numbers. `updateresume` reads only those parts.
 
