@@ -708,8 +708,10 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
-**v9.78: the Apply board shows you the resume**
+**v9.78: the Apply board shows you the resume and updates itself**
 
+- When a newer version is on GitHub, the board says so and offers **Install the update**. It runs `agentupdate` in its
+  own window, after any run that is going, then restarts by itself. It looks every ten minutes, and only on `main`.
 - When the board opens a form, it also opens that job's resume PDF, so you can check it before you click Submit.
   Turn it off with "Open the resume PDF with each form" on the board, or `show_resume = false` in config.toml.
 - Nothing in `data/` or `jobs/` changes.

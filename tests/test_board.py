@@ -4,6 +4,7 @@ opened form to a recorded application. No browser, no Claude; steps that would s
 import json
 import re
 import shutil
+import subprocess
 import threading
 import time
 import tomllib
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+
 import pytest
 
 from resume_tools import autofill, board, chats, cli, prepare, similar, story
@@ -982,3 +984,42 @@ def test_the_resume_opens_with_the_form_so_it_can_be_read_before_submit(b, show)
     b.opened.clear()
     b.open_form(jid)
     assert b.opened == ([str(job.pdf), job.url] if show else [job.url])
+
+
+def test_a_newer_version_on_github_is_noticed(tmp_path):
+    def git(at, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=at, check=True, capture_output=True)
+    origin, mine = tmp_path / "origin", tmp_path / "mine"
+    origin.mkdir()
+    git(origin, "init", "-b", "main")
+    git(origin, "commit", "--allow-empty", "-m", "one")
+    git(tmp_path, "clone", str(origin), str(mine))
+    assert board.commits_behind(mine) == 0
+    git(origin, "commit", "--allow-empty", "-m", "two")
+    assert board.commits_behind(mine) == 1
+    git(mine, "switch", "-c", "other")
+    assert board.commits_behind(mine) == 0
+
+
+class Window:
+    done = None
+
+    def poll(self):
+        return self.done
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_the_board_restarts_once_the_update_is_installed(b, monkeypatch, installed):
+    window, started = Window(), []
+    monkeypatch.setattr(board, "update_window", lambda: window)
+    monkeypatch.setattr(board, "start_again", lambda: started.append(True))
+    monkeypatch.setattr(board, "commits_behind", lambda: 0 if installed else 1)
+    b.act_update({})
+    with pytest.raises(board.Refuse):
+        b.act_update({})
+    b.finish_update()
+    assert b.pulse()["updating"] and not started
+    window.done = 0
+    monkeypatch.setattr(board, "code_time", lambda: b.code_time + (1 if installed else 0))
+    b.finish_update()
+    assert started == ([True] if installed else []) and b.quit.is_set() == installed
