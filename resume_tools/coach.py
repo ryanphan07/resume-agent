@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import oneshot
 from .data import Config
+from .bankview import section, system_file as shared_file
 from .writer import writer_bank
 
 
@@ -41,6 +42,7 @@ Rules:
 
 
 def system_file(cfg: Config):
+    """The whole bank and the story bank, for the few tasks that need all of it: interview guides and the stories."""
     bank = writer_bank((cfg.data_dir / "experience_bank.md").read_text(encoding="utf-8"))
     from .style import block
     sp = cfg.data_dir / "story_bank.md"
@@ -51,13 +53,15 @@ def system_file(cfg: Config):
                                 + block(cfg))
 
 
-def _job_material(job) -> str:
+def _job_material(job, cfg: Config | None = None, about: str = "") -> str:
+    """cfg: also the bank's facts that fit this job (and `about`), for a task that gets only the bank's core."""
     from .writer import _resume_text
     post = (job.folder / "posting.md").read_text(encoding="utf-8", errors="replace")[:9000] \
         if (job.folder / "posting.md").exists() else "(no posting saved)"
     notes = (job.folder / "notes.md").read_text(encoding="utf-8")[:4000] if (job.folder / "notes.md").exists() else ""
+    more = section(cfg, about or f"{job.role}\n{post}", 8000) if cfg else ""
     return (f"=== POSTING ===\n{post}\n\n=== RESUME AS SENT ===\n{_resume_text(job)}\n\n"
-            f"=== TAILORING NOTES (talking points, gaps) ===\n{notes}")
+            f"=== TAILORING NOTES (talking points, gaps) ===\n{notes}" + (f"\n\n{more}" if more else ""))
 
 
 REFERRAL_TASK = """REFERRAL-TASK for {company} | {role}
@@ -216,7 +220,7 @@ NOTES from Ryan about this person (the only source for common ground): {notes}
 
 def outreach(cfg, claude, job, company: str, role: str, who: str, notes: str, applied: bool, env,
              model="sonnet") -> str:
-    material = _job_material(job) if job else f"=== POSTING ===\n(none saved; company: {company})"
+    material = _job_material(job, cfg) if job else f"=== POSTING ===\n(none saved; company: {company})"
     applied_line = "Mention in one short clause that he has applied for the role." if applied else \
         "He has not applied yet; don't say he has."
     return run(cfg, claude, OUTREACH_TASK.format(who=who, company=company, role=role or "(no specific role)",
@@ -226,9 +230,9 @@ def outreach(cfg, claude, job, company: str, role: str, who: str, notes: str, ap
 
 def run(cfg, claude, task: str, env, model: str, effort: str | None = None, tools: str | None = None,
         timeout: int = 900, system: Path | None = None) -> str:
-    """One call's reply. system: the system prompt file (default: the bank, system_file). Raises UsageLimit at a
+    """One call's reply. system: the system prompt file (default: the one every task shares). Raises UsageLimit at a
     limit, and CallFailed on a timeout or when the call fails (or returns nothing) twice."""
-    system = system or system_file(cfg)
+    system = system or shared_file(cfg)
     for _ in range(2):
         text = oneshot.call(claude, system, task, model, effort, env, timeout=timeout, tools=tools)
         msg = oneshot.limit_message(text)
@@ -332,7 +336,7 @@ def referral(cfg, claude, job, env, model="sonnet") -> str:
                 + "\n".join(f"- {a['name']}" + (f": {a['title']}" if a.get('title') else "") for a in alums[:6])
                 + "\nAddress the alum message to the most relevant one (an engineer on a similar team first), as a "
                   "fellow Berkeley student writing on Handshake: ask for advice first, not a referral.")
-    return run(cfg, claude, REFERRAL_TASK.format(company=job.company, role=job.role, material=_job_material(job)) + who,
+    return run(cfg, claude, REFERRAL_TASK.format(company=job.company, role=job.role, material=_job_material(job, cfg)) + who,
                env, model)
 
 
@@ -366,12 +370,12 @@ def interview_prep(cfg, claude, job, env, stage: str, model="sonnet", research: 
     if research:
         notes = _research(cfg, claude, env, job.company, _role_kind(job.role), job.role, stage or "interview")
         task += RESEARCH_ADDON.format(notes=_quoted(notes))
-    return run(cfg, claude, task, env, model, "high" if model == "opus" else None)
+    return run(cfg, claude, task, env, model, "high" if model == "opus" else None, system=system_file(cfg))
 
 
 def thank_you(cfg, claude, job, env, stage: str, notes: str, model="sonnet") -> str:
     return run(cfg, claude, THANKS_TASK.format(company=job.company, role=job.role, stage=stage or "interview",
-                                               notes=notes or "(none given)", material=_job_material(job)), env, model)
+                                               notes=notes or "(none given)", material=_job_material(job, cfg, notes)), env, model)
 
 
 def negotiate(cfg, claude, job, env, offer: str, pay: str, model="opus") -> str:
@@ -419,7 +423,7 @@ instead of guessing."""
 def stories(cfg, claude, env, model="opus") -> str:
     """Raises when the call fails; the caller has moved the old story bank to its backup by then, so put it back."""
     try:
-        return run(cfg, claude, STORIES_TASK, env, model, "high" if model == "opus" else None)
+        return run(cfg, claude, STORIES_TASK, env, model, "high" if model == "opus" else None, system=system_file(cfg))
     except RuntimeError:
         bank, backup = cfg.data_dir / "story_bank.md", cfg.data_dir / "story_bank.bak.md"
         if backup.exists() and not bank.exists():
@@ -524,7 +528,7 @@ def prep_guide(cfg, claude, job, e: dict, env, past: str = "", model="opus") -> 
         email=("=== THE EMPLOYER'S EMAIL ===\n" + e["email"] + "\n\n") if e.get("email") else "",
         material=material)
     try:
-        return run(cfg, claude, task, env, model, "high" if model == "opus" else None)
+        return run(cfg, claude, task, env, model, "high" if model == "opus" else None, system=system_file(cfg))
     except CallFailed:
         return ""
 

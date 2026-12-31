@@ -8,7 +8,8 @@
 3. FIX-TASK (only on failure, at most twice): Claude gets just the check errors and the current bullets.
 4. REVIEW-TASK: a recruiter + hiring-manager read of the finished page; its edits go through the same apply/check
    loop, and are dropped if they can't pass.
-The system prompt (rules, playbook, experience bank) is the same file for every call, so calls reuse the cache.
+The system prompt (rules, playbook, the core of the experience bank) is one file for every kind of call, so all of them
+reuse one cache; the facts that fit this posting go into the plan's task (bankview.py).
 If anything can't be made to pass, the fast resume stays: a job never ends up without a checked resume.
 """
 
@@ -19,7 +20,7 @@ import re
 
 from pathlib import Path
 
-from . import oneshot, texedit
+from . import bankview, oneshot, texedit
 from .data import ROOT, Config, load_project
 from .store import write_atomic
 
@@ -65,13 +66,13 @@ from the top third), and "comments" (interview risks, AI-sounding lines); put on
 """
 
 
+def playbook() -> str:
+    text = (ROOT / "guide" / "resume_playbook.md").read_text(encoding="utf-8")
+    return "=== RESUME PLAYBOOK ===\n" + re.sub(r"\s*\[\d+\](\[\d+\])*", "", text)  # citation markers aren't needed here
+
+
 def system_file(cfg: Config) -> Path:
-    from .cli import bank_view  # same trimmed bank tailoring has always used
-    bank = bank_view((cfg.data_dir / "experience_bank.md").read_text(encoding="utf-8"))
-    playbook = (ROOT / "guide" / "resume_playbook.md").read_text(encoding="utf-8")
-    playbook = re.sub(r"\s*\[\d+\](\[\d+\])*", "", playbook)  # citation markers aren't needed here
-    text = RULES + "\n\n=== RESUME PLAYBOOK ===\n" + playbook + "\n\n=== EXPERIENCE BANK (the only source of facts) ===\n" + bank
-    return oneshot.write_system(cfg.jobs_dir / "tailor_system.md", text)
+    return bankview.system_file(cfg)  # the same file for every kind of task
 
 
 def _coverage_notes(job) -> str:
@@ -161,9 +162,12 @@ def tailor(cfg: Config, claude: str, job, env: dict, run_check, model: str = "so
              "STANDARD: change what moves the needle for this posting (headline bullet, missing must-haves, order, "
              "1-3 rewrites or variant swaps); leave strong lines alone.")
     why = f"Why this job gets custom tailoring: {reason}\n" if reason else ""
+    more = bankview.section(cfg, f"{job.role}\n{_posting(job)}")
 
     def run(kind, tex, extra, mdl, eff):
-        text = oneshot.call(claude, system, _task(kind, job, tex, extra), mdl, eff, env)
+        # A review judges the page and a fix repairs it: only the plan needs more facts to choose from.
+        facts = f"{more}\n" if more and kind == "TAILOR-TASK" else ""
+        text = oneshot.call(claude, system, _task(kind, job, tex, facts + extra), mdl, eff, env)
         msg = oneshot.limit_message(text)
         if msg:
             log(f"   Claude Code says: {msg}")

@@ -166,7 +166,7 @@ def ask(cfg: Config, jid: str, data: dict) -> dict:
     if not job or not claude or not question:
         return {"state": "failed", "why": "there is nothing to ask about yet: prepare the job first"}
     said = run(cfg, claude, ASK_TASK.format(company=job.company, role=job.role, question=question,
-                                            material=_job_material(job)), env, "sonnet")
+                                            material=_job_material(job, cfg, question)), env, "sonnet")
     p = job.folder / "asked.md"
     old = p.read_text(encoding="utf-8") if p.exists() else ""
     write_atomic(p, f"## {question}\n_{datetime.now():%b} {datetime.now().day}_\n\n{said.strip()}\n\n{old}")

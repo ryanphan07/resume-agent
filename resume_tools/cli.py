@@ -150,6 +150,9 @@ def sync_sheet(store: Store, quiet: bool = False) -> str:
     return err
 
 
+SHEET_NOTES = {"notes": "Notes", "step": "Next Step", "day": "Next Step Date", "contact": "Referral / Contact"}
+
+
 def pull_sheet(store: Store) -> int:
     """Bring rows Ryan added or edited in the sheet into jobs/applied.csv (for duplicate checks)."""
     sh = Sheet(store)
@@ -161,9 +164,12 @@ def pull_sheet(store: Store) -> int:
         return 0
     with store.locked():
         local = {r["id"]: r for r in store.applied()}
-        added = 0
+        added, written = 0, {}
         for r in rows:
             jid = str(r.get("Job ID") or job_id(company=r.get("Company", ""), role=r.get("Role", "")))
+            said = {k: str(r.get(col) or "").strip() for k, col in SHEET_NOTES.items()}
+            if any(said.values()):
+                written[jid] = said
             if jid in local:
                 local[jid]["status"] = r.get("Status", local[jid].get("status", ""))
                 continue
@@ -173,6 +179,7 @@ def pull_sheet(store: Store) -> int:
                           "source": "added in Google Sheet", "status": r.get("Status", "")}
             added += 1
         store.replace_applied(list(local.values()))
+        write_atomic(store.dir / "sheet_notes.json", json.dumps(written, indent=1, ensure_ascii=False))  # the board shows them
     return added
 
 
@@ -1432,6 +1439,7 @@ def cmd_fresh(a, cfg):
     claude = shutil.which("claude")
     if claude and not a.no_replies:
         env = dict(os.environ)
+        env.setdefault(*BURST)
         env.pop("ANTHROPIC_API_KEY", None)
         env.pop("RESUME_AGENT_POINTER", None)
         made = draft_replies(cfg, claude, env)
@@ -2642,6 +2650,10 @@ def bank_view(text: str) -> str:
 def cmd_bank(a, cfg):
     """Print the experience bank for tailoring (smaller than the full file; the file itself is unchanged)."""
     full = (cfg.data_dir / "experience_bank.md").read_text(encoding="utf-8")
+    if a.outline:
+        from .bankview import outline
+        out(outline(full))
+        return
     view = bank_view(full)
     out(view)
     out(f"\n(bank view: {len(view):,} of {len(full):,} characters; interview stories and demographics "
@@ -3100,6 +3112,7 @@ def _prep_extras(cfg) -> None:
     if not claude:
         return
     env = dict(os.environ)
+    env.setdefault(*BURST)
     env.pop("ANTHROPIC_API_KEY", None)
     env.pop("RESUME_AGENT_POINTER", None)
     try:
@@ -3118,6 +3131,9 @@ def _prep_extras(cfg) -> None:
 
 
 INTERRUPTED = "custom tailoring was interrupted by a usage limit"
+# Night and hourly calls follow each other within seconds, so a cache kept five minutes is enough, and writing it costs 1.25
+# times the input instead of 2 (https://code.claude.com/docs/en/prompt-caching). While Ryan applies, an hour stays right.
+BURST = ("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m")
 
 
 def _prep(a, cfg):
@@ -3127,6 +3143,7 @@ def _prep(a, cfg):
     store = Store(cfg)
     env = {**os.environ, "RESUME_AGENT_POINTER": "prep"}
     env.pop("ANTHROPIC_API_KEY", None)  # always use the Pro plan login
+    env.setdefault(*BURST)
     swept = ""
     if a.refill:
         trace("step: job-board sweep")
@@ -4580,7 +4597,9 @@ def main(argv=None):
     ll.set_defaults(fn=cmd_localllm)
 
     sub.add_parser("stats").set_defaults(fn=cmd_stats)
-    sub.add_parser("bank").set_defaults(fn=cmd_bank)
+    bk = sub.add_parser("bank")
+    bk.add_argument("--outline", action="store_true", help="headings and labels with line numbers, to read only one part")
+    bk.set_defaults(fn=cmd_bank)
     fa = sub.add_parser("fast")
     fa.add_argument("--archetype", choices=["swe_backend", "swe_infra", "swe_fullstack", "swe_security", "data",
                                             "ai_apps", "ai_infra"])

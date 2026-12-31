@@ -104,11 +104,8 @@ def wants_cover(job_folder: Path) -> bool:
 
 
 def _system_file(cfg: Config) -> Path:
-    bank = writer_bank((cfg.data_dir / "experience_bank.md").read_text(encoding="utf-8"))
-    from .style import block
-    text = RULES + "\n\n=== EXPERIENCE BANK (the only source of facts) ===\n" + bank + block(cfg)
-    from .oneshot import write_system
-    return write_system(cfg.jobs_dir / "writer_system.md", text)
+    from .bankview import system_file
+    return system_file(cfg)  # the same file for every kind of task
 
 
 def _resume_text(job) -> str:
@@ -289,11 +286,14 @@ def write(cfg: Config, claude: str, job, questions: list[str], cover: bool, env:
     posting = post.read_text(encoding="utf-8", errors="replace") if post.exists() else ""
     others = Store(cfg).company_names() if cover else []
     system = _system_file(cfg)
+    from .bankview import section
+    # What the form asks decides which stories fit, so it counts more than the posting.
+    more = section(cfg, "\n".join(questions) or f"{job.role}\n{posting[:9000]}")
     fix, answers, letter, problems = "", [""] * len(questions), "", []
     asked, ask_cover = list(range(1, len(questions) + 1)), cover  # what this attempt asks for
     found: dict[int | str, list[str]] = {}  # question number or "cover" -> problems of its latest draft
     for attempt in range(2):
-        text = _call(claude, system, _task(job, questions, ask_cover, fix, asked), model, effort, env)
+        text = _call(claude, system, _task(job, questions, ask_cover, fix, asked) + ("\n\n" + more if more else ""), model, effort, env)
         msg = limit_message(text)
         if msg and attempt == 0:
             return {"answers": [], "cover": "", "problems": [msg], "limit": True}

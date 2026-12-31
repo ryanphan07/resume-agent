@@ -18,8 +18,9 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from .autofill import (SAVED_ONLY, DECLINE, ESSAY, HIS, NOT_ESSAY, _first, answer_key, build_plan, choose, for_job, his_to_write, profile,
-                       topic_of, value_for)
+from .autofill import (SAVED_ONLY, DECLINE, ESSAY, HIS, IS_BOUND, NEGATED, NOT_ESSAY, NOT_PLAIN, OTHER_VISA_QUESTION, WITHOUT, YES_NO,
+                       _asks_about_us, _first, answer_key, build_plan, choose, for_job, his_to_write, profile, topic_of,
+                       value_for)
 from .fetch import UA, html_to_text
 from .gradchoice import choose_graduation
 from .store import write_atomic
@@ -504,6 +505,59 @@ def report(results: list[dict], how_to: bool = True) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ answering
+# The same thing asked by different companies in their own words. One reply can answer all of a group, each saved under its
+# own question and only where the form offers that reply. A wrong group goes to an employer, so a question that can be read
+# another way stays on its own. Never in a group: agreements to sign, start dates, and working on site or relocating (the
+# city and the schedule differ, and a "Yes" is a promise).
+NEVER_ALIKE = re.compile(r"arbitration|\bstart(s|ing)?\b|\bif (yes|so|you)\b|\bexplain\b|\brelatives?\b|family|spouse|"
+                         r"relocat|on-?site|in-?office|hybrid", re.I)
+NOT_WORKED_HERE = (r"\b(for|at|in|of|by) an? |government|military|another|\bother\b|\bknow\b|anyone|referr|verify|"
+                   r"terminat|applied")
+NOT_ABOUT_HIM = r"experience|accommodat|transgender|pronoun|pay gap|hispanic|latin"
+# (name, what it asks, what asks something else); a "yes or no" group only takes a plain question that starts as one.
+ALIKE = [(name, yes_no, re.compile(pattern, re.I), re.compile(other, re.I)) for name, yes_no, pattern, other in [
+    ("Did you work here before?", True,
+     r"(previously|ever)\b.{0,10}\b(employed|worked|interned) (for|at|by|here)\b|"
+     r"\b(former(ly)?|current(ly)?)\b.{0,30}\bemployee\b|\bworked (for|at) [^?]{1,40}\bbefore\b", NOT_WORKED_HERE),
+    ("Did you apply here before?", True, r"\b(previously|ever) applied (to|for|at|here)\b", r"government|\ban? "),
+    ("Are you bound by a non-compete?", True, r"non-?compet",
+     rf"^(?!{IS_BOUND})|{NOT_PLAIN}|\b(agree|sign|signing|willing|accept)\b|notice period"),
+    ("Do you need sponsorship?", True, r"\b(require|need)\b.{0,100}\bsponsor", r"authori[sz]ed|eligible|" + OTHER_VISA_QUESTION.pattern),
+    ("May you work in the US?", True, r"(authori[sz]ed|eligible|legally (able|permitted)|legal right)\b.{0,40}\bwork",
+     r"sponsor|\bvisa\b|requir|\bneed|" + OTHER_VISA_QUESTION.pattern),
+    ("Are you 18 or older?", True,
+     r"\b(at least|over|age of) 18\b|\b18 (years )?((of age|old) )?(or|and) (older|over|above)",
+     r"\bunder\b|younger|less than|below|months|weeks|experience"),
+    ("Do you have a disability?", False, r"disabilit", NOT_ABOUT_HIM),
+    ("Are you a veteran?", False, r"veteran|armed forces", NOT_ABOUT_HIM),
+    ("What is your gender?", False, r"\bgender\b", rf"{YES_NO.pattern}|{NOT_ABOUT_HIM}"),
+    ("What is your race or ethnicity?", False, r"\brace\b(?! condition)|\bracial|ethnic", rf"{YES_NO.pattern}|{NOT_ABOUT_HIM}"),
+    ("Test scores and degrees you may not have", False, r"^(sat|act|gre) score|^gpa \((graduate|doctorate)\)", r"(?!)"),
+    ("Where do you live?", False, r"state of residence|province do you|currently reside",
+     rf"{YES_NO.pattern}|country")]]
+PERMISSION = ("Do you need sponsorship?", "May you work in the US?")
+
+
+def alike(question: str, companies: tuple = (), job_us: bool = False) -> str:
+    """The group of questions this one belongs to, or ''. `companies` ask it; `job_us`: all their jobs are in the US."""
+    question = " ".join(question.replace("*", " ").replace("✱", " ").split())
+    if NEVER_ALIKE.search(question) or (re.search(r"agreement", question, re.I) and not re.search(r"non-?compet", question, re.I)):
+        return ""
+    for name, yes_no, pattern, other in ALIKE:
+        if not pattern.search(question) or other.search(question):
+            continue
+        if yes_no and not (YES_NO.search(question) and (name == "Are you bound by a non-compete?" or not (
+                NEGATED.search(question) or WITHOUT.search(question)))):
+            continue
+        if name in PERMISSION:  # the saved answers are about the US: no other country, and no word that may be one
+            for company in companies:
+                question = re.sub(rf"(?<!\w){re.escape(company.strip())}(?!\w)", " ", question, flags=re.I) if company.strip() else question
+            if not _asks_about_us(question, "", job_us):
+                continue
+        return name
+    return ""
+
+
 def pick(item: dict, reply: str) -> str:
     """What to save for this typed reply (a choice may be given by its number), or "" when the form would not take
     it as read back from application_answers.md."""
