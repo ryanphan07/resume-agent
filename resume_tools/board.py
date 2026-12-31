@@ -244,6 +244,7 @@ TOOLS = {
 SETTINGS = {
     "daily_goal": ("Applications a day", "int", "Applying"),
     "unsupported_forms": ("Forms the filler can't fill", ["kit", "claude"], "Applying"),
+    "show_resume": ("Open the resume PDF with each form", "bool", "Applying"),
     "check_open": ("Skip postings that have closed", "bool", "Applying"),
     "auto_skip_dealbreakers": ("Skip jobs with a deal-breaker (2+ years, MS/PhD, clearance)", "bool", "Applying"),
     "skip_while_interviewing": ("No second application while interviewing at a company", "bool", "Applying"),
@@ -1268,6 +1269,8 @@ class Board:
         auto = self.filler == "on" and fills_itself(job.url)
         self.apply = {"id": jid, "company": job.company, "role": job.role, "url": job.url, "stage": "open", "auto": auto, "copied": copied,
                       "site": site(job.url), "check": (res or {}).get("check") or [], "limited": bool((res or {}).get("limited")), "opened": time.time()}
+        if self.cfg.show_resume and job.pdf.exists():
+            self.open(job.pdf)  # before the form, so the form ends up in front
         if not auto and self.cfg.unsupported_forms == "claude" and shutil.which("claude"):
             self.window(f"Claude fills in {job.company}", ["fill", jid])
             self.apply["agent"] = True

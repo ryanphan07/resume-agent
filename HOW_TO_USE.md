@@ -708,6 +708,12 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
+**v9.78: the Apply board shows you the resume**
+
+- When the board opens a form, it also opens that job's resume PDF, so you can check it before you click Submit.
+  Turn it off with "Open the resume PDF with each form" on the board, or `show_resume = false` in config.toml.
+- Nothing in `data/` or `jobs/` changes.
+
 **v9.77: writing calls cost less than half, and similar form questions are answered once**
 
 - Every Claude call that writes for you (answers, letters, tailoring, reviews, messages) now shares one instruction file.
