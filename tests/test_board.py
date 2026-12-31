@@ -1007,18 +1007,23 @@ class Window:
         return self.done
 
 
-@pytest.mark.parametrize("installed", [True, False])
-def test_the_board_restarts_once_the_update_is_installed(b, monkeypatch, installed):
+@pytest.mark.parametrize("code, changed, said", [(0, True, None), (1, False, "Nothing was installed"),
+                                                 (0, False, "does not need a restart")])
+def test_the_board_restarts_once_the_update_is_installed(b, monkeypatch, code, changed, said):
     window, started = Window(), []
     monkeypatch.setattr(board, "update_window", lambda: window)
     monkeypatch.setattr(board, "start_again", lambda: started.append(True))
-    monkeypatch.setattr(board, "commits_behind", lambda: 0 if installed else 1)
+    monkeypatch.setattr(board, "commits_behind", lambda: 1 if code else 0)
+    b.behind = 1
     b.act_update({})
     with pytest.raises(board.Refuse):
         b.act_update({})
     b.finish_update()
     assert b.pulse()["updating"] and not started
-    window.done = 0
-    monkeypatch.setattr(board, "code_time", lambda: b.code_time + (1 if installed else 0))
+    window.done = code
+    monkeypatch.setattr(board, "code_time", lambda: b.code_time + (1 if changed else 0))
     b.finish_update()
-    assert started == ([True] if installed else []) and b.quit.is_set() == installed
+    assert started == ([True] if changed else []) and b.quit.is_set() == changed
+    if said:
+        assert said in b.pulse()["toasts"][-1]["text"] and not b.pulse()["updating"]
+        assert b.pulse()["newer"] == bool(code)  # still offered only when it was not installed

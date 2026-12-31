@@ -2302,9 +2302,12 @@ class Board:
         """Called every second: once the update window is done, a board with the new code takes over."""
         if self.updater is None or self.updater.poll() is None:
             return
-        if code_time() <= self.code_time:
+        if code_time() <= self.code_time:  # the board's own files did not change, or nothing was installed
+            if self.updater.poll() == 0:
+                self.toast("The update is installed. The board does not need a restart.")
+            else:
+                self.toast("Nothing was installed. The update window says why; agentupdate in PowerShell shows it again.", "fix")
             self.updater = None
-            self.toast("Nothing was installed. The update window says why; agentupdate in PowerShell shows it again.", "fix")
             self.look_for_update()
         elif not any(t.running for t in self.tasks):  # else try again next second
             self.updater = None
