@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Resume Agent autofill
 // @namespace    resume-agent
-// @version      2.9
+// @version      3.0
 // @updateURL    http://127.0.0.1:__PORT__/resume-agent.user.js
 // @downloadURL  http://127.0.0.1:__PORT__/resume-agent.user.js
 // @description  Fills Greenhouse, Lever, Ashby, and Workday (beta) application forms from your resume agent, and saves Handshake jobs you look at as a job source. You review and click Submit.
@@ -642,12 +642,67 @@
     if (b && /submit|apply/i.test((b.innerText || b.value || '').trim())) sendEdits();
   }, true);
 
+  // What Ryan typed or chose himself, so the board can offer to keep it for later forms. Sent to this PC only, when he
+  // clicks Submit or the next step. Private numbers, birth dates and signatures never leave the page.
+  const PRIVATE_RE = new RegExp('__PRIVATE__');
+  const put = new Map(), asked = new Map();  // field id -> what it held without him; field id -> the field as collect() read it
+  const pressed = new Map();  // a pair of Yes/No buttons -> the one clicked last: not every page shows it
+  function valueOf(el) {
+    if (!answered(el) && !pressed.has(el)) return '';
+    const type = (el.type || '').toLowerCase();
+    if (el.dataset.raGroup !== undefined)
+      return [...document.querySelectorAll(`[data-ra-group="${el.dataset.raGroup}"]`)].filter(g => g.checked)
+        .map(g => clean(g.labels && g.labels[0] ? g.labels[0].innerText : g.value)).join('; ');
+    if (type === 'checkbox' || type === 'radio' || type === 'file' || type === 'password') return '';
+    if (el.tagName === 'SELECT') return clean(el.options[el.selectedIndex].text);
+    if (el.tagName === 'BUTTON') return clean(el.innerText);
+    if (isCombo(el)) {
+      const box = el.closest('[class*="__control"], [class*="-control"]') || el.parentElement;
+      const shown = box ? [...box.querySelectorAll('[class*="single-value"], [class*="singleValue"], [class*="multi-value__label"], [class*="multiValueLabel"]')] : [];
+      return shown.length ? shown.map(v => clean(v.textContent)).join('; ') : clean(el.value);
+    }
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return clean(el.value);
+    const on = yesNo(el).find(b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true' ||
+      /(?<!un)selected|(?<!in)active/i.test(String(b.className)));
+    return on ? clean(on.innerText) : pressed.get(el) || '';
+  }
+  // Fields seen for the first time: what they hold already is the page's or from before the script.
+  function meet(fields) {
+    fields.forEach(f => {
+      if (asked.has(f.id)) return;
+      asked.set(f.id, f);
+      const el = byId(f.id), v = el && valueOf(el);
+      if (v) put.set(f.id, v);
+    });
+  }
+  function sendTyped() {
+    if (!filledHere) return;
+    collect().forEach(f => { if (!asked.has(f.id)) asked.set(f.id, f); });
+    const items = [];
+    asked.forEach((f, id) => {
+      const el = byId(id);
+      if (!el || f.type === 'file' || f.type === 'checkbox' || PRIVATE_RE.test((f.label || '').toLowerCase()) || drafts.some(d => d.el === el)) return;
+      const value = valueOf(el);
+      if (value && value !== put.get(id)) items.push({ label: f.label, type: f.type, options: f.options || [], sections: f.sections || [], value });
+    });
+    if (items.length) post('/typed', { items }, 10000).catch(() => {});
+  }
+  document.addEventListener('click', e => {
+    const b = e.target && e.target.closest && e.target.closest('button, input[type="submit"]');
+    if (!b || b.closest('#ra-panel')) return;
+    if (/^(yes|no)$/i.test(clean(b.innerText))) {
+      const box = b.closest('[data-ra-id]');
+      if (box && e.isTrusted) pressed.set(box, clean(b.innerText));
+    } else if (/submit|apply|continue|next|send/i.test(b.innerText || b.value || '')) sendTyped();
+  }, true);
+  document.addEventListener('submit', sendTyped, true);
+
   async function apply(plan) {
     let chosen = 0, missed = [], notes = [];
     for (const f of plan.fills) {
       const el = byId(f.id);
       if (!el) continue;
-      const done = () => { el.dataset.raFilled = '1'; };
+      const done = () => { el.dataset.raFilled = '1'; put.set(f.id, valueOf(el)); };
       try {
         // A file Ryan chose, or a box he unticked after the script ticked it, is his answer too.
         const his = f.file ? el.files && el.files.length && stamp(el.files[0]) !== el.dataset.raFile
@@ -723,6 +778,7 @@
       await sleep(300);
       const more = collect().filter(f => !known.has(f.id) && f.type !== 'file');
       if (!more.length) return;
+      meet(more);
       more.forEach(f => known.add(f.id));
       let plan;
       try { plan = await post('/plan', { fields: more, more: true }); } catch (e) { return; }
@@ -736,6 +792,7 @@
 
   async function fill() {
     const fields = collect();
+    meet(fields);
     say([`Found ${fields.length} fields. Asking the resume agent...`, 'Written answers can take up to a minute.'], '#2196f3');
     let plan;
     try {

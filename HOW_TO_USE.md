@@ -708,6 +708,27 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
+**v9.79: what you type on a form can be kept for the next one**
+
+- After an application is recorded, **Answers** lists what you typed or chose on the form yourself, or changed after it was
+  filled in. **Save for later forms** keeps one, **Don't keep** puts it away. Nothing is saved without your click, and
+  no AI is used.
+- Never offered: ID, bank and card numbers, birth dates, signatures, agreements, written answers, and fields about a past
+  job or a school. The private ones never leave the page.
+- More wordings find your saved answers: "at least six years" and "6+ years", "in the office" and "on-site", "five days a
+  week" and "5-days a week". Also answered from lines you saved: the state you live in, whether you work or worked at
+  the company, 3 or more years of general experience, a degree in Computer Science, and office days for jobs in
+  California. A question with any other condition in it (another place, a skill, a Master's) is still left for you.
+- "How did you hear about us?" is filled in again. Two saved lines that disagreed ("LinkedIn", "Online job board") used to leave
+  it empty on every form. Now the line saved last counts, and with a list, the saved one that the form offers.
+- Sponsorship questions that list visas as examples are answered too, and your own saved line for a work permission question
+  counts, for jobs in the US.
+- An interview date from December that is read in January is no longer marked as doubtful.
+- **Answers > Try a question** shows what a form would get for a question, without saving anything.
+- An answer picked for one form no longer replaces a saved line with the same name that other forms use. The board says
+  so instead.
+- **You need the new form script (3.0):** open a form and click "A newer version is ready: install", or Tools > Form filler.
+
 **v9.78: the Apply board shows you the resume and updates itself**
 
 - When a newer version is on GitHub, the board says so and offers **Install the update**. It runs `agentupdate` in its
