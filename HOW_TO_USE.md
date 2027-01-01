@@ -717,7 +717,7 @@ Playwright these tests are skipped. CI runs them in their own job.
   job or a school. The private ones never leave the page.
 - More wordings find your saved answers: "at least six years" and "6+ years", "in the office" and "on-site", "five days a
   week" and "5-days a week". Also answered from lines you saved: the state you live in, whether you work or worked at
-  the company, 3 or more years of general experience, a degree in Computer Science, and office days for jobs in
+  the company, 3 or more years of general experience, a degree in Computer Science, and up to 5 office days a week for jobs in
   California. A question with any other condition in it (another place, a skill, a Master's) is still left for you.
 - "How did you hear about us?" is filled in again. Two saved lines that disagreed ("LinkedIn", "Online job board") used to leave
   it empty on every form. Now the line saved last counts, and with a list, the saved one that the form offers. If the line

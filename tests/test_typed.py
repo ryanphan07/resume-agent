@@ -76,7 +76,10 @@ def test_a_reworded_question_gets_the_saved_fact(his, q, want):
     "Is your degree in Electrical Engineering?", "Is your degree in Computer Science complete?", "Is your PhD in Computer Science?",
     "Are you pursuing a Master's degree in Computer Science?", "Is your degree in Computer Science from a US university?",
     "Are you unable to work onsite five days a week?", "Are you willing to work onsite in New York 5 days a week?",
-    "Are you willing to work onsite on weekends?", "Are you willing to work onsite at our San Diego office?",
+    "Are you willing to work onsite on weekends?", "Are you willing to work onsite 6 days a week?",
+    "Are you willing to work onsite 7 days a week?", "Are you able to work in the office six days per week?",
+    "Are you willing to work onsite 5-6 days a week?", "Are you willing to work onsite at least 6 days a week?",
+    "Are you willing to work onsite at our San Diego office?",
     "Have you previously interviewed at Acme?", "Are you currently, or have you previously, worked at Globex?", "Would you not be willing to work onsite?",
     "Are you open to relocation?",
 ])
