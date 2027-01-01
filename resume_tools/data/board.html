@@ -590,7 +590,7 @@ function alikeRow(name, qs) {
 }
 /* What he typed on a form himself, offered for later forms */
 function typedRow(o, i) {
-  const k = "t" + o.q.slice(0, 80), opts = o.options, few = opts.length && opts.length <= 40;
+  const k = "t" + o.q, opts = o.options, few = opts.length && opts.length <= 40;
   return h("li", h("div.grow", h("span", o.q), h("span.meta", `${o.company}, ${day(o.date)}` + (o.was ? `. Replaces your saved "${o.was}", also for other forms` : ""))),
     h("div.acts", few ? pick(opts, o.a, null, { "data-keep": k, "aria-label": "Your answer", style: { "max-width": "300px" } }) : field(k, { value: o.a, "aria-label": "Your answer" }), btn("Save for later forms", () => act("keep_typed", { q: o.q, a: val(k) || o.a }), "main"), btn("Don't keep", () => act("drop_typed", { q: o.q }))));
 }
