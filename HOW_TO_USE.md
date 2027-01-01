@@ -720,7 +720,8 @@ Playwright these tests are skipped. CI runs them in their own job.
   the company, 3 or more years of general experience, a degree in Computer Science, and office days for jobs in
   California. A question with any other condition in it (another place, a skill, a Master's) is still left for you.
 - "How did you hear about us?" is filled in again. Two saved lines that disagreed ("LinkedIn", "Online job board") used to leave
-  it empty on every form. Now the line saved last counts, and with a list, the saved one that the form offers.
+  it empty on every form. Now the line saved last counts, and with a list, the saved one that the form offers. If the line
+  that counts says "leave blank" or "ask me", nothing is picked.
 - Sponsorship questions that list visas as examples are answered too, and your own saved line for a work permission question
   counts, for jobs in the US.
 - An interview date from December that is read in January is no longer marked as doubtful.

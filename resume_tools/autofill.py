@@ -699,7 +699,7 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             if why:
                 notes.append(f"{lab[:70]}: {why}")
             elif not pick:
-                pick = _heard_option(opts, answers) if topic_of(lab) == "heard" else choose(opts, val) if val else None
+                pick = _heard_option(opts, answers) if val and topic_of(lab) == "heard" else choose(opts, val) if val else None
                 if val and not pick and val == prof["state"]:  # a list of codes
                     pick = choose(opts, next(c for c, n in US_STATES.items() if n == val))
             if pick:

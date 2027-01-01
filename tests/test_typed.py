@@ -203,6 +203,13 @@ def test_how_he_heard_as_text_is_the_line_saved_last(his):
     assert heard(his, "text", []) == ["LinkedIn"] and heard(his, "text", [], HEARD[::-1]) == ["Online job board"]
 
 
+@pytest.mark.parametrize("note", ["leave blank", "ask me"])
+@pytest.mark.parametrize("wording", ["How did you learn about Acme?", "How did you hear about us?"])
+@pytest.mark.parametrize("kind", ["select", "radio", "text"])
+def test_a_note_not_to_answer_how_he_heard_beats_the_older_lines(his, note, wording, kind):
+    assert heard(his, kind, ["Online job board", "LinkedIn", "Other"], [*HEARD, f"{wording}: {note}"]) == []
+
+
 def test_relocation_lines_that_disagree_still_answer_nothing(his):
     (his.data_dir / "application_answers.md").write_text(
         LINES + "- Are you open to relocation?: No\n", encoding="utf-8")
