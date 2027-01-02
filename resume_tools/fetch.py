@@ -542,6 +542,11 @@ def _asked_open(url: str, c: httpx.Client) -> tuple[str, str] | None:
     return None
 
 
+# Career sites on Eightfold: a removed posting's page still loads (a blank careers page), so its API is asked.
+EIGHTFOLD = {"jobs.nvidia.com": "nvidia.com", "apply.careers.microsoft.com": "microsoft.com",
+             "careers.qualcomm.com": "qualcomm.com"}
+
+
 def check_open(url: str) -> tuple[str, str]:
     """Is the posting still open? ('open' | 'closed' | 'unknown', why). Job-board APIs where possible, else the page."""
     try:
@@ -570,6 +575,15 @@ def check_open(url: str) -> tuple[str, str]:
                 if r.status_code == 200:
                     return "open", "lever"
                 return ("closed", "no longer on the company's Lever board") if r.status_code == 404 else ("unknown", f"lever {r.status_code}")
+            m = re.search(r"//([\w.-]+)/careers/job/(\d+)", url)
+            if m and m.group(1) in EIGHTFOLD:
+                r = c.get(f"https://{m.group(1)}/api/pcsx/position_details",
+                          params={"position_id": m.group(2), "domain": EIGHTFOLD[m.group(1)]})
+                if r.status_code == 200:
+                    return "open", "company site"
+                if r.status_code == 404 and "Position not found" in r.text:
+                    return "closed", "the company's site no longer has this position"
+                return "unknown", f"company site {r.status_code}"
             if answer := _asked_open(url, c):
                 return answer
             r = c.get(url)

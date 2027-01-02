@@ -15,16 +15,28 @@ def row(company, title, n):
             "locations": ["Santa Clara, CA"]}
 
 
+@pytest.mark.parametrize("text, only", [
+    ("- A Masters or PhD in Computer Science (or equivalent experience).", True),
+    ("Pursuing a MS or PhD.", True),
+    ("- Bachelor's, Masters or PhD in CS.", False),
+    ("- BS or MS in CS.\n- PhD is a plus.", False),
+])
+def test_roles_asking_for_a_higher_degree_are_left_out(text, only):
+    assert watch.advanced_degree_only(text) is only
+
+
 def test_new_openings_are_reported_once_and_only_ones_he_could_take(tmp_path, monkeypatch):
     cfg = Config()
     cfg.jobs_dir, cfg.watch_companies = tmp_path, ["Nvidia"]
     texts = {"1": "Bachelor's or Master's degree. Python.", "2": "Pursuing a MS or PhD in Computer Science."}
     monkeypatch.setattr(fetch, "resolve_url", lambda u, c=None: u)
     monkeypatch.setattr(fetch, "fetch_posting", lambda u: SimpleNamespace(text=texts[u[-1]]))
+    monkeypatch.setattr(fetch, "check_open", lambda u: ("closed" if u.endswith("5") else "open", ""))
     pushed = []
     monkeypatch.setattr(notify, "push", lambda *a, **k: pushed.append(a))
     listings = [row("NVIDIA", "Software Engineer, New Grad", 1), row("NVIDIA", "Compiler Engineer New Grad", 2),
-                row("NVIDIA", "Senior Software Engineer", 3), row("Acme", "Software Engineer, New Grad", 4)]
+                row("NVIDIA", "Senior Software Engineer", 3), row("Acme", "Software Engineer, New Grad", 4),
+                row("NVIDIA", "System Software Engineer, New Grad", 5)]  # gone from the site
     lines = watch.check(cfg, listings)
     assert len(lines) == 1 and "Software Engineer, New Grad" in lines[0] and len(pushed) == 1
     assert (tmp_path / "watch.md").read_text(encoding="utf-8").count("\n") == 1
@@ -45,6 +57,7 @@ def pushed(monkeypatch):
     monkeypatch.setattr(notify, "push", lambda *a, **k: sent.append(a))
     monkeypatch.setattr(fetch, "resolve_url", lambda u, c=None: u)
     monkeypatch.setattr(fetch, "fetch_posting", lambda u: SimpleNamespace(text="Bachelor's degree. Python."))
+    monkeypatch.setattr(fetch, "check_open", lambda u: ("open", ""))
     return sent
 
 
@@ -164,3 +177,10 @@ def test_google_not_answering_is_logged_and_the_rest_still_reported(cfg, monkeyp
     logged = []
     rows = watch.openings(cfg, [row("Nvidia", ENGINEER, 1)], logged.append)
     assert [r[0] for r in rows] == ["Nvidia"] and logged == ["(Google's early-career page skipped: ConnectError)"]
+
+
+@pytest.mark.parametrize("status, body, state", [(200, "{}", "open"), (404, "Position not found", "closed"), (503, "", "unknown")])
+def test_a_removed_posting_on_a_company_site_is_closed(monkeypatch, status, body, state):
+    answer = httpx.MockTransport(lambda request: httpx.Response(status, text=body))
+    monkeypatch.setattr(fetch, "_client", lambda: httpx.Client(transport=answer))
+    assert fetch.check_open("https://jobs.nvidia.com/careers/job/893399494207")[0] == state

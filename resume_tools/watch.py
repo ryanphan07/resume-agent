@@ -21,7 +21,8 @@ TECH = re.compile(r"software|developer|engineer|machine learning|\bml\b|\bai\b|d
 NOT_FOR_HIM = re.compile(r"senior|\bsr\b|\bsr\.|staff|principal|\blead\b|manager|director|head of|\bII\b|\bIII\b|\bIV\b|"
                         r"\bintern(?:ship)?s?\b|sales|hardware|mechanical|electrical|technician|ph\.?d|postdoc|\(master|"
                         r"\basic\b|verification|\bdft\b|silicon|circuit|optical|low power|cell model|physical design|\brtl\b", re.I)
-ADVANCED = re.compile(r"(pursuing|completed|have|hold)[^.\n]{0,60}(\bmaster|\bM\.?S\b|\bph\.?d)", re.I)
+ADVANCED = re.compile(r"((pursuing|completed|have|hold)[^.\n]{0,60}|^\W*(an? )?(advanced degree.{0,20})?)"  # or a line that opens with it
+                      r"(\bmaster|\bM\.?S\b|\bph\.?d)", re.I | re.M)
 BACHELORS = re.compile(r"bachelor|\bB\.?[SA]\b", re.I)
 # The page itself answered 404. Not just "404" anywhere: a link or a character count can hold those digits.
 GONE = re.compile(r"'404\b|\b404 not found\b", re.I)
@@ -86,7 +87,7 @@ def check(cfg: Config, listings: list[dict], log=print) -> list[str]:
     """Report the openings not reported before: jobs/watch.md, and one phone alert. Returns the new lines."""
     if not cfg.watch_companies:
         return []
-    from .fetch import FetchError, fetch_posting, resolve_url
+    from .fetch import FetchError, check_open, fetch_posting, resolve_url
     from .screen import scan
     seen_p = cfg.jobs_dir / "watch_seen.json"
     seen = _seen(seen_p)
@@ -102,6 +103,8 @@ def check(cfg: Config, listings: list[dict], log=print) -> list[str]:
         if key != first and key in seen:
             continue
         seen.add(key)
+        if check_open(url)[0] == "closed":  # job lists keep links to postings that are gone
+            continue
         try:
             text = fetch_posting(url).text
         except (FetchError, httpx.HTTPError, ValueError) as e:
