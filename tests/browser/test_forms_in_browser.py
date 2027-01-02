@@ -991,11 +991,15 @@ def test_only_what_he_typed_is_sent_when_he_goes_on(open_form, agent, site):
     form = open_form(site)
     form.filled()
     add_markup(form, """<div class="field"><label for="ssn">Social Security Number</label><input type="text" id="ssn"></div>
+        <div class="field"><label for="signer">Name</label><input type="text" id="signer" name="signature"></div>
+        <div class="field"><label>Type it here to finish <input type="text" name="eeo[disabilitySignature]"></label></div>
         <button type="button">Save and Continue</button>""")
     form.page.get_by_role("button", name="Hide").click()
     assert autofill.STATE.typed == {}, "nothing is sent before he goes on"
     form.page.locator("#sandwich").fill("Grilled cheese")
     form.page.locator("#ssn").fill("000-00-0000")
+    form.page.locator("#signer").fill("Jordan Rivera")
+    form.page.locator('[name="eeo[disabilitySignature]"]').fill("Jordan Rivera")
     form.page.locator("#shift").select_option("Night")
     form.page.locator('[name="relative"][value="No"]').check()
     form.page.get_by_role("button", name="Save and Continue").click()

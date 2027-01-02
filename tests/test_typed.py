@@ -140,6 +140,12 @@ def test_what_is_never_offered(his, x):
     assert offered(his, x) == {}
 
 
+@pytest.mark.parametrize("label,name", [("Name", "signature"), ("Type it here to finish", "eeo[disabilitySignature]")])
+def test_a_signature_box_is_known_by_its_own_name(label, name):
+    assert typed.clean({**item(label, "Jordan Rivera"), "name": name}) is None
+    assert typed.clean({**item(label, "Jordan Rivera"), "name": "cards[field0]"}), "only the name rules it out"
+
+
 @pytest.mark.parametrize("bad", [None, 3, "x", [], {"label": None, "value": {}}, {"label": ["a"], "value": "b", "options": "no"}])
 def test_odd_items_do_no_harm(his, bad):
     c = typed.clean(bad)

@@ -51,7 +51,8 @@ def clean(x) -> dict | None:
         return None
     text = lambda v, n: " ".join(str(v or "").split())[:n]
     q, a = text(x.get("label"), 1000), " ".join(str(x.get("value") or "").split())
-    if not q or not a or re.search(PRIVATE, q.lower()) or x.get("type") in ("file", "checkbox"):
+    signs = re.search(r"signature", str(x.get("name") or ""), re.I)  # Lever's box is labelled only "Name"
+    if not q or not a or signs or re.search(PRIVATE, q.lower()) or x.get("type") in ("file", "checkbox"):
         return None
     listed = lambda key: [text(v, 300) for v in x[key][:300] if v] if isinstance(x.get(key), list) else []
     return {"q": q, "a": a[:4000], "type": text(x.get("type"), 20), "options": listed("options"), "sections": listed("sections")}

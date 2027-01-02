@@ -682,8 +682,10 @@
     asked.forEach((f, id) => {
       const el = byId(id);
       if (!el || f.type === 'file' || f.type === 'checkbox' || PRIVATE_RE.test((f.label || '').toLowerCase()) || drafts.some(d => d.el === el)) return;
+      // Lever's signature box is labelled only "Name": its own name says what it is (an id hides it from f.name).
+      if (/signature/i.test(`${f.name || ''} ${el.name || ''}`)) return;
       const value = valueOf(el);
-      if (value && value !== put.get(id)) items.push({ label: f.label, type: f.type, options: f.options || [], sections: f.sections || [], value });
+      if (value && value !== put.get(id)) items.push({ label: f.label, name: f.name || '', type: f.type, options: f.options || [], sections: f.sections || [], value });
     });
     if (items.length) post('/typed', { items }, 10000).catch(() => {});
   }
