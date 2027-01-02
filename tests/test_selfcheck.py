@@ -191,7 +191,8 @@ def test_a_time_moved_by_a_later_email_is_compared_with_that_email(cfg, capsys):
     later = {"Subject": "Rescheduled", "Body": "Your interview was moved to December 4 at 10am."}
     interview.add(cfg, "Examplecorp", "Technical Interview", email=first, received=received, msg_id="a")
     e, _ = interview.add(cfg, "Examplecorp", "Technical Interview", email=later, received=received, msg_id="b")
-    assert e["when"] == "2026-12-04T10:00" and interview.doubt(e) == ""
+    assert e["when"] == "2026-12-04T10:00"
+    assert interview.doubt({**e, "created": received.isoformat()}) == ""  # the entry was made when the emails came, not today
 
 
 def test_an_old_userscript(cfg, server, capsys):  # noqa: F811
