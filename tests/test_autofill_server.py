@@ -15,14 +15,14 @@ from resume_tools import autofill
 
 TOKEN = "planted-token-123"
 COMPANY = "Examplecorp"
-POSTS = ["/plan", "/handshake", "/edits", "/submitted"]
+POSTS = ["/plan", "/handshake", "/edits", "/typed", "/submitted"]
 
 
 @pytest.fixture
 def server(cfg, monkeypatch):
     job = SimpleNamespace(id="a1", company=COMPANY, role="Software Engineer",
                           url="https://boards.greenhouse.io/examplecorp/jobs/1111111")
-    for name, value in (("cfg", cfg), ("token", TOKEN), ("current", job), ("filled", set()), ("edits", {})):
+    for name, value in (("cfg", cfg), ("token", TOKEN), ("current", job), ("filled", set()), ("edits", {}), ("typed", {})):
         monkeypatch.setattr(autofill.STATE, name, value)
     monkeypatch.setattr(autofill, "EVENTS", queue.Queue())
     srv = ThreadingHTTPServer(("127.0.0.1", 0), autofill.Handler)

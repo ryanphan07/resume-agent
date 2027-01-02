@@ -124,3 +124,13 @@ def test_an_entry_from_before_the_new_fields(cfg):
     body = "Your interview is now scheduled for January 14 at 3pm."
     assert add(cfg, body, "a")["when"] == "2027-01-12T14:00"  # already read
     assert add(cfg, body, "b")["msg_ids"] == ["a", "b"]
+
+
+@pytest.mark.parametrize("email,when,created", [
+    ("Your interview is on December 20 at 2pm.", "2026-12-20T14:00", "2027-01-05T09:00:00"),  # read in January
+    ("Your interview is today at 2pm.", "2027-01-12T14:00", "2027-01-12T09:00:00"),
+])
+def test_a_time_the_email_states_is_not_doubted(email, when, created):
+    e = {"kind": "interview", "when": when, "deadline": "", "email": email, "created": created}
+    assert I.doubt(e) == ""
+    assert I.doubt({**e, "when": when.replace("T14:", "T16:")})  # a wrong time still is

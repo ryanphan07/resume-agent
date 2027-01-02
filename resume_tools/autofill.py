@@ -58,6 +58,12 @@ def _country(location: str) -> str:
     return "United States" if is_code or re.search(rf"\b({'|'.join(US_STATES.values())})$", location) else ""
 
 
+def _state_name(location: str) -> str:
+    """"California" for "Testville, CA" and "Testville, California", else empty."""
+    last = location.split(",")[-1].strip() if "," in location else ""
+    return US_STATES.get(last, last if last in US_STATES.values() else "")
+
+
 # ------------------------------------------------------------------------------------------------ profile
 def _first(s: str) -> str:
     return re.split(r"\s+\(|;|\. (?=[A-Z])", s.strip())[0].strip().rstrip(".")
@@ -84,6 +90,7 @@ def profile(cfg: Config, answers: list[tuple[str, str]] | None = None) -> dict:
         "phone": (re.search(r"\+?\(?\d[\d ()+.-]{8,}\d", get("phone")) or re.search(r".*", "")).group(0).strip(),
         "location": _first(location),
         "city": _first(location).split(",")[0],
+        "state": _state_name(_first(location)),
         "country": _country(_first(location)),
         "linkedin": _first(get("linkedin")),
         "github": _first(get("github")),
@@ -192,6 +199,9 @@ RULES = [
     (r"text messag|\bsms\b", "sms", r"experience"),
     (r"languages? (do you |can you )?(speak|read)|languages? spoken|spoken languages?|^languages?\W*$|"
      r"languages are you fluent", "languages", ""),
+    (r"^(which|what) (u\.?s\.? )?state\b.{0,40}\b(live|living|reside|residing|located|based)\b|^(current )?state of residence\W*$|"
+     r"^(please )?(select|enter|choose|indicate) your (current )?state of residence\b",
+     "state", r"\b(tax|legal|permanent|born|birth|school|university|work|plan|intend|will|would|licensed?|other|previous)\b"),
     (r"^city\W*$", "city", ""),
     (r"^country\W*$", "country", ""),
     (r"^(current |candidate )?(city|location)\b|(your|current) (city|location)\b|(city|location)[^?]{0,15}you (live|reside)|"
@@ -199,7 +209,7 @@ RULES = [
      r"prefer|\bof\b|applying|office|position|job|work"),
 ]
 # About the applicant: never a yes/no question, and never about somebody else or a signature.
-FACTS = {"first_name", "last_name", "full_name", "email", "phone", "location", "city", "school", "degree", "discipline",
+FACTS = {"first_name", "last_name", "full_name", "email", "phone", "location", "city", "state", "school", "degree", "discipline",
          "gpa", "grad", "grad_month", "grad_year", "start"}
 CONTACT = {"first_name", "last_name", "full_name", "email", "phone", "location", "city", "linkedin", "github", "website"}
 YES_NO = re.compile(r"^(do|does|did|are|is|am|was|were|have|has|will|would|can|could|may)\b", re.I)
@@ -228,7 +238,7 @@ PERMISSION_WORDS = frozenset(
     "requirements requires requiring restriction restrictions right rights role s select so sponsor sponsored "
     "sponsoring sponsorship start status such support t that the this time to transfer true type unrestricted upon us "
     "verification verify visa we when where whether which will with without won work working would yes you your "
-    "applied commence ie maintain re retain stated"
+    "applied commence ie maintain re retain stated all employers"
     .split())
 # Cities abroad that a job's location may give with a code that is also a US state's: "Berlin, DE", "Toronto, CA".
 ABROAD = re.compile(r"\b(toronto|vancouver|montreal|waterloo|ottawa|london|dublin|berlin|munich|bangalore|bengaluru|"
@@ -252,8 +262,21 @@ def job_in_us(location: str) -> bool:
     return bool(places) and all(map(_place_in_us, places))
 
 
+def job_in_ca(location: str) -> bool:
+    """Whether every place the job lists is in California: where he said he would work in an office."""
+    places = [p for p in re.split(r"[;|/&]|\bor\b|\band\b", location or "") if p.strip()]
+    return bool(places) and all(re.search(r"(,\s*CA|\bCalifornia)\b(,? *(US|USA|United States))?\s*$", p.strip()) and not ABROAD.search(p)
+                                for p in places)
+
+
+# "(e.g. H1-B, TN, OPT or other visa type)" after the question: only examples of visas, when every word is one of these.
+VISA_EXAMPLES = re.compile(r"\((?:(?:e\.? ?g|i\.? ?e|etc|for example|such as|like|h-?1-?b1?|h-?[1-4]|[ejlo]-?[1-4]|f-?1|tn|cpt|opt|stem|ead|green card|"
+                           r"visas?|types?|status|or|and|any|other)\b[\s.,;:/]*)+\)", re.I)
+
+
 def _asks_about_us(lab: str, company: str, job_us: bool) -> bool:
     """The question names the United States and no other place, or names no place and the job is in the US."""
+    lab = VISA_EXAMPLES.sub(" ", lab)
     if company.strip():
         lab = re.sub(rf"(?<!\w){re.escape(company.strip())}(?!\w)", " ", lab, flags=re.I)
     rest, named = US_NAMED.subn(" ", lab)
@@ -374,9 +397,27 @@ def _work_rights(lab: str, key: str, prof: dict) -> str:
     return "Yes" if (can, needs) == ("yes", "no") else ""
 
 
+# Ways to write the same thing in a question: "at least six years" and "6+ years", "in the office" and "on-site".
+NUMBERS = dict(zip("one two three four five six seven eight nine ten".split(), map(str, range(1, 11))))
+SAME_WORDS = [(re.compile(pat), new) for pat, new in (
+    (r"\bu\.s\.(a\.)?", "us"),
+    (rf"\b({'|'.join(NUMBERS)})\b(?=[ -]*(\+|or more|plus|days?|years?|yrs?)\b)", lambda m: NUMBERS[m[1]]),
+    (r"\b(?:at least|(?:a )?minimum(?: of)?) (\d+)\b\+?", r"\1+"),
+    (r"\b(\d+) (?:or more|plus)\b", r"\1+"),
+    (r"\b(\d+)[ -]*days?[ -]*(?:an?|per|each|every|/)?[ -]*week(?:ly)?\b", r"\1 day week"),
+    (r"\bon-? ?site\b|\bin-? ?person\b|\b(?:in|from|at)[ -](?:the |our |an )?office\b", "onsite"),
+    (r"^(?!.*relocat)(.*?)\b(?:willing|able|open|comfortable|prepared) to\b", r"\1willing to"),  # relocating says where to: TOPICS
+    (r"\b(?:reside|residing|living|located|based)\b", "live"),
+    (r"\byrs?\b", "years"),
+)]
+
+
 def _question_words(s: str) -> set[str]:
     from .cli import SYNONYMS
-    words = re.findall(r"[a-z0-9+#]+", re.sub(r"\bu\.s\.(a\.)?", "us", s.lower()))
+    s = s.lower()
+    for pat, new in SAME_WORDS:
+        s = pat.sub(new, s)
+    words = re.findall(r"[a-z0-9+#]+", s)
     return {SYNONYMS.get(w, w.rstrip("s") if len(w) > 4 else w) for w in words if w not in STOP} - FILLER
 
 
@@ -425,9 +466,32 @@ def topic_of(label: str) -> str:
 
 
 def _topic_answer(topic: str, answers: list[tuple[str, str]]) -> str:
-    """The answer saved for any wording of this topic; "" when the saved lines disagree."""
-    hits = {_first(v) for k, v in answers if not SHORT_REF.search(k) and topic_of(k) == topic}
-    return hits.pop() if len(hits) == 1 else ""
+    """The answer saved for any wording of this topic; "" when the saved lines disagree. How he heard of a job is not
+    a fact about him: there the line saved last counts, or one answer saved for one form would empty all the others."""
+    hits = _topic_lines(topic, answers)
+    return hits[0] if len(hits) == 1 or (hits and topic == "heard") else ""
+
+
+def _topic_lines(topic: str, answers: list[tuple[str, str]]) -> list[str]:
+    """The different answers saved for a topic, the last one first."""
+    return list(dict.fromkeys(_first(v) for k, v in reversed(answers) if not SHORT_REF.search(k) and topic_of(k) == topic))
+
+
+def _heard_option(options: list[str], answers: list[tuple[str, str]]) -> str | None:
+    """Where he heard of the job, among this form's choices: an answer he saved, as it is or named in one choice only.
+    "LinkedIn post (not a job posting)" is not where he found a job."""
+    said = _topic_lines("heard", answers)
+    for v in said:
+        if same := [o for o in options if _norm(o).split() == _norm(v).split()]:
+            return same[0]
+    for v in said:
+        named = [o for o in options if re.search(rf"\b{re.escape(v)}\b", o, re.I)]
+        meant = [o for o in named if not NEGATION_DROPPED.search(_norm(o))]
+        if len(meant) == 1:
+            return meant[0]
+        if not named and (pick := choose(options, v)):
+            return pick
+    return None
 
 
 # A question too long to be the key of a line (over 160 characters) is saved as its beginning and two fingerprints:
@@ -490,7 +554,8 @@ def _rule_value(lab: str, prof: dict, required: bool, answers: list[tuple[str, s
         if key.startswith("literal:"):
             return _saved(lab, answers) or key.split(":", 1)[1]  # his own line beats the built-in answer
         if key in ("sponsorship", "authorized"):
-            return _work_rights(lab, key, prof)
+            # A line he saved for these very words counts too, for a job in the country it was saved for.
+            return _work_rights(lab, key, prof) or (_saved(lab, answers) if prof.get("job_in_us") or US_NAMED.search(lab) else "")
         if key == "heard":
             return _saved(lab, answers) or prof["heard"]
         if key == "gpa" and not required:
@@ -499,18 +564,63 @@ def _rule_value(lab: str, prof: dict, required: bool, answers: list[tuple[str, s
     return None
 
 
+# Questions whose answer follows from a line he saved in other words. Like PERMISSION_WORDS: one word these lists don't
+# have may change what is asked (a place, a skill, a degree), and then the question is left for him.
+WORKED_HERE = re.compile(r"^(are you currently,? or )?have you (ever |previously )?,? ?(been employed|worked) (at|for|by|with) COMPANY\W*$", re.I)
+EMPLOYEE = re.compile(r"^(are|were|have) you (currently |presently |now |ever )?(been )?(an? )?"
+                      r"((current|former|previous|past)( or |/| and | )(current |former |previous |past )?)?"
+                      r"(our company|this company|COMPANY)( employee| intern| contractor)( or (employee|intern|contractor))?\W*$", re.I)
+YEARS_WORDS = frozenset("do you have of a an the in or and professional relevant related industry work working full time software "
+                        "engineering engineer development developer experience year years".split())
+ONSITE_WORDS = frozenset("are you willing able to work working onsite day days week in a an the our this for from role position is be "
+                         "full time required hybrid schedule of basis on can will would your and being with comfortable commit open "
+                         "at where location office hq headquarters specified designated listed posted ca california per 1 2 3 4 5 1+ 2+ 3+ 4+".split())  # "5+" and 6 are left
+STUDIES_CS = re.compile(r"^(is your (current )?(bachelor['’]?s )?degree|are you (currently )?(pursuing|working towards?|studying for) "
+                        r"(an? |your )?(bachelor['’]?s |undergraduate )?degree)( \((completed or in progress|in progress or completed)\))?"
+                        r" in (computer science|a [^?]{0,30}field such as computer science)"
+                        r"(,? (computer engineering|software engineering|engineering|mathematics|statistics|data science|or|and|a|"
+                        r"another|closely|directly|related|similar|relevant|technical|field|discipline|major))*\W*$", re.I)
+
+
+def _follows(lab: str, prof: dict, answers: list[tuple[str, str]]) -> str:
+    """The answer that a line saved in other words gives, or ""."""
+    line = lambda pat: next((_first(v) for k, v in answers if not SHORT_REF.search(k) and re.search(pat, k, re.I)), "")
+    company = re.sub(r",? (inc|llc|corp|corporation|ltd)\.?$", "", prof.get("job_company", "").strip(), flags=re.I)
+    asked = re.sub(rf"(?<!\w){re.escape(company)}(?!\w)", "COMPANY", lab, flags=re.I) if company else lab
+    if EMPLOYEE.search(asked) or WORKED_HERE.search(asked.replace("previously,", "previously")):
+        return line(r"^previously (worked|employed) at this company")
+    if STUDIES_CS.search(lab) and prof.get("discipline") == "Computer Science":
+        return "Yes"
+    plain = lab.lower()
+    for pat, new in SAME_WORDS:
+        plain = pat.sub(new, plain)
+    words = re.findall(r"[a-z]+|\d+\+?", plain)
+    if m := re.search(r"^do you have (?:an? )?(\d+)\+ years", plain):
+        rest = [w for w in words if not w[0].isdigit()]
+        if int(m[1]) >= 3 and set(rest) <= YEARS_WORDS and re.match(r"less than 1\b", line(r"^years of professional experience"), re.I):
+            return "No"
+    here = plain
+    for city in prof.get("job_cities", ()):  # naming the town the job is in changes nothing
+        here = re.sub(rf"\b{re.escape(city)}\b", " ", here)
+    here = set(re.findall(r"[a-z]+|\d+(?: *\+)?|\+", here))  # "5+" may mean 6 or 7
+    if prof.get("job_in_ca") and YES_NO.search(lab) and "onsite" in here and here <= ONSITE_WORDS:
+        return "Yes" if _yes_no(line(r"^open to (in-?office|on-?site)")) == "yes" else ""
+    return ""
+
+
 def value_for(label: str, prof: dict, answers: list[tuple[str, str]], required: bool) -> str:
     lab = (label or "").strip()
     val = _rule_value(lab, prof, required, answers)
     if val is None:
-        val = _saved(lab, answers) or (_topic_answer(t, answers) if (t := topic_of(lab)) else "")
+        val = _saved(lab, answers) or (_topic_answer(t, answers) if (t := topic_of(lab)) else "") or _follows(lab, prof, answers)
     return "" if NOT_AN_ANSWER.search(val) else val
 
 
 # ------------------------------------------------------------------------------------------------ the plan
 def for_job(prof: dict, job) -> dict:
     """The profile with what work permission depends on: where this job is, and the company's name."""
-    return {**prof, "job_in_us": job_in_us(job.location), "job_company": job.company} if job else prof
+    return {**prof, "job_in_us": job_in_us(job.location), "job_in_ca": job_in_ca(job.location), "job_company": job.company,
+            "job_cities": [p.split(",")[0].strip().lower() for p in re.split(r"[;|/&]", job.location or "") if "," in p]} if job else prof
 
 
 def _may_tick(label: str, around: list[str]) -> bool:
@@ -589,7 +699,9 @@ def build_plan(cfg: Config, job, fields: list[dict], claude: str | None, env: di
             if why:
                 notes.append(f"{lab[:70]}: {why}")
             elif not pick:
-                pick = choose(opts, val) if val else None
+                pick = _heard_option(opts, answers) if val and topic_of(lab) == "heard" else choose(opts, val) if val else None
+                if val and not pick and val == prof["state"]:  # a list of codes
+                    pick = choose(opts, next(c for c, n in US_STATES.items() if n == val))
             if pick:
                 fills.append({"id": fid, "option": pick})
             elif req or val:
@@ -666,6 +778,7 @@ class _State:
     current = None  # the Job kitpilot is on
     filled: set = set()  # ids of the jobs whose form was filled since this process started
     given: dict = {}  # job id -> {question: answer} as the form was filled, with his edits: kept with the application
+    typed: dict = {}  # job id -> {question: what he typed or chose himself}: offered to him once the application is recorded
     edits: dict = {}  # question -> {q, draft, final}: drafted answers as Ryan left them (for the writing style)
 
 
@@ -841,6 +954,14 @@ class Handler(BaseHTTPRequestHandler):
             for it in req.get("items") or []:
                 STATE.edits[str(it.get("q", ""))[:300]] = it
             return self._send(200, {"ok": True})
+        if self.path.startswith("/typed"):
+            # What Ryan typed or chose himself, as he leaves the page. Kept in memory until the application is recorded.
+            from .typed import clean
+            job = job_for(req.get("url", ""))
+            items = req.get("items")
+            if job and isinstance(items, list):
+                STATE.typed.setdefault(job.id, {}).update({x["q"]: x for x in map(clean, items[:200]) if x})
+            return self._send(200, {"ok": True})
         if self.path.startswith("/submitted"):
             if STATE.edits:
                 try:
@@ -905,4 +1026,6 @@ def with_decline(script: str) -> str:
 def userscript() -> str:
     tmpl = _template().replace("__VERSION__", script_version())
     port = (STATE.cfg.autofill_port if STATE.cfg else 0) or PORT
+    from .typed import PRIVATE
+    tmpl = tmpl.replace("__PRIVATE__", PRIVATE.replace("\\", "\\\\"))
     return with_decline(tmpl).replace("__TOKEN__", STATE.token).replace("__PORT__", str(port))

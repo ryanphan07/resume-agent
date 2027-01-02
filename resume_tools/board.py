@@ -783,6 +783,8 @@ class Board:
         if n := len(state["inbox"]["rows"]):
             add("you", f"{n} job email{'s' if n > 1 else ''} to place", "The inbox check could not tell what they mean", "Look", view="messages")
         ask = [q for q in state["questions"] if q["kind"] == "save" and q["required"]]
+        if n := len(state["typed"]):
+            add("you", f"Keep {n} answer{'s' if n > 1 else ''} you typed on a form?", "Later forms can fill them in for you", "Look", view="answers")
         held = sum(1 for r in rows if r["open"])
         if ask and held:
             add("you", f"Answer {len(ask)} form question{'s' if len(ask) > 1 else ''}",
@@ -840,7 +842,7 @@ class Board:
         """Everything the page shows, in one answer."""
         from . import contacts as C
         from . import interview as I
-        from . import notify
+        from . import notify, typed
         from .cli import app_email, saved_answers, today_count
         cfg = self.fresh_cfg()
         store, notes = Store(cfg), self.notes()
@@ -851,7 +853,7 @@ class Board:
              "skipped": self.skipped({r["id"] for r in rows}), "apps": self.applications(), "interviews": self.interviews(),
              "replies": self.reply_drafts(), "inbox": {k: self.inbox[k] for k in ("rows", "read", "error", "busy")},
              "contacts": C.load(cfg), "contact_states": C.STATUSES, "answers": [{"q": q, "a": a} for q, a in saved_answers(cfg)], "places": self.places(),
-             "questions": self.questions(), "practice": self.practice(), "insights": self.insights(), "statuses": STATUSES,
+             "typed": typed.offers(cfg), "questions": self.questions(), "practice": self.practice(), "insights": self.insights(), "statuses": STATUSES,
              "stages": ["Online Assessment", "Recruiter Screen", "Technical Interview", "Final Round"],
              "asked": [{"company": c, "stage": st, "date": d, "q": q} for c, st, d, q in I.question_log(cfg)][-200:],
              "overnight": (_read(j / "overnight.md") or _read(j / "overnight_shown.md")).strip(),
@@ -1416,10 +1418,17 @@ class Board:
             self.toast(str(e).replace("then run done again (in kitpilot: press Enter)", "then press I submitted it again"), "fix")
             return
         from .autofill import STATE
-        if given := STATE.given.pop(jid, None):
+        from . import typed
+        his = list(STATE.typed.pop(jid, {}).values())
+        if given := {**STATE.given.pop(jid, {}), **{x["q"]: x["a"] for x in his}}:
             write_atomic(job.folder / "sent_answers.json", json.dumps(given, indent=1, ensure_ascii=False))
+        try:
+            kept = typed.keep(self.cfg, job, his)
+        except Exception:  # noqa: BLE001 - an extra: the application is recorded whatever happens here
+            kept = 0
         n, goal = today_count(store), self.cfg.daily_goal
-        self.toast(f"Recorded {job.company}. Today: {n}{f' of {goal}' if goal else ''}.")
+        self.toast(f"Recorded {job.company}. Today: {n}{f' of {goal}' if goal else ''}."
+                   + (f" You typed {kept} answer{'s' if kept > 1 else ''} that later forms could use: see Answers." if kept else ""))
         self.in_background(self.send_sheet)
         with self.turn:
             if self.session["on"]:
@@ -2102,7 +2111,7 @@ class Board:
         """Save the answer to a question the forms ask, if it would pick one of their choices."""
         from . import formcheck
         from .autofill import answer_key
-        from .cli import save_answer
+        from .cli import save_answer, saved_answers
         q, value = _line(d, "q", 3000, "the question"), _line(d, "a", 2000, "the answer")
         g = next((g for g in self.questions() if g["q"] == q), None)
         if g:
@@ -2112,20 +2121,62 @@ class Board:
         key = answer_key(q)
         if not key:
             raise Refuse("That question is too short to save.")
+        old = next((v for k, v in saved_answers(self.cfg) if k.lower() == key.lower()), "")
+        if old and old != value:  # other forms are filled from that line
+            raise Refuse(f"You already saved \"{old[:80]}\" for that, and other forms use it. Change it under Saved answers, or choose "
+                         "this one on the form itself.")
         save_answer(self.cfg, key, value)
         self.bump()
         return "Saved for every later form."
 
+    def act_keep_typed(self, d: dict) -> str:
+        """Save something he typed on a form for later forms. He may correct it first."""
+        from . import formcheck, typed
+        from .autofill import answer_key
+        from .cli import save_answer
+        q = _line(d, "q", 1000, "the question")
+        o = next((o for o in typed.offers(self.cfg) if o["q"] == q), None)
+        if not o:
+            raise Refuse("That one is saved or put away already.")
+        value = formcheck.pick(o, _line(d, "a", 2000, "the answer"))
+        if not value:
+            raise Refuse("The form would not find that among its choices. Pick one of them.")
+        save_answer(self.cfg, answer_key(q), value)
+        typed.drop(self.cfg, q)
+        self.bump()
+        return "Saved for every later form."
+
+    def act_drop_typed(self, d: dict) -> str:
+        from . import typed
+        if d.get("all"):
+            typed.write(self.cfg, [])
+        else:
+            typed.drop(self.cfg, _line(d, "q", 1000, "the question"))
+        self.bump()
+        return "Put away. Your saved answers stay as they are."
+
+    def act_try_answer(self, d: dict) -> str:
+        """What a form would get for a question in these words. Nothing is saved."""
+        from .autofill import profile, value_for
+        from .cli import saved_answers
+        q = _line(d, "q", 1000, "the question")
+        prof = {**profile(self.cfg), "job_in_us": True, "job_in_ca": True, "job_company": _line(d, "company", 100)}
+        got = value_for(q, prof, saved_answers(self.cfg), True)
+        return f"A form in California would get: {got}" if got else "Nothing saved answers that. The form would leave it for you."
+
     def act_answer_alike(self, d: dict) -> str:
         """One reply to a group of questions that ask the same thing. Each is saved by itself, and only where the form offers it."""
         from . import formcheck
+        from .autofill import answer_key
+        from .cli import saved_answers
         group, value = _line(d, "group", 200, "the group"), _line(d, "a", 2000, "the answer")
         mine = [g for g in self.questions() if g["alike"] == group]
         if not mine:
             raise Refuse("Those questions are answered already. Reload the page.")
-        fit = [g for g in mine if formcheck.pick(g, value)]
+        have = {k.lower() for k, _ in saved_answers(self.cfg)}
+        fit = [g for g in mine if formcheck.pick(g, value) and answer_key(g["q"]).lower() not in have]
         if not fit:
-            raise Refuse("None of these forms offers that answer.")
+            raise Refuse("None of these forms offers that answer, or you saved another one for it.")
         for g in fit:
             self.act_answer({"q": g["q"], "a": value})
         left = len(mine) - len(fit)
