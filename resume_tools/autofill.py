@@ -574,7 +574,7 @@ YEARS_WORDS = frozenset("do you have of a an the in or and professional relevant
                         "engineering engineer development developer experience year years".split())
 ONSITE_WORDS = frozenset("are you willing able to work working onsite day days week in a an the our this for from role position is be "
                          "full time required hybrid schedule of basis on can will would your and being with comfortable commit open "
-                         "at where location office hq headquarters specified designated listed posted ca california 1 2 3 4 5".split())  # 6 days is left
+                         "at where location office hq headquarters specified designated listed posted ca california per 1 2 3 4 5 1+ 2+ 3+ 4+".split())  # "5+" and 6 are left
 STUDIES_CS = re.compile(r"^(is your (current )?(bachelor['’]?s )?degree|are you (currently )?(pursuing|working towards?|studying for) "
                         r"(an? |your )?(bachelor['’]?s |undergraduate )?degree)( \((completed or in progress|in progress or completed)\))?"
                         r" in (computer science|a [^?]{0,30}field such as computer science)"
@@ -602,7 +602,7 @@ def _follows(lab: str, prof: dict, answers: list[tuple[str, str]]) -> str:
     here = plain
     for city in prof.get("job_cities", ()):  # naming the town the job is in changes nothing
         here = re.sub(rf"\b{re.escape(city)}\b", " ", here)
-    here = set(re.findall(r"[a-z]+|\d+", here))
+    here = set(re.findall(r"[a-z]+|\d+(?: *\+)?|\+", here))  # "5+" may mean 6 or 7
     if prof.get("job_in_ca") and YES_NO.search(lab) and "onsite" in here and here <= ONSITE_WORDS:
         return "Yes" if _yes_no(line(r"^open to (in-?office|on-?site)")) == "yes" else ""
     return ""

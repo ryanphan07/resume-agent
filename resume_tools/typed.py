@@ -54,8 +54,10 @@ def clean(x) -> dict | None:
     signs = re.search(r"signature", str(x.get("name") or ""), re.I)  # Lever's box is labelled only "Name"
     if not q or not a or signs or re.search(PRIVATE, q.lower()) or x.get("type") in ("file", "checkbox"):
         return None
-    listed = lambda key: [text(v, 300) for v in x[key][:300] if v] if isinstance(x.get(key), list) else []
-    return {"q": q, "a": a[:4000], "type": text(x.get("type"), 20), "options": listed("options"), "sections": listed("sections")}
+    listed = lambda key: [text(v, 300) for v in x[key] if v] if isinstance(x.get(key), list) else []
+    every = listed("options")
+    options = every[:300] + ([a] if a in every[300:] else [])  # what he picked stays, however long the list
+    return {"q": q, "a": a[:4000], "type": text(x.get("type"), 20), "options": options, "sections": listed("sections")[:300]}
 
 
 def _rule_key(q: str) -> str:
@@ -84,7 +86,7 @@ def offer(cfg, job, x: dict, answers: list[tuple[str, str]] | None = None) -> di
     old = next((v for k, v in answers if k.lower() == key.lower()), "")
     if brings(gives(answers)) or not brings(gives([(k, v) for k, v in answers if k.lower() != key.lower()] + [(key, a)])):
         return None
-    return {"q": q, "a": a, "type": x["type"], "options": options[:60], "company": job.company, "date": date.today().isoformat(),
+    return {"q": q, "a": a, "type": x["type"], "options": options, "company": job.company, "date": date.today().isoformat(),
             **({"was": _first(old)} if old else {})}
 
 

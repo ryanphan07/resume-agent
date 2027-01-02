@@ -57,6 +57,8 @@ def ask(cfg, q, **kw):
     ("Are you currently pursuing a Bachelor's degree in Computer Science?", "Yes"),
     ("Are you willing to work in the office 5 days per week?", "Yes"),
     ("Are you able to work onsite five days a week?", "Yes"),
+    ("Are you willing to work onsite at least 3 days a week?", "Yes"),
+    ("Are you able to work in the office 3+ days per week?", "Yes"),
     ("Are you comfortable with working onsite at our San Francisco HQ 5 days a week?", "Yes"),
     ("This is not a question about the office", ""),
     ("Are you currently, or have you previously, worked at Acme?", "No"),
@@ -80,6 +82,9 @@ def test_a_reworded_question_gets_the_saved_fact(his, q, want):
     "Are you willing to work onsite 7 days a week?", "Are you able to work in the office six days per week?",
     "Are you willing to work onsite 5-6 days a week?", "Are you willing to work onsite at least 6 days a week?",
     "Are you willing to work onsite at our San Diego office?",
+    "Are you willing to work onsite 5+ days a week?", "Are you willing to work onsite at least 5 days a week?",
+    "Are you willing to work onsite 5 or more days a week?", "Are you willing to work onsite a minimum of five days a week?",
+    "Are you willing to work onsite 5 + days a week?", "Are you willing to work onsite 5 days+ a week?",
     "Have you previously interviewed at Acme?", "Are you currently, or have you previously, worked at Globex?", "Would you not be willing to work onsite?",
     "Are you open to relocation?",
 ])
@@ -182,6 +187,15 @@ def test_the_offer_comes_with_the_recorded_application(his, monkeypatch):
         "Email": "jordan@example.org", "Favorite editor of yours?": "Vim"}
     assert [o["a"] for o in typed.offers(his)] == ["Vim"] and not autofill.STATE.typed
     assert any("Keep 1 answer" in t["what"] for t in b.state()["todo"])
+
+
+@pytest.mark.parametrize("at", [75, 350])
+def test_a_pick_far_down_a_long_list_can_be_saved(his, at):
+    names = [f"Place {i}" for i in range(400)]
+    q = "Favorite place of yours?"
+    assert offered(his, item(q, names[at], "select", names)) == {q: names[at]}
+    board.Board(his).act_keep_typed({"q": q, "a": names[at]})
+    assert ask(his, q) == names[at]
 
 
 # ------------------------------------------------------------------------------------------------ saved lines that disagree
