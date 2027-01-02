@@ -708,6 +708,14 @@ Playwright these tests are skipped. CI runs them in their own job.
 
 ## 13. Change log
 
+**v9.79: companies to watch**
+
+- Name them in `watch_companies` in config.toml. The hourly check writes their new openings a new grad could take to
+  `jobs\watch.md` and alerts your phone. It never adds them to the apply list, so a held company stays held.
+- It leaves out roles asking for a master's, PhD or experience. Read the posting before you trust that.
+- For Google it reads the early-career listings; a role Google gives no level (some research roles) is missed.
+- New files: `jobs\watch.md` and `jobs\watch_seen.json`.
+
 **v9.78: the Apply board shows you the resume and updates itself**
 
 - When a newer version is on GitHub, the board says so and offers **Install the update**. It runs `agentupdate` in its

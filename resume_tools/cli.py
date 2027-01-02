@@ -1370,6 +1370,12 @@ def cmd_fresh(a, cfg):
         listings = fetch_listings(cfg, log=out)
     except Exception as e:  # noqa: BLE001
         sys.exit(f"Couldn't read the job lists ({e}).")
+    try:
+        from . import watch
+        for line in watch.check(cfg, listings, log=out):
+            out(f"Watched company: {line[2:]}")
+    except Exception as e:  # noqa: BLE001
+        out(f"(Watched companies skipped: {e})")
     from .priority import add_priority
     prio = add_priority(cfg, Store(cfg), pf.rules, listings, log=out)
     store = Store(cfg)

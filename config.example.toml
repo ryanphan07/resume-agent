@@ -63,6 +63,9 @@ gemini_account = ""
 # Sites autofill can't fill (Workday and other account portals): "kit" = you fill them, "claude" = Claude fills them
 # in the browser (much more usage).
 unsupported_forms = "kit"
+# Companies to hear about: the hourly check alerts you to new-grad openings there (jobs\watch.md and your phone).
+# They are never put on the apply list, so this works while a company_rules.md "block" holds them.
+watch_companies = []   # e.g. ["Nvidia", "Google"]
 # The Apply board opens the job's resume PDF with each form, so you can read it before you click Submit.
 show_resume = true
 # Reuse a custom resume made for a near-identical posting when it passes every check (no Claude).
