@@ -251,7 +251,8 @@ def doubt(e: dict) -> str:
     if e["kind"] == "oa" and WITHIN.search(t):
         return ""
     try:
-        ref = datetime.fromisoformat(e.get("created") or "")
+        # an email from December that is read in January still means that December
+        ref = min(datetime.fromisoformat(e.get("created") or ""), d)
     except ValueError:
         ref = d
     days = {x.date() for x in (_parse(m.group(0), ref)[0] for m in DATE.finditer(t)) if x}

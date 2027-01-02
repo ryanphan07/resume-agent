@@ -105,7 +105,7 @@ def agent(cfg, monkeypatch, request):
     server = ThreadingHTTPServer(("127.0.0.1", 0), autofill.Handler)
     cfg.autofill_port = server.server_address[1]  # what the served userscript connects to
     for name, value in (("cfg", cfg), ("claude", None), ("env", None), ("token", "browser-test-token"),
-                        ("current", job), ("filled", set()), ("edits", {})):
+                        ("current", job), ("filled", set()), ("edits", {}), ("typed", {})):
         monkeypatch.setattr(autofill.STATE, name, value)
     monkeypatch.setattr(autofill, "EVENTS", queue.Queue())
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -983,3 +983,30 @@ def test_a_click_in_the_panel_goes_to_the_field(open_form):
     form.fill_again()
     assert counts(form) == (before[0], before[1] - 1)
     assert needs.filter(has_text="sandwich").count() == 0
+
+
+# ------------------------------------------------------------------------------------------------ what he typed himself
+@pytest.mark.parametrize("site", ["greenhouse", "lever", "ashby"])
+def test_only_what_he_typed_is_sent_when_he_goes_on(open_form, agent, site):
+    form = open_form(site)
+    form.filled()
+    add_markup(form, """<div class="field"><label for="ssn">Social Security Number</label><input type="text" id="ssn"></div>
+        <div class="field"><label for="signer">Name</label><input type="text" id="signer" name="signature"></div>
+        <div class="field"><label>Type it here to finish <input type="text" name="eeo[disabilitySignature]"></label></div>
+        <button type="button">Save and Continue</button>""")
+    form.page.get_by_role("button", name="Hide").click()
+    assert autofill.STATE.typed == {}, "nothing is sent before he goes on"
+    form.page.locator("#sandwich").fill("Grilled cheese")
+    form.page.locator("#ssn").fill("000-00-0000")
+    form.page.locator("#signer").fill("Jordan Rivera")
+    form.page.locator('[name="eeo[disabilitySignature]"]').fill("Jordan Rivera")
+    form.page.locator("#shift").select_option("Night")
+    form.page.locator('[name="relative"][value="No"]').check()
+    form.page.get_by_role("button", name="Save and Continue").click()
+    for _ in range(50):
+        if autofill.STATE.typed:
+            break
+        form.page.wait_for_timeout(100)
+    got = {q: x["a"] for q, x in autofill.STATE.typed["a1"].items()}
+    assert got == {"What is your favorite sandwich?": "Grilled cheese", "Preferred shift": "Night",
+                   "Do you have a relative who works here?": "No"}

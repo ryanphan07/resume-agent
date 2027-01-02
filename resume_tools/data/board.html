@@ -588,15 +588,23 @@ function alikeRow(name, qs) {
   return h("li", h("div.grow", h("b", name), h("span.meta", `${plural(qs.length, "question")}: ${[...new Set(qs.flatMap(q => q.companies))].slice(0, 8).join(", ")}`), h("details", { "data-keep": k + "-d" }, h("summary", "Read them"), h("ul", qs.map(q => h("li", q.q))))),
     h("div.acts", opts.length ? pick([["", "Choose"], ...opts.map(([o, n]) => [o, `${o} (fits ${n})`])], "", null, { "data-keep": k, "aria-label": name, style: { "max-width": "300px" } }) : field(k, { "aria-label": name }), btn("Save for all that fit", () => act("answer_alike", { group: name, a: val(k) }), "main")));
 }
+/* What he typed on a form himself, offered for later forms */
+function typedRow(o, i) {
+  const k = "t" + o.q, opts = o.options, few = opts.length && opts.length <= 40;
+  return h("li", h("div.grow", h("span", o.q), h("span.meta", `${o.company}, ${day(o.date)}` + (o.was ? `. Replaces your saved "${o.was}", also for other forms` : ""))),
+    h("div.acts", few ? pick(opts, o.a, null, { "data-keep": k, "aria-label": "Your answer", style: { "max-width": "300px" } }) : field(k, { value: o.a, "aria-label": "Your answer" }), btn("Save for later forms", () => act("keep_typed", { q: o.q, a: val(k) || o.a }), "main"), btn("Don't keep", () => act("drop_typed", { q: o.q }))));
+}
 function viewAnswers() {
   const w = ui.aq.toLowerCase(), held = S.jobs.filter(j => j.open).length;
   const sets = [...new Set(S.questions.map(q => q.alike).filter(Boolean))].map(n => [n, S.questions.filter(q => q.alike === n)]).filter(([, qs]) => qs.length > 1).sort((a, b) => b[1].length - a[1].length);
   const single = S.questions.filter(q => !sets.some(([n]) => n === q.alike)), need = single.filter(q => q.kind === "save" && q.required), rest = single.filter(q => !(q.kind === "save" && q.required));
-  return [sets.length > 0 && h("section", h("div.head", h("h2", "Asked by several companies"), h("span.quiet.grow", "One answer saves all of them. Read them first: you sign for what they say")), h("ul.list", sets.map(([n, qs]) => alikeRow(n, qs)))),
+  return [S.typed.length > 0 && h("section", h("div.head", h("h2", "You typed these on a form"), h("span.quiet.grow", "Save the ones that are true for every company"), S.typed.length > 1 && sure("Put all away", "Yes, put them away", () => act("drop_typed", { all: true }))), h("ul.list", S.typed.map(typedRow))),
+  sets.length > 0 && h("section", h("div.head", h("h2", "Asked by several companies"), h("span.quiet.grow", "One answer saves all of them. Read them first: you sign for what they say")), h("ul.list", sets.map(([n, qs]) => alikeRow(n, qs)))),
   h("section", h("div.head", h("h2", "Questions your saved answers don't cover"), h("span.quiet.grow", held ? `${plural(held, "prepared application")} still ask something` : ""), btn("Read the forms again", () => act("tool", { name: "forms" }))),
     need.length ? h("ul.list", need.map(questionRow)) : h("p.empty", sets.length ? "Nothing else. The groups above are left." : "Every form that can be read ahead of time is covered."), rest.length > 0 && fold("q-rest", `Optional, or answered on the form itself (${rest.length})`, h("ul.list", rest.map((q, i) => questionRow(q, i + 1000))))),
   h("section", h("div.head", h("h2", "Saved answers"), h("span.quiet.grow", "Every form is filled from these"), h("input", { type: "search", placeholder: "Filter", "aria-label": "Filter answers", "data-keep": "aq", value: ui.aq, oninput: e => { ui.aq = e.target.value; render(); } })),
     h("ul.list", S.answers.filter(a => !w || (a.q + a.a).toLowerCase().includes(w)).map(a => { const k = "a" + a.q; return h("li", h("span", { style: { flex: "1 1 240px" } }, a.q), field(k, { value: a.a, "aria-label": a.q, style: { flex: "2 1 320px" } }), btn("Save", () => act("edit_answer", { q: a.q, a: val(k) })), copyBtn(a.a), sure("Delete", "Delete it", () => act("edit_answer", { q: a.q, a: "" }))); })),
+    fold("a-try", "Try a question", h("p.quiet", "See what a form would get for a question in these words. Nothing is saved or sent."), h("div.fields", label("Question", field("try-q", { onkeydown: e => e.key === "Enter" && act("try_answer", { q: val("try-q") }) }), "wide"), btn("Try it", () => act("try_answer", { q: val("try-q") }), "main"))),
     fold("a-new", "Add an answer", h("div.fields", label("Question", field("an-q")), label("Answer", field("an-a")), btn("Save", async () => { if (await act("answer", { q: val("an-q"), a: val("an-a") })) clear("an-q", "an-a"); }, "main"))))];
 }
 
