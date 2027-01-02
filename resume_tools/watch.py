@@ -14,7 +14,7 @@ from datetime import datetime
 import httpx
 
 from .data import Config, same_company
-from .store import job_id, posting_key, write_atomic
+from .store import job_id, locked, posting_key, write_atomic
 
 NEW_GRAD = re.compile(r"new grad|new college|university grad|early career|entry.level|campus|\b202[67]\b", re.I)
 TECH = re.compile(r"software|developer|engineer|machine learning|\bml\b|\bai\b|data|research scientist", re.I)
@@ -23,10 +23,14 @@ NOT_FOR_HIM = re.compile(r"senior|\bsr\b|\bsr\.|staff|principal|\blead\b|manager
                         r"\basic\b|verification|\bdft\b|silicon|circuit|optical|low power|cell model|physical design|\brtl\b", re.I)
 ADVANCED = re.compile(r"(pursuing|completed|have|hold)[^.\n]{0,60}(\bmaster|\bM\.?S\b|\bph\.?d)", re.I)
 BACHELORS = re.compile(r"bachelor|\bB\.?[SA]\b", re.I)
+# The page itself answered 404. Not just "404" anywhere: a link or a character count can hold those digits.
+GONE = re.compile(r"'404\b|\b404 not found\b", re.I)
 
 
 def advanced_degree_only(text: str) -> bool:
     return bool(ADVANCED.search(text)) and not BACHELORS.search(text)
+
+
 PER_RUN = 25  # postings read in one hour; the rest wait for the next
 
 
@@ -71,6 +75,13 @@ def openings(cfg: Config, listings: list[dict], log=print) -> list[tuple[str, st
     return [(c, t, u) for c, t, u in rows if TECH.search(t) and not NOT_FOR_HIM.search(t)]
 
 
+def _seen(path) -> set[str]:
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
 def check(cfg: Config, listings: list[dict], log=print) -> list[str]:
     """Report the openings not reported before: jobs/watch.md, and one phone alert. Returns the new lines."""
     if not cfg.watch_companies:
@@ -78,10 +89,7 @@ def check(cfg: Config, listings: list[dict], log=print) -> list[str]:
     from .fetch import FetchError, fetch_posting, resolve_url
     from .screen import scan
     seen_p = cfg.jobs_dir / "watch_seen.json"
-    try:
-        seen = set(json.loads(seen_p.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        seen = set()
+    seen = _seen(seen_p)
     new, read = [], 0
     for company, title, url in openings(cfg, listings, log):
         first = job_id(url)
@@ -97,19 +105,22 @@ def check(cfg: Config, listings: list[dict], log=print) -> list[str]:
         try:
             text = fetch_posting(url).text
         except (FetchError, httpx.HTTPError, ValueError) as e:
-            if "404" not in str(e):  # a 404 is a posting that is gone
-                new.append((company, title, url, " (couldn't read it: check the requirements)"))
+            if not GONE.search(str(e)):
+                new.append((company, title, url, " (couldn't read it: check the requirements)", {first, key}))
             continue
         if not scan(text, title).hard and not advanced_degree_only(text):
-            new.append((company, title, url, ""))
-    cfg.jobs_dir.mkdir(parents=True, exist_ok=True)
-    write_atomic(seen_p, json.dumps(sorted(seen)))
+            new.append((company, title, url, "", {first, key}))
+    with locked(cfg.jobs_dir):  # not held while reading postings: another run may have reported some meanwhile
+        reported = _seen(seen_p)
+        new = [x for x in new if not x[4] & reported]
+        write_atomic(seen_p, json.dumps(sorted(seen | reported)))
+        lines = [f"- {datetime.now():%Y-%m-%d} | {c} | {t}{n}: {u}" for c, t, u, n, _ in new]
+        if lines:
+            with open(cfg.jobs_dir / "watch.md", "a", encoding="utf-8") as f:
+                f.write("".join(line + "\n" for line in lines))
     if not new:
         return []
-    lines = [f"- {datetime.now():%Y-%m-%d} | {c} | {t}{n}: {u}" for c, t, u, n in new]
-    with open(cfg.jobs_dir / "watch.md", "a", encoding="utf-8") as f:
-        f.write("".join(line + "\n" for line in lines))
     from . import notify
-    notify.push(cfg, f"{len(new)} opening(s) at companies you watch", "\n".join(f"{c}: {t}" for c, t, _, _ in new[:8]),
+    notify.push(cfg, f"{len(new)} opening(s) at companies you watch", "\n".join(f"{c}: {t}" for c, t, *_ in new[:8]),
                 url=new[0][2], priority="high", tags="eyes")
     return lines
